@@ -1,0 +1,522 @@
+[
+  {
+    "id": "FQ-001",
+    "type": "standard",
+    "topic": "FY2027 EPS guidance",
+    "segment": "Enterprise",
+    "owner_executive_id": "EX-CFO",
+    "canonical_question": "What is your adjusted EPS guidance for fiscal 2027 and what are the key assumptions?",
+    "approved_answer": "We are guiding fiscal 2027 adjusted EPS to a range of $7.40 to $7.60, which represents 5% to 8% growth over our fiscal 2026 result of $7.05. The range assumes a medical benefit ratio of 87.0% to 87.5%, continued progress on our $2 billion cost program, and approximately $2 billion of share repurchases. We believe the range is prudent given the utilization environment.",
+    "key_points": [
+      "Guide $7.40-$7.60 adj. EPS (5-8% growth)",
+      "MBR 87.0-87.5%",
+      "~$2B buybacks assumed"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-002",
+    "type": "standard",
+    "topic": "FY2027 revenue outlook",
+    "segment": "Enterprise",
+    "owner_executive_id": "EX-CFO",
+    "canonical_question": "What revenue growth do you expect in fiscal 2027?",
+    "approved_answer": "We expect fiscal 2027 revenue of at least $196 billion, driven by membership growth in Health Plans, new Pharmacy Benefits client starts on January 1, and continued expansion in Care Services. That outlook is net of the planned store optimization in Consumer Health.",
+    "key_points": [
+      "At least $196B revenue",
+      "Drivers: membership, PBM client starts, Care Services",
+      "Net of store optimization"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-003",
+    "type": "standard",
+    "topic": "Medical cost trend and utilization",
+    "segment": "Health Plans",
+    "owner_executive_id": "EX-HP",
+    "canonical_question": "What are you seeing in medical cost trend and utilization?",
+    "approved_answer": "Fourth-quarter medical benefit ratio was 88.9%, consistent with the elevated utilization we flagged in the third quarter, primarily in outpatient and behavioral health services. Our fiscal 2027 pricing and our 87.0% to 87.5% MBR outlook reflect that trend. We are not assuming any moderation in utilization in our guidance.",
+    "key_points": [
+      "Q4 MBR 88.9%, in line with Q3 commentary",
+      "Pressure: outpatient + behavioral health",
+      "2027 pricing reflects trend; no moderation assumed"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-004",
+    "type": "standard",
+    "topic": "Medicare Advantage Star ratings",
+    "segment": "Health Plans",
+    "owner_executive_id": "EX-HP",
+    "canonical_question": "How did your Medicare Advantage Star ratings come in and what is the financial impact?",
+    "approved_answer": "For payment year 2027, 72% of our Medicare Advantage members are in plans rated four Stars or higher, up from 61% a year ago. The improvement is fully reflected in our 2027 guidance. We continue to invest in clinical quality and member experience to sustain that performance.",
+    "key_points": [
+      "72% of MA members in 4+ Star plans (from 61%)",
+      "Reflected in 2027 guidance"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-005",
+    "type": "standard",
+    "topic": "Medicare Advantage margin recovery",
+    "segment": "Health Plans",
+    "owner_executive_id": "EX-HP",
+    "canonical_question": "What is your plan to restore Medicare Advantage margins?",
+    "approved_answer": "We are prioritizing margin over membership in Medicare Advantage. For 2027 we repriced benefits, exited 18 counties, and reduced supplemental benefit richness where it was not sustainable. We expect MA margins to improve in 2027 and to reach our target range over the next two to three years.",
+    "key_points": [
+      "Margin over membership",
+      "Exited 18 counties, repriced benefits",
+      "Target range in 2-3 years"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-006",
+    "type": "standard",
+    "topic": "Membership outlook",
+    "segment": "Health Plans",
+    "owner_executive_id": "EX-HP",
+    "canonical_question": "What is your membership outlook for 2027?",
+    "approved_answer": "We ended fiscal 2026 with 26.4 million medical members. For 2027 we expect total medical membership to be roughly flat, with growth in commercial and individual exchange offset by an expected decline in Medicare Advantage from our margin actions.",
+    "key_points": [
+      "26.4M medical members",
+      "2027 roughly flat",
+      "Commercial/exchange up, MA down"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-007",
+    "type": "standard",
+    "topic": "Pharmacy Benefits client retention",
+    "segment": "Pharmacy Benefits",
+    "owner_executive_id": "EX-PB",
+    "canonical_question": "How was your PBM selling season and client retention?",
+    "approved_answer": "Our 2027 selling season was strong, with a client retention rate of approximately 98% and net new business that adds roughly 3 million members on January 1. We now serve about 92 million pharmacy benefit members. We will not comment on individual client contracts.",
+    "key_points": [
+      "~98% retention",
+      "~3M net new members Jan 1",
+      "92M PBM members"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-008",
+    "type": "standard",
+    "topic": "PBM reform and drug pricing policy",
+    "segment": "Pharmacy Benefits",
+    "owner_executive_id": "EX-PB",
+    "canonical_question": "How are you positioned for PBM reform legislation and drug pricing policy changes?",
+    "approved_answer": "We support transparency and have already moved the majority of our clients to pass-through and cost-plus pricing models. Our 2027 guidance does not assume any legislative change. If reforms are enacted, we believe our model can adapt, because our value comes from lowering net drug cost for clients rather than from any single pricing mechanism.",
+    "key_points": [
+      "Majority of clients on pass-through / cost-plus",
+      "No legislative change assumed",
+      "Model adapts; value = lower net cost"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-009",
+    "type": "standard",
+    "topic": "GLP-1 and specialty drug trend",
+    "segment": "Pharmacy Benefits",
+    "owner_executive_id": "EX-PB",
+    "canonical_question": "What are you seeing in GLP-1 and specialty pharmacy trend?",
+    "approved_answer": "GLP-1 utilization continues to grow, and our weight management program now covers clients representing 30 million members, combining utilization management with lifestyle support. In specialty, biosimilar adoption reached 65% where we have made a preferred biosimilar available, which is lowering cost for clients.",
+    "key_points": [
+      "GLP-1 program covers clients with 30M members",
+      "Biosimilar adoption 65%"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-010",
+    "type": "standard",
+    "topic": "Care Services growth and value-based care",
+    "segment": "Care Services",
+    "owner_executive_id": "EX-CS",
+    "canonical_question": "How is Care Services performing and what is the value-based care outlook?",
+    "approved_answer": "Care Services grew revenue 14% in fiscal 2026. We now operate 260 clinics and manage about 1.1 million lives in value-based arrangements. Clinics opened before 2024 are contributing positively, and we expect the segment to reach breakeven on an adjusted operating basis in 2027.",
+    "key_points": [
+      "Revenue +14%",
+      "260 clinics, 1.1M value-based lives",
+      "Breakeven in 2027"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-011",
+    "type": "standard",
+    "topic": "Consumer Health and store optimization",
+    "segment": "Consumer Health",
+    "owner_executive_id": "EX-CEO",
+    "canonical_question": "What is the strategy for Consumer Health and the retail store footprint?",
+    "approved_answer": "Consumer Health delivered same-store sales growth of 3.2% in the fourth quarter. As part of our ongoing optimization, we plan to close approximately 150 stores in 2027, primarily in markets with overlapping coverage, and we expect to retain the majority of those prescriptions in nearby locations.",
+    "key_points": [
+      "Q4 same-store sales +3.2%",
+      "~150 store closures in 2027",
+      "Retain most prescriptions"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-012",
+    "type": "standard",
+    "topic": "Pharmacy reimbursement pressure",
+    "segment": "Consumer Health",
+    "owner_executive_id": "EX-CFO",
+    "canonical_question": "How are pharmacy reimbursement rates affecting margins?",
+    "approved_answer": "Reimbursement pressure was in line with our expectations in fiscal 2026. We are moving to cost-based reimbursement models with major payers, which now cover about 40% of our retail prescriptions, and we expect that share to exceed 60% by the end of 2027, improving earnings visibility.",
+    "key_points": [
+      "Pressure in line with expectations",
+      "Cost-based models: ~40% of scripts, >60% by end of 2027"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-013",
+    "type": "standard",
+    "topic": "Capital deployment and share repurchase",
+    "segment": "Enterprise",
+    "owner_executive_id": "EX-CFO",
+    "canonical_question": "What are your capital deployment priorities, including buybacks?",
+    "approved_answer": "Our priorities are unchanged: invest in the business, maintain our dividend, reduce leverage to about 3.0 times by the end of 2027, and return excess capital. We repurchased $2.0 billion of shares in fiscal 2026 and expect a similar amount in 2027.",
+    "key_points": [
+      "Invest, dividend, delever to ~3.0x, return excess",
+      "$2.0B buybacks FY26, similar FY27"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-014",
+    "type": "standard",
+    "topic": "Dividend",
+    "segment": "Enterprise",
+    "owner_executive_id": "EX-CFO",
+    "canonical_question": "What is your dividend policy?",
+    "approved_answer": "Our board approved a 4% increase in the quarterly dividend to $0.68 per share. We remain committed to a growing dividend supported by our cash flow.",
+    "key_points": [
+      "Quarterly dividend $0.68 (+4%)"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-015",
+    "type": "standard",
+    "topic": "Balance sheet and leverage",
+    "segment": "Enterprise",
+    "owner_executive_id": "EX-CFO",
+    "canonical_question": "Where is leverage today and what is your target?",
+    "approved_answer": "Net leverage ended the year at 3.1 times. We are targeting approximately 3.0 times by the end of fiscal 2027 and remain committed to our current credit ratings.",
+    "key_points": [
+      "Net leverage 3.1x",
+      "Target ~3.0x by end of FY27",
+      "Committed to ratings"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-016",
+    "type": "standard",
+    "topic": "Operating cash flow",
+    "segment": "Enterprise",
+    "owner_executive_id": "EX-CFO",
+    "canonical_question": "How was cash flow in the year?",
+    "approved_answer": "We generated $9.1 billion of operating cash flow in fiscal 2026, ahead of our outlook, driven by working capital improvements in Pharmacy Benefits. We expect 2027 operating cash flow of at least $9 billion.",
+    "key_points": [
+      "FY26 operating cash flow $9.1B",
+      "FY27 at least $9B"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-017",
+    "type": "standard",
+    "topic": "Cost savings program",
+    "segment": "Enterprise",
+    "owner_executive_id": "EX-CFO",
+    "canonical_question": "What progress have you made on your cost savings program?",
+    "approved_answer": "We have achieved $1.3 billion of our $2 billion multi-year cost savings target, primarily through automation, procurement and organizational simplification. We expect to deliver the remainder by the end of fiscal 2028, with a portion reinvested in technology and care delivery.",
+    "key_points": [
+      "$1.3B of $2B achieved",
+      "Remainder by end of FY28",
+      "Partly reinvested"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-018",
+    "type": "standard",
+    "topic": "Technology and AI investment",
+    "segment": "Enterprise",
+    "owner_executive_id": "EX-CEO",
+    "canonical_question": "How are you using technology and AI, and what is the return?",
+    "approved_answer": "We are investing approximately $1.2 billion in technology in 2027, with AI focused on prior authorization, member service and pharmacy operations. AI-assisted prior authorization now completes most eligible requests in under one business day. These initiatives are an important contributor to our cost program.",
+    "key_points": [
+      "~$1.2B tech investment in 2027",
+      "AI: prior auth, member service, pharmacy ops",
+      "Contributes to cost program"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-019",
+    "type": "standard",
+    "topic": "Medicaid",
+    "segment": "Health Plans",
+    "owner_executive_id": "EX-HP",
+    "canonical_question": "What is your outlook for the Medicaid business?",
+    "approved_answer": "Medicaid rates for 2027 are improving and are now better aligned with the acuity of our membership following redeterminations. We expect Medicaid margins to improve modestly in 2027, and we continue to pursue selected state procurements.",
+    "key_points": [
+      "Rates improving, aligned with acuity",
+      "Modest margin improvement in 2027"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-020",
+    "type": "standard",
+    "topic": "Individual exchange business",
+    "segment": "Health Plans",
+    "owner_executive_id": "EX-HP",
+    "canonical_question": "How is the individual exchange business performing?",
+    "approved_answer": "Our individual exchange business grew membership in the 2027 open enrollment period and is priced for the expected risk pool following changes to enhanced subsidies. We expect the business to remain profitable in 2027.",
+    "key_points": [
+      "Grew in 2027 open enrollment",
+      "Priced for subsidy changes",
+      "Profitable in 2027"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-021",
+    "type": "standard",
+    "topic": "Digital engagement",
+    "segment": "Consumer Health",
+    "owner_executive_id": "EX-CEO",
+    "canonical_question": "How is your digital engagement strategy progressing?",
+    "approved_answer": "We now have 52 million digital users across our app and web properties. Digital engagement is improving adherence and lowering cost to serve, and we are integrating pharmacy, benefits and care navigation into a single experience in 2027.",
+    "key_points": [
+      "52M digital users",
+      "Single integrated experience in 2027"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-022",
+    "type": "standard",
+    "topic": "Fourth-quarter results summary",
+    "segment": "Enterprise",
+    "owner_executive_id": "EX-CFO",
+    "canonical_question": "Can you summarize fourth-quarter results?",
+    "approved_answer": "Fourth-quarter revenue was $48.2 billion, up 6.1% year over year, and adjusted EPS was $1.82. For the full year, revenue was $189.4 billion and adjusted EPS was $7.05, at the high end of our most recent outlook.",
+    "key_points": [
+      "Q4 revenue $48.2B (+6.1%)",
+      "Q4 adj. EPS $1.82",
+      "FY revenue $189.4B, adj. EPS $7.05"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-023",
+    "type": "standard",
+    "topic": "Workforce and pharmacist staffing",
+    "segment": "Consumer Health",
+    "owner_executive_id": "EX-CEO",
+    "canonical_question": "How are you managing pharmacist staffing and workforce?",
+    "approved_answer": "Pharmacist staffing is stable, and we have reduced vacancy rates by more than half since 2024. Central fill and automation now handle a growing share of prescription volume, which frees pharmacists to focus on patient care.",
+    "key_points": [
+      "Vacancy rates down >50% since 2024",
+      "Central fill + automation"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-024",
+    "type": "standard",
+    "topic": "Cybersecurity and resilience",
+    "segment": "Enterprise",
+    "owner_executive_id": "EX-CEO",
+    "canonical_question": "How are you protecting the business against cyber risk and outages?",
+    "approved_answer": "Security and resilience are board-level priorities. We continue to invest in identity protection, segmentation and recovery testing across our pharmacy and claims platforms, and we test our continuity plans with our largest partners each year.",
+    "key_points": [
+      "Board-level priority",
+      "Identity, segmentation, recovery testing"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-R01",
+    "type": "redirect",
+    "topic": "Redirect: M&A and market rumors",
+    "segment": "IR redirect",
+    "owner_executive_id": "EX-CEO",
+    "canonical_question": "Are you pursuing acquisitions, divestitures or responding to market rumors?",
+    "approved_answer": "As a matter of policy, we do not comment on market rumors or speculation about potential transactions. Our priorities remain executing on our plan and the capital deployment framework we outlined.",
+    "key_points": [
+      "Do not comment on rumors or potential transactions"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-R02",
+    "type": "redirect",
+    "topic": "Redirect: guidance beyond FY2027",
+    "segment": "IR redirect",
+    "owner_executive_id": "EX-CFO",
+    "canonical_question": "What is your outlook for 2028 and beyond?",
+    "approved_answer": "We are providing guidance for fiscal 2027 today. We will update our longer-term financial framework at our investor day later this year.",
+    "key_points": [
+      "Guidance only for FY2027",
+      "Long-term framework at investor day"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-R03",
+    "type": "redirect",
+    "topic": "Redirect: litigation and investigations",
+    "segment": "IR redirect",
+    "owner_executive_id": "EX-CEO",
+    "canonical_question": "Can you comment on pending litigation or government investigations?",
+    "approved_answer": "We do not comment on pending litigation or ongoing regulatory matters beyond what is disclosed in our filings. Please refer to the legal proceedings section of our annual report.",
+    "key_points": [
+      "Refer to filings; no further comment"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-R04",
+    "type": "redirect",
+    "topic": "Redirect: individual client contracts",
+    "segment": "IR redirect",
+    "owner_executive_id": "EX-PB",
+    "canonical_question": "Can you comment on a specific client contract or renewal?",
+    "approved_answer": "We do not comment on individual client relationships or contract terms. What I can say is that our overall retention rate for 2027 was approximately 98%.",
+    "key_points": [
+      "No comment on individual clients",
+      "Overall retention ~98%"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-R05",
+    "type": "redirect",
+    "topic": "Redirect: current-quarter trends",
+    "segment": "IR redirect",
+    "owner_executive_id": "EX-CFO",
+    "canonical_question": "What are you seeing so far in the first quarter?",
+    "approved_answer": "We are not going to comment on quarter-to-date results. Our fiscal 2027 guidance reflects everything we know today, and we will report first-quarter results in the usual course.",
+    "key_points": [
+      "No quarter-to-date commentary",
+      "Guidance reflects what we know"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "FQ-R06",
+    "type": "redirect",
+    "topic": "Redirect: executive succession and personnel",
+    "segment": "IR redirect",
+    "owner_executive_id": "EX-CEO",
+    "canonical_question": "Can you comment on executive succession or leadership changes?",
+    "approved_answer": "Our board conducts robust succession planning as part of its normal governance, and we do not comment on individual personnel matters beyond our public announcements.",
+    "key_points": [
+      "Board-led succession; no individual comment"
+    ],
+    "disclosure_status": "approved",
+    "version": 1,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  }
+]

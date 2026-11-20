@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "modelProfile": "quality-first",
+  "agentModelOverrides": {
+    "<lead-name>": "claude-opus-5.5",
+    "<security-reviewer-name>": "claude-opus-5.5",
+    "<backend-name>": "claude-sonnet-5.5",
+    "<frontend-name>": "claude-sonnet-5.5",
+    "<infra-name>": "claude-sonnet-5.5",
+    "<tester-name>": "gpt-5.3-codex",
+    "scribe": "claude-haiku-5.5"
+  }
+}

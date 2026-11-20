@@ -1,0 +1,32 @@
+[
+  {
+    "id": "EX-CEO",
+    "name": "Jordan Ellis",
+    "title": "Chief Executive Officer"
+  },
+  {
+    "id": "EX-CFO",
+    "name": "Priya Raman",
+    "title": "Chief Financial Officer"
+  },
+  {
+    "id": "EX-PB",
+    "name": "Marcus Bell",
+    "title": "President, Pharmacy Benefits"
+  },
+  {
+    "id": "EX-HP",
+    "name": "Elena Ortiz",
+    "title": "President, Health Plans"
+  },
+  {
+    "id": "EX-CS",
+    "name": "Dr. Nia Okafor",
+    "title": "President, Care Services and Chief Medical Officer"
+  },
+  {
+    "id": "EX-IR",
+    "name": "Sam Whitaker",
+    "title": "Vice President, Investor Relations"
+  }
+]

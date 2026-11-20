@@ -1,0 +1,43 @@
+{
+  "company": "Contoso Health",
+  "ticker": "CTSH (fictional)",
+  "call": "Q4 and Full-Year FY2026 Earnings Call",
+  "call_date": "2027-02-10",
+  "notice": "All names, figures and statements are fictional and created for demonstration only.",
+  "segments": [
+    "Health Plans",
+    "Pharmacy Benefits",
+    "Care Services",
+    "Consumer Health"
+  ],
+  "metrics": {
+    "q4_revenue_usd_b": 48.2,
+    "q4_revenue_growth_pct": 6.1,
+    "fy_revenue_usd_b": 189.4,
+    "q4_adj_eps": 1.82,
+    "fy_adj_eps": 7.05,
+    "fy27_adj_eps_guidance": "7.40-7.60",
+    "fy27_revenue_guidance_usd_b": "at least 196",
+    "q4_medical_benefit_ratio_pct": 88.9,
+    "fy_medical_benefit_ratio_pct": 87.6,
+    "fy27_mbr_guidance_pct": "87.0-87.5",
+    "fy_operating_cash_flow_usd_b": 9.1,
+    "fy_share_repurchase_usd_b": 2.0,
+    "quarterly_dividend_usd": 0.68,
+    "dividend_increase_pct": 4,
+    "medical_members_m": 26.4,
+    "pbm_members_m": 92,
+    "pharmacy_claims_b": 1.9,
+    "clinics": 260,
+    "value_based_lives_m": 1.1,
+    "consumer_same_store_sales_pct": 3.2,
+    "digital_users_m": 52,
+    "stars_4plus_pct_2027": 72,
+    "net_leverage_x": 3.1,
+    "cost_program_target_usd_b": 2.0,
+    "cost_program_achieved_usd_b": 1.3,
+    "tech_ai_investment_usd_b": 1.2,
+    "store_closures_2027": 150,
+    "biosimilar_adoption_pct": 65
+  }
+}

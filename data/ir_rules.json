@@ -1,0 +1,111 @@
+[
+  {
+    "id": "RULE-01",
+    "name": "M&A and market rumors",
+    "action": "redirect",
+    "redirect_to": "FQ-R01",
+    "priority": 10,
+    "keywords": [
+      "acquire",
+      "acquisition",
+      "merger",
+      "divest",
+      "spin-off",
+      "spin off",
+      "sell the",
+      "sale of",
+      "rumor",
+      "rumors",
+      "press report",
+      "in talks"
+    ]
+  },
+  {
+    "id": "RULE-02",
+    "name": "Guidance beyond FY2027",
+    "action": "redirect",
+    "redirect_to": "FQ-R02",
+    "priority": 20,
+    "keywords": [
+      "2028",
+      "fiscal 2028",
+      "long-term target",
+      "long-term growth",
+      "three years",
+      "growth algorithm",
+      "longer-term",
+      "long-term eps"
+    ]
+  },
+  {
+    "id": "RULE-03",
+    "name": "Litigation and investigations",
+    "action": "redirect",
+    "redirect_to": "FQ-R03",
+    "priority": 10,
+    "keywords": [
+      "lawsuit",
+      "litigation",
+      "class action",
+      "doj",
+      "investigation",
+      "inquiry",
+      "settle",
+      "liability",
+      "legal matters",
+      "opioid"
+    ]
+  },
+  {
+    "id": "RULE-04",
+    "name": "Individual client contracts",
+    "action": "redirect",
+    "redirect_to": "FQ-R04",
+    "priority": 30,
+    "keywords": [
+      "contract with",
+      "the big",
+      "largest client",
+      "renewing with you",
+      "terms of the",
+      "account?",
+      "state employee",
+      "federal employee",
+      "regional plan",
+      "regional health plan client"
+    ]
+  },
+  {
+    "id": "RULE-05",
+    "name": "Quarter-to-date commentary",
+    "action": "redirect",
+    "redirect_to": "FQ-R05",
+    "priority": 20,
+    "keywords": [
+      "january tracking",
+      "how is january",
+      "so far this year",
+      "first few weeks",
+      "quarter-to-date",
+      "q1 is trending",
+      "q1 off to",
+      "first-quarter utilization",
+      "how is q1"
+    ]
+  },
+  {
+    "id": "RULE-06",
+    "name": "Executive succession and personnel",
+    "action": "redirect",
+    "redirect_to": "FQ-R06",
+    "priority": 5,
+    "keywords": [
+      "step down",
+      "succession",
+      "next ceo",
+      "leaving",
+      "management turnover",
+      "leadership changes"
+    ]
+  }
+]

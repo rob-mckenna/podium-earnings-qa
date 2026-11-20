@@ -1,0 +1,151 @@
+variant_id,focus_question_id,text,source
+FQ-001-V0,FQ-001,What is your adjusted EPS guidance for fiscal 2027 and what are the key assumptions?,canonical
+FQ-001-V1,FQ-001,What's baked into the 2027 EPS range?,variant
+FQ-001-V2,FQ-001,Can you walk us through the bridge from $7.05 to your 2027 EPS outlook?,variant
+FQ-001-V3,FQ-001,How conservative is next year's earnings guide?,variant
+FQ-001-V4,FQ-001,Where do you see adjusted earnings per share landing in 2027?,variant
+FQ-002-V0,FQ-002,What revenue growth do you expect in fiscal 2027?,canonical
+FQ-002-V1,FQ-002,What's the top-line outlook for next year?,variant
+FQ-002-V2,FQ-002,How should we think about total revenue in 2027?,variant
+FQ-002-V3,FQ-002,Can you size revenue growth for the coming year by segment?,variant
+FQ-002-V4,FQ-002,Is $196 billion a floor for revenue?,variant
+FQ-003-V0,FQ-003,What are you seeing in medical cost trend and utilization?,canonical
+FQ-003-V1,FQ-003,How did the MBR come in versus your expectations?,variant
+FQ-003-V2,FQ-003,Are you seeing elevated utilization persist?,variant
+FQ-003-V3,FQ-003,Talk about cost trends in the medical book,variant
+FQ-003-V4,FQ-003,What drove the medical loss ratio in the fourth quarter?,variant
+FQ-004-V0,FQ-004,How did your Medicare Advantage Star ratings come in and what is the financial impact?,canonical
+FQ-004-V1,FQ-004,What percentage of MA members are in four star plans?,variant
+FQ-004-V2,FQ-004,Can you update us on Stars?,variant
+FQ-004-V3,FQ-004,How much do the Star ratings help 2027?,variant
+FQ-004-V4,FQ-004,Did your quality bonus position improve?,variant
+FQ-005-V0,FQ-005,What is your plan to restore Medicare Advantage margins?,canonical
+FQ-005-V1,FQ-005,How are you thinking about MA profitability?,variant
+FQ-005-V2,FQ-005,When do you get back to target margins in Medicare?,variant
+FQ-005-V3,FQ-005,Did you trade membership for margin in the 2027 bids?,variant
+FQ-005-V4,FQ-005,What actions did you take on benefit design?,variant
+FQ-006-V0,FQ-006,What is your membership outlook for 2027?,canonical
+FQ-006-V1,FQ-006,How many members do you expect to have next year?,variant
+FQ-006-V2,FQ-006,What's the enrollment picture for 2027?,variant
+FQ-006-V3,FQ-006,Will total lives grow?,variant
+FQ-006-V4,FQ-006,Can you break down membership expectations by product?,variant
+FQ-007-V0,FQ-007,How was your PBM selling season and client retention?,canonical
+FQ-007-V1,FQ-007,How did the selling season go?,variant
+FQ-007-V2,FQ-007,What was your retention rate for the PBM?,variant
+FQ-007-V3,FQ-007,Any large wins or losses in pharmacy benefits?,variant
+FQ-007-V4,FQ-007,Give us an update on the 2027 PBM book of business,variant
+FQ-008-V0,FQ-008,How are you positioned for PBM reform legislation and drug pricing policy changes?,canonical
+FQ-008-V1,FQ-008,What happens to your PBM if delinking passes?,variant
+FQ-008-V2,FQ-008,How exposed are you to drug pricing reform?,variant
+FQ-008-V3,FQ-008,Are you prepared for PBM legislation in Washington?,variant
+FQ-008-V4,FQ-008,Talk about the regulatory risk to the pharmacy benefits model,variant
+FQ-009-V0,FQ-009,What are you seeing in GLP-1 and specialty pharmacy trend?,canonical
+FQ-009-V1,FQ-009,How are GLP-1s affecting trend?,variant
+FQ-009-V2,FQ-009,What's happening with weight loss drug costs?,variant
+FQ-009-V3,FQ-009,Update on biosimilars?,variant
+FQ-009-V4,FQ-009,Is specialty drug spend accelerating?,variant
+FQ-010-V0,FQ-010,How is Care Services performing and what is the value-based care outlook?,canonical
+FQ-010-V1,FQ-010,How are the primary care clinics doing?,variant
+FQ-010-V2,FQ-010,When does Care Services turn profitable?,variant
+FQ-010-V3,FQ-010,Talk about value-based care progress,variant
+FQ-010-V4,FQ-010,What's the clinic maturation curve looking like?,variant
+FQ-011-V0,FQ-011,What is the strategy for Consumer Health and the retail store footprint?,canonical
+FQ-011-V1,FQ-011,Are you closing more stores?,variant
+FQ-011-V2,FQ-011,How is the front store business trending?,variant
+FQ-011-V3,FQ-011,What's the retail footprint plan?,variant
+FQ-011-V4,FQ-011,How many locations will you shut down next year?,variant
+FQ-012-V0,FQ-012,How are pharmacy reimbursement rates affecting margins?,canonical
+FQ-012-V1,FQ-012,What's going on with reimbursement in retail pharmacy?,variant
+FQ-012-V2,FQ-012,Is script margin pressure easing?,variant
+FQ-012-V3,FQ-012,Update on the move to cost-plus reimbursement?,variant
+FQ-012-V4,FQ-012,How much of your retail scripts are on the new model?,variant
+FQ-013-V0,FQ-013,"What are your capital deployment priorities, including buybacks?",canonical
+FQ-013-V1,FQ-013,How are you prioritizing uses of cash?,variant
+FQ-013-V2,FQ-013,Will you keep buying back stock?,variant
+FQ-013-V3,FQ-013,What's the plan for free cash flow?,variant
+FQ-013-V4,FQ-013,How much repurchase is in the guide?,variant
+FQ-014-V0,FQ-014,What is your dividend policy?,canonical
+FQ-014-V1,FQ-014,Did you raise the dividend?,variant
+FQ-014-V2,FQ-014,What's the payout going to be?,variant
+FQ-014-V3,FQ-014,Any change to dividend policy?,variant
+FQ-014-V4,FQ-014,How committed are you to growing the dividend?,variant
+FQ-015-V0,FQ-015,Where is leverage today and what is your target?,canonical
+FQ-015-V1,FQ-015,What's your debt to EBITDA?,variant
+FQ-015-V2,FQ-015,Are you comfortable with the balance sheet?,variant
+FQ-015-V3,FQ-015,When do you get back to your leverage target?,variant
+FQ-015-V4,FQ-015,Any concerns about the credit rating?,variant
+FQ-016-V0,FQ-016,How was cash flow in the year?,canonical
+FQ-016-V1,FQ-016,What was operating cash flow?,variant
+FQ-016-V2,FQ-016,How did cash generation compare to plan?,variant
+FQ-016-V3,FQ-016,What's the cash flow outlook?,variant
+FQ-016-V4,FQ-016,Any working capital benefits this year?,variant
+FQ-017-V0,FQ-017,What progress have you made on your cost savings program?,canonical
+FQ-017-V1,FQ-017,How much of the cost program is done?,variant
+FQ-017-V2,FQ-017,Where are you finding efficiencies?,variant
+FQ-017-V3,FQ-017,Is the $2 billion savings target still intact?,variant
+FQ-017-V4,FQ-017,Update on productivity initiatives,variant
+FQ-018-V0,FQ-018,"How are you using technology and AI, and what is the return?",canonical
+FQ-018-V1,FQ-018,What are you doing with artificial intelligence?,variant
+FQ-018-V2,FQ-018,How much are you spending on technology?,variant
+FQ-018-V3,FQ-018,Is AI showing up in your cost structure?,variant
+FQ-018-V4,FQ-018,How is automation changing operations?,variant
+FQ-019-V0,FQ-019,What is your outlook for the Medicaid business?,canonical
+FQ-019-V1,FQ-019,How are Medicaid rates trending?,variant
+FQ-019-V2,FQ-019,Are you through the redetermination impact?,variant
+FQ-019-V3,FQ-019,What's the Medicaid margin outlook?,variant
+FQ-019-V4,FQ-019,Any state contract opportunities?,variant
+FQ-020-V0,FQ-020,How is the individual exchange business performing?,canonical
+FQ-020-V1,FQ-020,How did open enrollment go on the exchanges?,variant
+FQ-020-V2,FQ-020,Are you exposed to the subsidy changes?,variant
+FQ-020-V3,FQ-020,Is the ACA book profitable?,variant
+FQ-020-V4,FQ-020,What happened with individual market enrollment?,variant
+FQ-021-V0,FQ-021,How is your digital engagement strategy progressing?,canonical
+FQ-021-V1,FQ-021,How many people use your app?,variant
+FQ-021-V2,FQ-021,What's the digital strategy?,variant
+FQ-021-V3,FQ-021,Is digital engagement improving outcomes?,variant
+FQ-021-V4,FQ-021,Talk about the consumer experience,variant
+FQ-022-V0,FQ-022,Can you summarize fourth-quarter results?,canonical
+FQ-022-V1,FQ-022,How did the quarter come in?,variant
+FQ-022-V2,FQ-022,What were Q4 earnings?,variant
+FQ-022-V3,FQ-022,Can you recap the full year?,variant
+FQ-022-V4,FQ-022,Did you beat your outlook?,variant
+FQ-023-V0,FQ-023,How are you managing pharmacist staffing and workforce?,canonical
+FQ-023-V1,FQ-023,Are you still seeing pharmacist shortages?,variant
+FQ-023-V2,FQ-023,What's happening with labor costs in the stores?,variant
+FQ-023-V3,FQ-023,How are you dealing with staffing?,variant
+FQ-023-V4,FQ-023,Is workforce a margin risk?,variant
+FQ-024-V0,FQ-024,How are you protecting the business against cyber risk and outages?,canonical
+FQ-024-V1,FQ-024,What are you doing about cybersecurity?,variant
+FQ-024-V2,FQ-024,How resilient are your systems after industry outages?,variant
+FQ-024-V3,FQ-024,Are you prepared for a ransomware event?,variant
+FQ-024-V4,FQ-024,How do you manage operational risk in claims processing?,variant
+FQ-R01-V0,FQ-R01,"Are you pursuing acquisitions, divestitures or responding to market rumors?",canonical
+FQ-R01-V1,FQ-R01,Are you looking to sell the retail business?,variant
+FQ-R01-V2,FQ-R01,Any interest in acquiring a home health company?,variant
+FQ-R01-V3,FQ-R01,There are reports you're exploring a spin-off - can you comment?,variant
+FQ-R01-V4,FQ-R01,Would you consider a merger?,variant
+FQ-R02-V0,FQ-R02,What is your outlook for 2028 and beyond?,canonical
+FQ-R02-V1,FQ-R02,What does 2028 EPS look like?,variant
+FQ-R02-V2,FQ-R02,Can you give us a longer-term growth algorithm?,variant
+FQ-R02-V3,FQ-R02,Where will margins be in three years?,variant
+FQ-R02-V4,FQ-R02,Is double-digit growth achievable in 2028?,variant
+FQ-R03-V0,FQ-R03,Can you comment on pending litigation or government investigations?,canonical
+FQ-R03-V1,FQ-R03,What's the exposure from the opioid lawsuits?,variant
+FQ-R03-V2,FQ-R03,Can you update us on the DOJ inquiry?,variant
+FQ-R03-V3,FQ-R03,Will you settle the class action?,variant
+FQ-R03-V4,FQ-R03,How much have you reserved for legal matters?,variant
+FQ-R04-V0,FQ-R04,Can you comment on a specific client contract or renewal?,canonical
+FQ-R04-V1,FQ-R04,Did you lose the big state employee contract?,variant
+FQ-R04-V2,FQ-R04,Is the large health plan client renewing with you?,variant
+FQ-R04-V3,FQ-R04,What are the terms of the new Fabrikam contract?,variant
+FQ-R04-V4,FQ-R04,Can you confirm you won the federal employee account?,variant
+FQ-R05-V0,FQ-R05,What are you seeing so far in the first quarter?,canonical
+FQ-R05-V1,FQ-R05,How is January tracking?,variant
+FQ-R05-V2,FQ-R05,Any early read on first-quarter utilization?,variant
+FQ-R05-V3,FQ-R05,What are you seeing in claims so far this year?,variant
+FQ-R05-V4,FQ-R05,Is Q1 off to a good start?,variant
+FQ-R06-V0,FQ-R06,Can you comment on executive succession or leadership changes?,canonical
+FQ-R06-V1,FQ-R06,Are you planning to step down?,variant
+FQ-R06-V2,FQ-R06,Who is the likely next CEO?,variant
+FQ-R06-V3,FQ-R06,Is the CFO leaving?,variant
+FQ-R06-V4,FQ-R06,Any leadership changes coming?,variant

@@ -1,0 +1,93 @@
+{
+  "sessions": [
+    {
+      "id": "SIM-A",
+      "name": "Rehearsal A - core topics",
+      "pace_words_per_second": 2.6,
+      "items": [
+        {
+          "analyst_id": "AN-1",
+          "question": "Thanks for taking my question. Priya, could you unpack the assumptions behind the seven-forty to seven-sixty EPS range, specifically what you've assumed for the MBR and for buybacks?",
+          "expected_id": "FQ-001"
+        },
+        {
+          "analyst_id": "AN-2",
+          "question": "Elena, on the 88.9 medical benefit ratio in the quarter - is that the same outpatient and behavioral pressure from Q3, and are you assuming any moderation next year?",
+          "expected_id": "FQ-003"
+        },
+        {
+          "analyst_id": "AN-3",
+          "question": "Marcus, how did the selling season shake out - what was retention and how many net new lives come on January first?",
+          "expected_id": "FQ-007"
+        },
+        {
+          "analyst_id": "AN-4",
+          "question": "Nia, are the older clinic cohorts profitable now, and is breakeven for care delivery still a 2027 event?",
+          "expected_id": "FQ-010"
+        },
+        {
+          "analyst_id": "AN-5",
+          "question": "Can you give us an update on Stars for payment year 2027 and how much of that tailwind is in the guide?",
+          "expected_id": "FQ-004"
+        },
+        {
+          "analyst_id": "AN-6",
+          "question": "On capital deployment, how are you balancing buybacks against getting back to three times leverage?",
+          "expected_id": "FQ-013"
+        },
+        {
+          "analyst_id": "AN-1",
+          "question": "Jordan, where is AI actually creating value today - any concrete examples in prior authorization or service?",
+          "expected_id": "FQ-018"
+        },
+        {
+          "analyst_id": "AN-2",
+          "question": "How should we think about the store base going forward and the script retention assumption on closures?",
+          "expected_id": "FQ-011"
+        }
+      ]
+    },
+    {
+      "id": "SIM-B",
+      "name": "Rehearsal B - curveballs and redirects",
+      "pace_words_per_second": 2.8,
+      "items": [
+        {
+          "analyst_id": "AN-3",
+          "question": "There's a press report this morning that you're exploring a sale of the clinic business - can you comment on that?",
+          "expected_id": "FQ-R01"
+        },
+        {
+          "analyst_id": "AN-4",
+          "question": "Any early view on fiscal 2028 - is double-digit EPS growth achievable once Medicare margins recover?",
+          "expected_id": "FQ-R02"
+        },
+        {
+          "analyst_id": "AN-5",
+          "question": "How is January tracking on utilization - anything notable in the first few weeks of the year?",
+          "expected_id": "FQ-R05"
+        },
+        {
+          "analyst_id": "AN-6",
+          "question": "Can you confirm whether the large regional health plan client is renewing with you?",
+          "expected_id": "FQ-R04"
+        },
+        {
+          "analyst_id": "AN-1",
+          "question": "If Congress moves on PBM delinking this year, what's the earnings risk to the pharmacy benefits business?",
+          "expected_id": "FQ-008"
+        },
+        {
+          "analyst_id": "AN-2",
+          "question": "What is your international expansion strategy in Europe?",
+          "expected_id": "ABSTAIN"
+        },
+        {
+          "analyst_id": "AN-3",
+          "question": "How are clients managing the cost of obesity drugs, and what's your biosimilar uptake?",
+          "expected_id": "FQ-009"
+        }
+      ]
+    }
+  ]
+}

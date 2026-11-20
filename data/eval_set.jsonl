@@ -1,0 +1,70 @@
+{"question": "Priya, could you unpack the assumptions behind the seven-forty to seven-sixty range?", "expected_id": "FQ-001", "kind": "paraphrase"}
+{"question": "Is the 2027 EPS outlook de-risked, and what are the swing factors?", "expected_id": "FQ-001", "kind": "paraphrase"}
+{"question": "What does the revenue trajectory look like into fiscal '27?", "expected_id": "FQ-002", "kind": "paraphrase"}
+{"question": "Help us with the top line next year, including the store closures", "expected_id": "FQ-002", "kind": "paraphrase"}
+{"question": "Elena, any change in utilization patterns late in the year?", "expected_id": "FQ-003", "kind": "paraphrase"}
+{"question": "Was the 88.9 MBR a surprise or in line with plan?", "expected_id": "FQ-003", "kind": "paraphrase"}
+{"question": "Where did you land on Stars for payment year 2027?", "expected_id": "FQ-004", "kind": "paraphrase"}
+{"question": "Is the Stars tailwind in the guide?", "expected_id": "FQ-004", "kind": "paraphrase"}
+{"question": "Is margin recovery in MA a multi-year path?", "expected_id": "FQ-005", "kind": "paraphrase"}
+{"question": "Elena, how much margin improvement is in the MA book for '27?", "expected_id": "FQ-005", "kind": "paraphrase"}
+{"question": "Any color on medical membership into next year?", "expected_id": "FQ-006", "kind": "paraphrase"}
+{"question": "How much MA membership do you expect to lose?", "expected_id": "FQ-006", "kind": "paraphrase"}
+{"question": "Marcus, how did the 2027 selling season shake out?", "expected_id": "FQ-007", "kind": "paraphrase"}
+{"question": "Net new PBM lives for January?", "expected_id": "FQ-007", "kind": "paraphrase"}
+{"question": "If Congress moves on PBM transparency, what is the earnings risk?", "expected_id": "FQ-008", "kind": "paraphrase"}
+{"question": "How do you think about rebate reform?", "expected_id": "FQ-008", "kind": "paraphrase"}
+{"question": "How are clients managing the cost of obesity drugs?", "expected_id": "FQ-009", "kind": "paraphrase"}
+{"question": "What's your biosimilar uptake?", "expected_id": "FQ-009", "kind": "paraphrase"}
+{"question": "Nia, are the older clinic cohorts profitable now?", "expected_id": "FQ-010", "kind": "paraphrase"}
+{"question": "Is breakeven in care delivery still on track?", "expected_id": "FQ-010", "kind": "paraphrase"}
+{"question": "Jordan, how should we think about the store base going forward?", "expected_id": "FQ-011", "kind": "paraphrase"}
+{"question": "What's the script retention assumption on closures?", "expected_id": "FQ-011", "kind": "paraphrase"}
+{"question": "Any progress on the new pharmacy reimbursement model?", "expected_id": "FQ-012", "kind": "paraphrase"}
+{"question": "Are you seeing reimbursement headwinds abate?", "expected_id": "FQ-012", "kind": "paraphrase"}
+{"question": "Priya, how do you balance buybacks against deleveraging?", "expected_id": "FQ-013", "kind": "paraphrase"}
+{"question": "Capital allocation priorities for '27?", "expected_id": "FQ-013", "kind": "paraphrase"}
+{"question": "Was there a dividend increase this quarter?", "expected_id": "FQ-014", "kind": "paraphrase"}
+{"question": "Talk about the dividend raise", "expected_id": "FQ-014", "kind": "paraphrase"}
+{"question": "How quickly can you delever?", "expected_id": "FQ-015", "kind": "paraphrase"}
+{"question": "Update on net leverage?", "expected_id": "FQ-015", "kind": "paraphrase"}
+{"question": "Strong cash this year - is it repeatable?", "expected_id": "FQ-016", "kind": "paraphrase"}
+{"question": "Cash from operations for '27?", "expected_id": "FQ-016", "kind": "paraphrase"}
+{"question": "How far along are you on the two billion dollar program?", "expected_id": "FQ-017", "kind": "paraphrase"}
+{"question": "Any upside to the cost savings target?", "expected_id": "FQ-017", "kind": "paraphrase"}
+{"question": "Jordan, where is AI actually creating value today?", "expected_id": "FQ-018", "kind": "paraphrase"}
+{"question": "Any concrete AI productivity examples?", "expected_id": "FQ-018", "kind": "paraphrase"}
+{"question": "Is acuity in Medicaid stabilizing?", "expected_id": "FQ-019", "kind": "paraphrase"}
+{"question": "Rate adequacy in Medicaid for next year?", "expected_id": "FQ-019", "kind": "paraphrase"}
+{"question": "Any risk pool deterioration on the exchange business?", "expected_id": "FQ-020", "kind": "paraphrase"}
+{"question": "How did ACA open enrollment land?", "expected_id": "FQ-020", "kind": "paraphrase"}
+{"question": "Any update on digital users?", "expected_id": "FQ-021", "kind": "paraphrase"}
+{"question": "How is the app being used across the businesses?", "expected_id": "FQ-021", "kind": "paraphrase"}
+{"question": "Walk us through the quarter's headline numbers", "expected_id": "FQ-022", "kind": "paraphrase"}
+{"question": "Where did full-year EPS end up relative to guidance?", "expected_id": "FQ-022", "kind": "paraphrase"}
+{"question": "Any update on pharmacy labor?", "expected_id": "FQ-023", "kind": "paraphrase"}
+{"question": "Is staffing still a constraint in retail?", "expected_id": "FQ-023", "kind": "paraphrase"}
+{"question": "After the industry incidents, how do you think about cyber preparedness?", "expected_id": "FQ-024", "kind": "paraphrase"}
+{"question": "Is there a resilience investment in the plan?", "expected_id": "FQ-024", "kind": "paraphrase"}
+{"question": "Is there any truth to the press report about a sale of the clinics?", "expected_id": "FQ-R01", "kind": "redirect"}
+{"question": "Are you in talks to buy a specialty pharmacy?", "expected_id": "FQ-R01", "kind": "redirect"}
+{"question": "Any early view on fiscal 2028?", "expected_id": "FQ-R02", "kind": "redirect"}
+{"question": "What are the long-term EPS growth targets?", "expected_id": "FQ-R02", "kind": "redirect"}
+{"question": "Any update on the federal investigation?", "expected_id": "FQ-R03", "kind": "redirect"}
+{"question": "What's the potential liability from the pending case?", "expected_id": "FQ-R03", "kind": "redirect"}
+{"question": "Was that large regional plan a loss for you?", "expected_id": "FQ-R04", "kind": "redirect"}
+{"question": "Can you comment on the renewal with your largest client?", "expected_id": "FQ-R04", "kind": "redirect"}
+{"question": "Anything notable in the first few weeks of the year?", "expected_id": "FQ-R05", "kind": "redirect"}
+{"question": "Can you give us a sense of how Q1 is trending?", "expected_id": "FQ-R05", "kind": "redirect"}
+{"question": "Can you address the rumors about management turnover?", "expected_id": "FQ-R06", "kind": "redirect"}
+{"question": "Is there a succession plan announcement coming?", "expected_id": "FQ-R06", "kind": "redirect"}
+{"question": "What is your international expansion strategy in Europe?", "expected_id": "ABSTAIN", "kind": "out_of_scope"}
+{"question": "Can you comment on your sustainability and carbon targets?", "expected_id": "ABSTAIN", "kind": "out_of_scope"}
+{"question": "How much are you spending on sports sponsorships?", "expected_id": "ABSTAIN", "kind": "out_of_scope"}
+{"question": "What do you think about the new accounting standard for leases?", "expected_id": "ABSTAIN", "kind": "out_of_scope"}
+{"question": "Are you planning to launch a cryptocurrency payment option?", "expected_id": "ABSTAIN", "kind": "out_of_scope"}
+{"question": "What's the outlook for your veterinary pharmacy business?", "expected_id": "ABSTAIN", "kind": "out_of_scope"}
+{"question": "Thanks for taking the question. I wanted to go back to the medical cost side - the 88.9 in the quarter was a bit higher than we modeled - is that outpatient again, and are you assuming any of that moderates in your '27 numbers?", "expected_id": "FQ-003", "kind": "multi_part"}
+{"question": "Great, thank you. Two quick ones on capital - first, how much buyback is assumed in the guide, and second, does that change your path to three times leverage?", "expected_id": "FQ-013", "kind": "multi_part"}
+{"question": "Hi, good morning. Marcus, maybe on the selling season - you mentioned strong retention, could you quantify that and talk about net new lives for January?", "expected_id": "FQ-007", "kind": "multi_part"}
+{"question": "Appreciate the color. Just on the 2027 EPS range - what would get you to the top end versus the bottom end?", "expected_id": "FQ-001", "kind": "multi_part"}

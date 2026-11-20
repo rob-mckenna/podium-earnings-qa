@@ -1,0 +1,32 @@
+[
+  {
+    "id": "AN-1",
+    "name": "Avery Chen",
+    "firm": "Fabrikam Securities"
+  },
+  {
+    "id": "AN-2",
+    "name": "Morgan Lee",
+    "firm": "Woodgrove Capital Markets"
+  },
+  {
+    "id": "AN-3",
+    "name": "Taylor Brooks",
+    "firm": "Tailspin Partners"
+  },
+  {
+    "id": "AN-4",
+    "name": "Riley Park",
+    "firm": "Litware Research"
+  },
+  {
+    "id": "AN-5",
+    "name": "Casey Morgan",
+    "firm": "Northwind Equity"
+  },
+  {
+    "id": "AN-6",
+    "name": "Jamie Rivera",
+    "firm": "Adventure Works Advisors"
+  }
+]
