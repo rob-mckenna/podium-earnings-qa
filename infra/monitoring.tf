@@ -31,8 +31,10 @@ resource "azurerm_monitor_private_link_scope" "main" {
   name                  = "${local.base_name}-ampls"
   resource_group_name   = azurerm_resource_group.main.name
   ingestion_access_mode = "PrivateOnly"
-  query_access_mode     = "PrivateOnly"
-  tags                  = local.tags
+  # Demo only: Open so logs can be read from the portal (access still needs Entra RBAC). Production: PrivateOnly
+  # with queries from a private network path or jumpbox.
+  query_access_mode = "Open"
+  tags              = local.tags
 }
 
 resource "azurerm_monitor_private_link_scoped_service" "log_analytics" {

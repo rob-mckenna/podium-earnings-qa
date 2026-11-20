@@ -381,7 +381,7 @@ Approved by the human in the M2 plan review (`.squad/decisions.md`, "M2 plan rev
 |---|---|
 | Log Analytics workspace | `local_authentication_enabled = false`, `internet_ingestion_access_type = "Disabled"`, `internet_query_access_type = "Disabled"` |
 | Application Insights (workspace-based) | `local_authentication_enabled = false`, `internet_ingestion_enabled = false`, `internet_query_enabled = false` |
-| Azure Monitor Private Link Scope (`<base>-ampls`, global) | `ingestion_access_mode = "PrivateOnly"`, `query_access_mode = "PrivateOnly"`; the workspace and Application Insights are scoped resources |
+| Azure Monitor Private Link Scope (`<base>-ampls`, global) | `ingestion_access_mode = "PrivateOnly"`, `query_access_mode = "Open"` (demo only); the workspace and Application Insights are scoped resources |
 | Private endpoint `<base>-pe-monitor` | In `snet-private-endpoints`, subresource `azuremonitor`, registered in the five Azure Monitor zones ([Private DNS zones](#bring-your-own-vnet-and-dns)) |
 | Role assignment | App system-assigned identity → `Monitoring Metrics Publisher` on Application Insights |
 | App settings | `APPLICATIONINSIGHTS_CONNECTION_STRING` (endpoints and resource ID) and `APPLICATIONINSIGHTS_AUTHENTICATION_STRING = "Authorization=AAD"` (system-assigned form) |
@@ -395,7 +395,7 @@ Those are RFC1918 addresses, so App Service sends them through VNet integration 
 
 **Trade-offs.**
 
-- **Query is private-only.** The portal (Logs, Transaction search, Live Metrics) and `az monitor` queries work
+- **Query access mode is `Open` (demo only).** The AMPLS default query mode lets clients outside the VNet query scoped resources, and access still requires Entra RBAC. Production should set `PrivateOnly` and query through a private network path or jump host. Note the workspace (`internet_query_access_type = "Disabled"`) and Application Insights (`internet_query_enabled = false`) keep their own resource-level query settings, which are independent of the AMPLS mode. The remaining text applies when those are private-only: the portal (Logs, Transaction search, Live Metrics) and `az monitor` queries work
   only from a client that resolves the private zones and reaches the VNet (VPN, ExpressRoute, a jump host).
   From the public internet the resources still appear in the portal, but queries are rejected. Azure Resource
   Manager operations (Terraform, metrics on other resources) are unaffected.
