@@ -45,26 +45,31 @@ git clone <your-repo-url> podium-earnings-qa && cd podium-earnings-qa   # M2 mer
 ./scripts/preflight.sh <subscription-id> eastus2
 ```
 
-**Windows: run every step from Git Bash** (not WSL bash, not a separate PowerShell window): `az`, `terraform`,
-`gh`, `git`, the `./scripts/*.sh` scripts and `copilot --agent squad`. Keep PowerShell 7 installed, because
-Copilot CLI uses it internally on Windows. For a PowerShell script such as `Reconcile-PodiumRepo.ps1`, run `pwsh -File ./Reconcile-PodiumRepo.ps1 ...` from
-Git Bash. The scripts do not set `MSYS_NO_PATHCONV` script-wide; prefix it (`MSYS_NO_PATHCONV=1 az ...`) only on
+**Windows: run every step from a bash shell on Windows: Git Bash or MSYS2 (MINGW64/UCRT64), not WSL bash** (and not
+a separate PowerShell window): `az`, `terraform`, `gh`, `git`, the `./scripts/*.sh` scripts and
+`copilot --agent squad`. The tested setup is MSYS2 UCRT64. Keep PowerShell 7 installed, because Copilot CLI uses it
+internally on Windows. For a PowerShell script such as `Reconcile-PodiumRepo.ps1`, run
+`pwsh -File ./Reconcile-PodiumRepo.ps1 ...` from the bash shell. The scripts do not set `MSYS_NO_PATHCONV` script-wide; prefix it (`MSYS_NO_PATHCONV=1 az ...`) only on
 an `az` command that passes a `/subscriptions/...` resource ID.
 
+**MSYS2 PATH:** set the Windows user environment variable `MSYS2_PATH_TYPE=inherit` so the shell sees the Windows
+`PATH` (Git Bash does this by default). Open a new terminal after any `PATH` change and restart Copilot.
+
 **Squad CLI on Windows:** `winget install --id bradygaster.Squad --exact` may not add `squad.exe` to `PATH`. If
-`command -v squad` finds nothing in Git Bash, locate it and add its folder to `PATH` in `~/.bashrc`:
+`command -v squad` finds nothing in the bash shell, locate it:
 
 ```bash
 find "$LOCALAPPDATA/Microsoft/WinGet/Packages" -maxdepth 3 -iname squad.exe
-echo 'export PATH="$PATH:$LOCALAPPDATA/Microsoft/WinGet/Packages/<package-folder>"' >> ~/.bashrc
 ```
 
-Without it the `squad_state` MCP server fails to start (`squad.exe: program not found`). Verify with
+Then add the folder containing `squad.exe` to the Windows user `PATH` (Start > Edit environment variables for your
+account > Path > New). Do the same for Python 3.12 and its `Scripts` folder if the python.org/winget installer did
+not add them. Do not edit `PATH` in `~/.bashrc` with a Windows path. Without it the `squad_state` MCP server fails to start (`squad.exe: program not found`). Verify with
 `squad --version` and `/mcp` showing `squad_state` connected.
 
 ### Multiple tenants / subscriptions
 
-Use **one Git Bash window per tenant/project**, each with its own Azure CLI profile via `AZURE_CONFIG_DIR`, so the
+Use **one bash window per tenant/project**, each with its own Azure CLI profile via `AZURE_CONFIG_DIR`, so the
 scripts, Terraform and azure-mcp all read the same sign-in. Add a function to `~/.bashrc`:
 
 ```bash
@@ -178,7 +183,7 @@ from your browser — it is outside the network. That is the point.
 cd .. && ./scripts/package-app.sh          # (you or the squad) written by the squad in M2; zip deploy with Entra auth
 ```
 
-On Windows, run it from Git Bash (not WSL bash or PowerShell).
+On Windows, run it from your bash shell (not WSL bash or PowerShell).
 
 Sign in as **ir-demo**. Open **Admin** (`<app_url>/admin.html`) → **Readiness**, **Network diagnostics**, then
 **Ingest collateral** and **Seed**. (Alternative from inside the VNet: `az webapp ssh -g $RG -n $(terraform -chdir=infra output -raw app_name)`,

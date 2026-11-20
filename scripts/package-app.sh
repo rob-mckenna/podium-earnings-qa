@@ -5,9 +5,10 @@
 # subscription must be the demo subscription in infra/terraform.tfvars.
 #
 #   usage: ./scripts/package-app.sh            (run from the repository root or anywhere inside it)
-#   On Windows, run it with Git Bash (not WSL bash) so it uses the same az login, Terraform and Python.
+#   On Windows, run it from a bash shell on Windows: Git Bash or MSYS2 (MINGW64/UCRT64), not WSL bash,
+#   so it uses the same az login, Terraform and Python.
 set -euo pipefail
-# Git Bash: no script-wide MSYS_NO_PATHCONV. If an az call ever passes a /subscriptions/... resource ID
+# Git Bash/MSYS2: no script-wide MSYS_NO_PATHCONV. If an az call ever passes a /subscriptions/... resource ID
 # (--scope, --ids, az rest --url), prefix only that call: MSYS_NO_PATHCONV=1 az ...
 
 # Resolve Python once. `command -v python3` can find the Windows Store stub, which runs nothing, so require a

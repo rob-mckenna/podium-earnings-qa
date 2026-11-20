@@ -48,15 +48,15 @@ The resource group is `rg-<name_prefix>-<environment>-<suffix>`.
   scripts use it to build and check the zip), and optionally `tflint` and
   `checkov`. Providers come from the registry or mirror your organisation allows. `.terraform.lock.hcl` is
   committed, so `terraform init` installs exactly the pinned versions.
-- **Windows: run every step from Git Bash**: `az`, `terraform`, `gh`, `git`, the `.sh` scripts
+- **Windows: run every step from a bash shell on Windows: Git Bash or MSYS2 (MINGW64/UCRT64), not WSL bash**: `az`, `terraform`, `gh`, `git`, the `.sh` scripts
   (`scripts/preflight.sh`, `scripts/package-app.sh`) and `copilot --agent squad`. Do not use WSL bash
   (`C:\WINDOWS\system32\bash.exe`) or a separate PowerShell window: WSL does not see the Windows `terraform` and
   Python, and mixing shells gives `az`, Terraform and azure-mcp different `AZURE_CONFIG_DIR` profiles (see
   "Multiple tenants / subscriptions" in `README.md`). PowerShell 7 must still be installed because Copilot CLI
-  uses it internally on Windows. Run any PowerShell script from Git Bash, for example
+  uses it internally on Windows. Run any PowerShell script from the bash shell, for example
   `pwsh -File ./Reconcile-PodiumRepo.ps1 ...`.
-- **Path conversion:** the scripts do not set `MSYS_NO_PATHCONV` script-wide, because that stops Git Bash
-  converting paths for other arguments. If you run an `az` command that passes a `/subscriptions/...` resource ID
+- **Path conversion:** the scripts do not set `MSYS_NO_PATHCONV` script-wide, because that stops the bash shell
+  (Git Bash/MSYS2) converting paths for other arguments. If you run an `az` command that passes a `/subscriptions/...` resource ID
   (`--scope`, `--ids`, `az rest --url`), prefix just that command: `MSYS_NO_PATHCONV=1 az ...`.
   See [What `package-app.sh` needs](#what-package-appsh-needs).
 - **Demo subscription:** run `az login`, then `az account set --subscription <id>`. Then confirm
@@ -140,7 +140,7 @@ cd ..
 ./scripts/package-app.sh
 ```
 
-On Windows, run it from Git Bash in the repository root, as above (not WSL bash or PowerShell; see
+On Windows, run it from your bash shell in the repository root, as above (not WSL bash or PowerShell; see
 [Prerequisites](#prerequisites)).
 
 `package-app.sh` (also the `deploy_command` output) does the following:
@@ -158,7 +158,7 @@ App Service then builds the app (`SCM_DO_BUILD_DURING_DEPLOYMENT=true`) and inst
 
 The script stops with an error if any of these is missing:
 
-- `bash` with the usual utilities the script calls (`sed`, `head`, `grep`, `tr`, `du`, `cut`, `mkdir`, `rm`). Git Bash and
+- `bash` with the usual utilities the script calls (`sed`, `head`, `grep`, `tr`, `du`, `cut`, `mkdir`, `rm`). Git Bash, MSYS2 and
   Linux/macOS shells provide them.
 - `az` and `terraform` on the `PATH`, and a working Python 3 (`python3`, or `python` if `python3` is missing or
   is the Windows Store stub). No `zip` tool is needed.
