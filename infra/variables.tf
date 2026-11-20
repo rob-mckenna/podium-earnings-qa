@@ -1,0 +1,247 @@
+variable "subscription_id" {
+  description = "Demo subscription ID. Must match `az account show` before any plan/apply."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$", var.subscription_id))
+    error_message = "subscription_id must be a GUID."
+  }
+}
+
+variable "location" {
+  description = "Azure region. Must offer every selected model (scripts/preflight.sh checks)."
+  type        = string
+  default     = "eastus2"
+}
+
+variable "name_prefix" {
+  description = "Prefix for resource names: <name_prefix>-<environment>-<suffix>."
+  type        = string
+  default     = "podium"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{1,11}[a-z0-9]$", var.name_prefix))
+    error_message = "name_prefix must be 3-13 lowercase letters, digits or hyphens, starting with a letter (service name length limits)."
+  }
+}
+
+variable "environment" {
+  description = "Environment label used in names."
+  type        = string
+  default     = "demo"
+
+  validation {
+    condition     = can(regex("^[a-z0-9]{2,8}$", var.environment))
+    error_message = "environment must be 2-8 lowercase letters or digits."
+  }
+}
+
+variable "tags" {
+  description = "Tags applied to every resource. Add the tags your subscription policy requires."
+  type        = map(string)
+  default     = {}
+}
+
+variable "vnet_address_space" {
+  description = "Address space of the VNet created when existing_vnet_id is null."
+  type        = list(string)
+  default     = ["10.40.0.0/16"]
+}
+
+variable "subnet_cidrs" {
+  description = "CIDRs for snet-app (VNet integration) and snet-private-endpoints. Ignored for existing_vnet_id."
+  type = object({
+    app               = string
+    private_endpoints = string
+  })
+  default = {
+    app               = "10.40.0.0/24"
+    private_endpoints = "10.40.1.0/24"
+  }
+}
+
+variable "existing_vnet_id" {
+  description = "Bring your own VNet. It must contain subnets named snet-app (delegated to Microsoft.Web/serverFarms) and snet-private-endpoints."
+  type        = string
+  default     = null
+}
+
+variable "create_private_dns_zones" {
+  description = "Create and link the privatelink DNS zones. When false, supply existing_private_dns_zone_ids."
+  type        = bool
+  default     = true
+}
+
+variable "existing_private_dns_zone_ids" {
+  description = "Existing private DNS zone IDs. Keys: cognitiveservices, openai, services_ai, search, postgres, vault (vault only with enable_key_vault)."
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition = var.create_private_dns_zones || alltrue([
+      for k in concat(
+        ["cognitiveservices", "openai", "services_ai", "search", "postgres"],
+        var.enable_key_vault ? ["vault"] : []
+      ) : contains(keys(var.existing_private_dns_zone_ids), k)
+    ])
+    error_message = "When create_private_dns_zones = false, existing_private_dns_zone_ids needs the keys cognitiveservices, openai, services_ai, search, postgres (and vault when enable_key_vault = true)."
+  }
+}
+
+variable "route_all_outbound_through_vnet" {
+  description = "Route all App Service outbound traffic through the VNet. Needs an egress path from snet-app for Entra metadata and the Python index (see infra/README.md, egress)."
+  type        = bool
+  default     = true
+}
+
+variable "allowed_ip_cidrs" {
+  description = "Optional inbound allow-list for the web app, in addition to Entra sign-in. Empty = no IP restriction."
+  type        = list(string)
+  default     = []
+}
+
+variable "entra_auth_client_id" {
+  description = "Client (application) ID of the Entra app registration with app roles Executive, IR, Admin."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$", var.entra_auth_client_id))
+    error_message = "entra_auth_client_id must be a GUID."
+  }
+}
+
+variable "app_service_sku" {
+  description = "App Service plan SKU."
+  type        = string
+  default     = "B2"
+}
+
+variable "python_version" {
+  description = "Python runtime version for the web app."
+  type        = string
+  default     = "3.12"
+}
+
+variable "search_sku" {
+  description = "Azure AI Search SKU: basic or standard."
+  type        = string
+  default     = "basic"
+
+  validation {
+    condition     = contains(["basic", "standard"], var.search_sku)
+    error_message = "search_sku must be basic or standard."
+  }
+}
+
+variable "postgres_sku" {
+  description = "PostgreSQL Flexible Server SKU (GP_Standard_D2ds_v5 for heavier demos)."
+  type        = string
+  default     = "B_Standard_B2s"
+}
+
+variable "postgres_version" {
+  description = "PostgreSQL major version."
+  type        = string
+  default     = "16"
+}
+
+variable "enable_key_vault" {
+  description = "Deploy an optional Key Vault (RBAC, purge protection, private endpoint). The design is keyless, so off by default."
+  type        = bool
+  default     = false
+}
+
+variable "chat_model" {
+  description = "Chat model deployment (picker, splitter, grader, coach, key points)."
+  type = object({
+    name     = string
+    version  = string
+    sku      = string
+    capacity = number
+  })
+  default = {
+    name     = "gpt-5.6-luna"
+    version  = "2026-07-09"
+    sku      = "GlobalStandard"
+    capacity = 50
+  }
+}
+
+variable "embedding_model" {
+  description = "Embedding model deployment."
+  type = object({
+    name       = string
+    version    = string
+    sku        = string
+    capacity   = number
+    dimensions = number
+  })
+  default = {
+    name       = "text-embedding-3-small"
+    version    = "1"
+    sku        = "GlobalStandard"
+    capacity   = 50
+    dimensions = 1536
+  }
+}
+
+variable "voice_model" {
+  description = "Realtime voice model deployment. Replace the placeholders with the name/version scripts/preflight.sh lists for your region."
+  type = object({
+    name     = string
+    version  = string
+    sku      = string
+    capacity = number
+  })
+  default = {
+    name     = "<verify gpt-realtime name>"
+    version  = "<verify>"
+    sku      = "GlobalStandard"
+    capacity = 1
+  }
+
+  validation {
+    condition     = !can(regex("[<>]", var.voice_model.name)) && !can(regex("[<>]", var.voice_model.version))
+    error_message = "voice_model still holds the <verify ...> placeholders. Set the real model name and version in terraform.tfvars (see scripts/preflight.sh output)."
+  }
+}
+
+variable "transcribe_model" {
+  description = "Transcription model deployment. Replace the placeholders with the name/version scripts/preflight.sh lists for your region."
+  type = object({
+    name     = string
+    version  = string
+    sku      = string
+    capacity = number
+  })
+  default = {
+    name     = "<verify transcription model>"
+    version  = "<verify>"
+    sku      = "GlobalStandard"
+    capacity = 1
+  }
+
+  validation {
+    condition     = !can(regex("[<>]", var.transcribe_model.name)) && !can(regex("[<>]", var.transcribe_model.version))
+    error_message = "transcribe_model still holds the <verify ...> placeholders. Set the real model name and version in terraform.tfvars (see scripts/preflight.sh output)."
+  }
+}
+
+variable "enable_gpt_live" {
+  description = "Deploy gpt-live-1 (2026-09-10). The region must offer it."
+  type        = bool
+  default     = false
+}
+
+variable "enable_speech_diarization" {
+  description = "Set SPEECH_DIARIZATION_ENABLED and SPEECH_RESOURCE_ID (Speech runs on the Foundry resource)."
+  type        = bool
+  default     = false
+}
+
+# Not in SQUAD_BOOTSTRAP.md 9.3: needed so the PIP_INDEX_URL app setting (section 8) can be set by Terraform (no drift).
+variable "pip_index_url" {
+  description = "Approved Python package index URL for the build-time pip install (PIP_INDEX_URL). Empty = the setting is not created."
+  type        = string
+  default     = ""
+}

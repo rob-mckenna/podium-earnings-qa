@@ -1,0 +1,55 @@
+# Copy to terraform.tfvars (git-ignored) and edit. Never commit terraform.tfvars.
+subscription_id = "00000000-0000-0000-0000-000000000000"
+
+# App registration with app roles Executive, IR, Admin (HANDS_ON_LAB.md Module 1, step 1).
+entra_auth_client_id = "00000000-0000-0000-0000-000000000000"
+
+# Add the tags your subscription policy requires.
+tags = {
+  owner = "your-alias"
+}
+
+# location    = "eastus2"
+# name_prefix = "podium"
+# environment = "demo"
+
+# Replace with names/versions listed by ./scripts/preflight.sh for your region. The defaults are placeholders and
+# fail validation on purpose.
+voice_model = {
+  name     = "<replace with the realtime model name>"
+  version  = "<replace>"
+  sku      = "GlobalStandard"
+  capacity = 1
+}
+
+transcribe_model = {
+  name     = "<replace with the transcription model name>"
+  version  = "<replace>"
+  sku      = "GlobalStandard"
+  capacity = 1
+}
+
+# Approved Python index for the build-time pip install (leave empty to use the App Service default).
+# pip_index_url = "<approved-python-index-url>"
+
+# Set to false for a quick demo when snet-app has no egress path (see infra/README.md, egress).
+# route_all_outbound_through_vnet = true
+
+# allowed_ip_cidrs         = ["203.0.113.10/32"]
+# enable_gpt_live          = false
+# enable_speech_diarization = false
+# enable_key_vault         = false
+# search_sku               = "basic"
+# postgres_sku             = "B_Standard_B2s"
+
+# Bring your own network:
+# existing_vnet_id              = "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.Network/virtualNetworks/<vnet>"
+# create_private_dns_zones      = false
+# existing_private_dns_zone_ids = {
+#   cognitiveservices = "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.Network/privateDnsZones/privatelink.cognitiveservices.azure.com"
+#   openai            = "..."
+#   services_ai       = "..."
+#   search            = "..."
+#   postgres          = "..."
+#   vault             = "..."
+# }

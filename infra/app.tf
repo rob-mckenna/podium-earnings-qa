@@ -1,0 +1,125 @@
+locals {
+  app_settings = merge(
+    {
+      AZURE_TENANT_ID = local.tenant_id
+
+      FOUNDRY_ACCOUNT_ENDPOINT = "https://${local.names.foundry}.cognitiveservices.azure.com/"
+      AZURE_OPENAI_ENDPOINT    = "https://${local.names.foundry}.openai.azure.com/openai/v1/"
+      FOUNDRY_PROJECT_ENDPOINT = "https://${local.names.foundry}.services.ai.azure.com/api/projects/${azurerm_cognitive_account_project.podium.name}"
+
+      CHAT_DEPLOYMENT       = local.chat_deployment
+      EMBEDDING_DEPLOYMENT  = local.embedding_deployment
+      EMBEDDING_DIMENSIONS  = tostring(var.embedding_model.dimensions)
+      VOICE_DEPLOYMENT      = local.voice_deployment
+      TRANSCRIBE_DEPLOYMENT = local.transcribe_deployment
+      GPT_LIVE_DEPLOYMENT   = var.enable_gpt_live ? local.gpt_live_deployment : ""
+      VOICE_PROVIDER        = "realtime"
+
+      SPEECH_DIARIZATION_ENABLED = tostring(var.enable_speech_diarization)
+      SPEECH_RESOURCE_ID         = var.enable_speech_diarization ? azurerm_cognitive_account.foundry.id : ""
+
+      SEARCH_ENDPOINT    = "https://${local.names.search}.search.windows.net"
+      SEARCH_INDEX       = "podium-collateral"
+      SEARCH_SYNONYM_MAP = "podium-synonyms"
+
+      PGHOST     = azurerm_postgresql_flexible_server.main.fqdn
+      PGDATABASE = "podium"
+      PGUSER     = local.names.app
+      PGPORT     = "5432"
+      PGSSLMODE  = "require"
+
+      RETRIEVER                  = "search"
+      MATCH_CONFIDENCE_THRESHOLD = "0.70"
+      CANDIDATE_TOP_K            = "5"
+
+      COLLATERAL_PDF    = "data/focus_questions.pdf"
+      INGEST_ON_STARTUP = "false"
+      PAGE_IMAGE_DPI    = "110"
+
+      AUTH_MODE  = "easyauth"
+      MOCK_AZURE = "false"
+
+      APPLICATIONINSIGHTS_CONNECTION_STRING = azurerm_application_insights.main.connection_string
+      OTEL_SERVICE_NAME                     = "podium"
+
+      SCM_DO_BUILD_DURING_DEPLOYMENT = "true"
+      WEBSITES_PORT                  = "8000"
+    },
+    var.pip_index_url == "" ? {} : { PIP_INDEX_URL = var.pip_index_url }
+  )
+}
+
+resource "azurerm_service_plan" "main" {
+  name                = local.names.plan
+  location            = azurerm_resource_group.main.location
+  resource_group_name = azurerm_resource_group.main.name
+  os_type             = "Linux"
+  sku_name            = var.app_service_sku
+  tags                = local.tags
+}
+
+resource "azurerm_linux_web_app" "main" {
+  name                = local.names.app
+  location            = azurerm_resource_group.main.location
+  resource_group_name = azurerm_resource_group.main.name
+  service_plan_id     = azurerm_service_plan.main.id
+  tags                = local.tags
+
+  https_only                                     = true
+  public_network_access_enabled                  = true
+  virtual_network_subnet_id                      = local.subnet_app_id
+  ftp_publish_basic_authentication_enabled       = false
+  webdeploy_publish_basic_authentication_enabled = false
+
+  app_settings = local.app_settings
+
+  identity {
+    type = "SystemAssigned"
+  }
+
+  site_config {
+    always_on              = true
+    websockets_enabled     = true
+    ftps_state             = "Disabled"
+    http2_enabled          = true
+    minimum_tls_version    = "1.2"
+    vnet_route_all_enabled = var.route_all_outbound_through_vnet
+    app_command_line       = "uvicorn app.main:app --host 0.0.0.0 --port 8000"
+
+    ip_restriction_default_action = length(var.allowed_ip_cidrs) > 0 ? "Deny" : "Allow"
+
+    dynamic "ip_restriction" {
+      for_each = { for i, cidr in var.allowed_ip_cidrs : "allow-${i}" => { cidr = cidr, priority = 100 + i } }
+      content {
+        name       = ip_restriction.key
+        action     = "Allow"
+        ip_address = ip_restriction.value.cidr
+        priority   = ip_restriction.value.priority
+      }
+    }
+
+    application_stack {
+      python_version = var.python_version
+    }
+  }
+
+  # Easy Auth v2, Microsoft Entra ID, no client secret anywhere: without a secret App Service uses the
+  # ID-token (implicit) flow. The app registration must have ID-token issuance enabled (HANDS_ON_LAB.md Module 1).
+  auth_settings_v2 {
+    auth_enabled           = true
+    require_authentication = true
+    unauthenticated_action = "RedirectToLoginPage"
+    default_provider       = "azureactivedirectory"
+    require_https          = true
+    runtime_version        = "~1"
+
+    active_directory_v2 {
+      client_id            = var.entra_auth_client_id
+      tenant_auth_endpoint = "https://login.microsoftonline.com/${local.tenant_id}/v2.0/"
+    }
+
+    login {
+      token_store_enabled = true
+    }
+  }
+}

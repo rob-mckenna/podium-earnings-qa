@@ -1,0 +1,128 @@
+# Foundry resource (kind AIServices, project management enabled) + Foundry project. No hubs, no storage.
+resource "azurerm_cognitive_account" "foundry" {
+  name                = local.names.foundry
+  location            = azurerm_resource_group.main.location
+  resource_group_name = azurerm_resource_group.main.name
+  kind                = "AIServices"
+  sku_name            = "S0"
+  tags                = local.tags
+
+  project_management_enabled    = true
+  custom_subdomain_name         = local.names.foundry
+  public_network_access_enabled = false
+  local_auth_enabled            = false
+
+  identity {
+    type = "SystemAssigned"
+  }
+
+  network_acls {
+    default_action = "Deny"
+  }
+}
+
+resource "azurerm_cognitive_account_project" "podium" {
+  name                 = local.names.project
+  cognitive_account_id = azurerm_cognitive_account.foundry.id
+  location             = azurerm_resource_group.main.location
+  display_name         = "Podium earnings Q&A"
+  description          = "Evaluation runs and tracing for Podium (synthetic data only)."
+  tags                 = local.tags
+
+  identity {
+    type = "SystemAssigned"
+  }
+}
+
+# Model deployments are written one after another: the service rejects concurrent deployment writes.
+resource "azurerm_cognitive_deployment" "chat" {
+  name                 = local.chat_deployment
+  cognitive_account_id = azurerm_cognitive_account.foundry.id
+
+  model {
+    format  = "OpenAI"
+    name    = var.chat_model.name
+    version = var.chat_model.version
+  }
+
+  sku {
+    name     = var.chat_model.sku
+    capacity = var.chat_model.capacity
+  }
+
+  depends_on = [azurerm_cognitive_account_project.podium]
+}
+
+resource "azurerm_cognitive_deployment" "embedding" {
+  name                 = local.embedding_deployment
+  cognitive_account_id = azurerm_cognitive_account.foundry.id
+
+  model {
+    format  = "OpenAI"
+    name    = var.embedding_model.name
+    version = var.embedding_model.version
+  }
+
+  sku {
+    name     = var.embedding_model.sku
+    capacity = var.embedding_model.capacity
+  }
+
+  depends_on = [azurerm_cognitive_deployment.chat]
+}
+
+resource "azurerm_cognitive_deployment" "voice" {
+  name                 = local.voice_deployment
+  cognitive_account_id = azurerm_cognitive_account.foundry.id
+
+  model {
+    format  = "OpenAI"
+    name    = var.voice_model.name
+    version = var.voice_model.version
+  }
+
+  sku {
+    name     = var.voice_model.sku
+    capacity = var.voice_model.capacity
+  }
+
+  depends_on = [azurerm_cognitive_deployment.embedding]
+}
+
+resource "azurerm_cognitive_deployment" "transcribe" {
+  name                 = local.transcribe_deployment
+  cognitive_account_id = azurerm_cognitive_account.foundry.id
+
+  model {
+    format  = "OpenAI"
+    name    = var.transcribe_model.name
+    version = var.transcribe_model.version
+  }
+
+  sku {
+    name     = var.transcribe_model.sku
+    capacity = var.transcribe_model.capacity
+  }
+
+  depends_on = [azurerm_cognitive_deployment.voice]
+}
+
+resource "azurerm_cognitive_deployment" "gpt_live" {
+  count = var.enable_gpt_live ? 1 : 0
+
+  name                 = local.gpt_live_deployment
+  cognitive_account_id = azurerm_cognitive_account.foundry.id
+
+  model {
+    format  = "OpenAI"
+    name    = "gpt-live-1"
+    version = "2026-09-10"
+  }
+
+  sku {
+    name     = "GlobalStandard"
+    capacity = 1
+  }
+
+  depends_on = [azurerm_cognitive_deployment.transcribe]
+}
