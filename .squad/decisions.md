@@ -103,6 +103,32 @@
 - Pins (verified with `pip index versions`, 2026-11-20): `openai==3.50.0` (major 3, not 1.x; the app targets the `/openai/v1/` endpoint — re-verify the client API in M3 before coding against it), `azure-ai-projects==2.11.0`, others latest stable. Transitive deps are not pinned (no lock file); Tester/Lead to decide on a constraints file.
 **Why:** Keeps guardrails 7/13 enforceable server side; pins must be confirmed resolvable on `<approved-python-index-url>`.
 
+### 2026-11-20: Rob's answers to open questions (deployment scope)
+**By:** Rob McKenna (via Squad Coordinator)
+**What:**
+- OQ-10: demo subscription `bcf6ee84-d4fe-4186-9f0f-24f7407da08d` (tenant `ecf423e6-…`), resource group `rg-podium-demo`, region **westus3**. Rob's account can create the Podium app registration and assign users.
+- OQ-07: egress for the demo = `route_all_outbound_through_vnet = false` (no NAT gateway, no firewall).
+- OQ-02: approved gpt-realtime-2.1 (voice) and gpt-realtime-whisper (transcription), subject to westus3 availability (Infra verifies before plan).
+- OQ-06 (partial): approved Python index `https://packagefeedproxy.microsoft.io/pypi/simple/`. npm registry, CLI versions and container registry still open.
+- PRs #12, #11, #10 reviewed and merged by Rob.
+**Why:** Unblocks M2 `terraform plan`; apply still requires Rob's approval of the posted plan summary (HR-11).
+
+### 2026-11-20: M2 plan review decisions
+**By:** Rob McKenna (via Squad Coordinator)
+**What:**
+- Resource group: accept the Terraform-generated `rg-podium-demo-<suffix>` (no naming change).
+- Monitoring: disable local auth on Log Analytics and Application Insights (Entra-only ingestion) **and** add Azure Monitor Private Link Scope (AMPLS) with private endpoint/DNS — approved network posture change.
+- Easy Auth client ID: Rob creates the Podium app registration; apply waits for its appId.
+**Why:** Aligns monitoring with guardrail 7 / HR-06 (keyless, private endpoints).
+
+### 2026-11-20: Monitoring query access + Podium app registration
+**By:** Rob McKenna (via Squad Coordinator); app registration created by Infra
+**What:**
+- Monitoring query access stays **PrivateOnly** (AMPLS). Portal Logs/Transaction search/Live Metrics need VNet access; HANDS_ON_LAB notes this.
+- Entra app registration `podium-earnings-qa` (name per HANDS_ON_LAB Module 1): appId `573be18e-be75-4236-979a-2b45e4ac967d`, single tenant, ID tokens only, no secret/certificate/federated credential, app roles Executive/IR/Admin, `appRoleAssignmentRequired = true`; Rob assigned all three roles.
+- Redirect URI is added after apply (web app name has an apply-time suffix): `az ad app update --id <appId> --web-redirect-uris "<app_url>/.auth/login/aad/callback"`.
+- Lab test users (exec-demo, ir-demo) not yet assigned.
+**Why:** Completes OQ-07/OQ-10 inputs for the M2 apply.
 ## Open Questions
 
 ### 2026-11-20: OQ-01 — Document Intelligence grey-highlight detection (internal-only text)
