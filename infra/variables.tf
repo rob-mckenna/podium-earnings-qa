@@ -240,8 +240,13 @@ variable "enable_speech_diarization" {
 }
 
 # Not in SQUAD_BOOTSTRAP.md 9.3: needed so the PIP_INDEX_URL app setting (section 8) can be set by Terraform (no drift).
+# Required with no default: an unset value would let the App Service build install from public PyPI (guardrail 12).
 variable "pip_index_url" {
-  description = "Approved Python package index URL for the build-time pip install (PIP_INDEX_URL). Empty = the setting is not created."
+  description = "Approved Python package index URL (<approved-python-index-url>) for the build-time pip install (PIP_INDEX_URL). HTTPS only; never embed feed credentials in the URL."
   type        = string
-  default     = ""
+
+  validation {
+    condition     = can(regex("^https://[^/@[:space:]]+(/[^@[:space:]]*)?$", var.pip_index_url))
+    error_message = "pip_index_url must be the approved Python index as an https:// URL with no embedded credentials (no user:pass@ or token@) and no spaces. Replace the <approved-python-index-url> placeholder."
+  }
 }

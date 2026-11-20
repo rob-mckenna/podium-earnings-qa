@@ -1,52 +1,51 @@
 locals {
-  app_settings = merge(
-    {
-      AZURE_TENANT_ID = local.tenant_id
+  app_settings = {
+    AZURE_TENANT_ID = local.tenant_id
 
-      FOUNDRY_ACCOUNT_ENDPOINT = "https://${local.names.foundry}.cognitiveservices.azure.com/"
-      AZURE_OPENAI_ENDPOINT    = "https://${local.names.foundry}.openai.azure.com/openai/v1/"
-      FOUNDRY_PROJECT_ENDPOINT = "https://${local.names.foundry}.services.ai.azure.com/api/projects/${azurerm_cognitive_account_project.podium.name}"
+    FOUNDRY_ACCOUNT_ENDPOINT = "https://${local.names.foundry}.cognitiveservices.azure.com/"
+    AZURE_OPENAI_ENDPOINT    = "https://${local.names.foundry}.openai.azure.com/openai/v1/"
+    FOUNDRY_PROJECT_ENDPOINT = "https://${local.names.foundry}.services.ai.azure.com/api/projects/${azurerm_cognitive_account_project.podium.name}"
 
-      CHAT_DEPLOYMENT       = local.chat_deployment
-      EMBEDDING_DEPLOYMENT  = local.embedding_deployment
-      EMBEDDING_DIMENSIONS  = tostring(var.embedding_model.dimensions)
-      VOICE_DEPLOYMENT      = local.voice_deployment
-      TRANSCRIBE_DEPLOYMENT = local.transcribe_deployment
-      GPT_LIVE_DEPLOYMENT   = var.enable_gpt_live ? local.gpt_live_deployment : ""
-      VOICE_PROVIDER        = "realtime"
+    CHAT_DEPLOYMENT       = local.chat_deployment
+    EMBEDDING_DEPLOYMENT  = local.embedding_deployment
+    EMBEDDING_DIMENSIONS  = tostring(var.embedding_model.dimensions)
+    VOICE_DEPLOYMENT      = local.voice_deployment
+    TRANSCRIBE_DEPLOYMENT = local.transcribe_deployment
+    GPT_LIVE_DEPLOYMENT   = var.enable_gpt_live ? local.gpt_live_deployment : ""
+    VOICE_PROVIDER        = "realtime"
 
-      SPEECH_DIARIZATION_ENABLED = tostring(var.enable_speech_diarization)
-      SPEECH_RESOURCE_ID         = var.enable_speech_diarization ? azurerm_cognitive_account.foundry.id : ""
+    SPEECH_DIARIZATION_ENABLED = tostring(var.enable_speech_diarization)
+    SPEECH_RESOURCE_ID         = var.enable_speech_diarization ? azurerm_cognitive_account.foundry.id : ""
 
-      SEARCH_ENDPOINT    = "https://${local.names.search}.search.windows.net"
-      SEARCH_INDEX       = "podium-collateral"
-      SEARCH_SYNONYM_MAP = "podium-synonyms"
+    SEARCH_ENDPOINT    = "https://${local.names.search}.search.windows.net"
+    SEARCH_INDEX       = "podium-collateral"
+    SEARCH_SYNONYM_MAP = "podium-synonyms"
 
-      PGHOST     = azurerm_postgresql_flexible_server.main.fqdn
-      PGDATABASE = "podium"
-      PGUSER     = local.names.app
-      PGPORT     = "5432"
-      PGSSLMODE  = "require"
+    PGHOST     = azurerm_postgresql_flexible_server.main.fqdn
+    PGDATABASE = "podium"
+    PGUSER     = local.names.app
+    PGPORT     = "5432"
+    PGSSLMODE  = "require"
 
-      RETRIEVER                  = "search"
-      MATCH_CONFIDENCE_THRESHOLD = "0.70"
-      CANDIDATE_TOP_K            = "5"
+    RETRIEVER                  = "search"
+    MATCH_CONFIDENCE_THRESHOLD = "0.70"
+    CANDIDATE_TOP_K            = "5"
 
-      COLLATERAL_PDF    = "data/focus_questions.pdf"
-      INGEST_ON_STARTUP = "false"
-      PAGE_IMAGE_DPI    = "110"
+    COLLATERAL_PDF    = "data/focus_questions.pdf"
+    INGEST_ON_STARTUP = "false"
+    PAGE_IMAGE_DPI    = "110"
 
-      AUTH_MODE  = "easyauth"
-      MOCK_AZURE = "false"
+    AUTH_MODE  = "easyauth"
+    MOCK_AZURE = "false"
 
-      APPLICATIONINSIGHTS_CONNECTION_STRING = azurerm_application_insights.main.connection_string
-      OTEL_SERVICE_NAME                     = "podium"
+    APPLICATIONINSIGHTS_CONNECTION_STRING = azurerm_application_insights.main.connection_string
+    OTEL_SERVICE_NAME                     = "podium"
 
-      SCM_DO_BUILD_DURING_DEPLOYMENT = "true"
-      WEBSITES_PORT                  = "8000"
-    },
-    var.pip_index_url == "" ? {} : { PIP_INDEX_URL = var.pip_index_url }
-  )
+    # The build-time pip install reads PIP_INDEX_URL, so it always points at the approved index.
+    SCM_DO_BUILD_DURING_DEPLOYMENT = "true"
+    PIP_INDEX_URL                  = var.pip_index_url
+    WEBSITES_PORT                  = "8000"
+  }
 }
 
 resource "azurerm_service_plan" "main" {

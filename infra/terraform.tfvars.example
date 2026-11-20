@@ -29,8 +29,10 @@ transcribe_model = {
   capacity = 1
 }
 
-# Approved Python index for the build-time pip install (leave empty to use the App Service default).
-# pip_index_url = "<approved-python-index-url>"
+# Required. Approved Python index for the build-time pip install (sets PIP_INDEX_URL; guardrail 12).
+# Replace the placeholder with <approved-python-index-url>: an https:// URL with no user:pass@ or token@.
+# Never put feed credentials in this URL (they would land in app settings and Terraform state).
+pip_index_url = "<approved-python-index-url>"
 
 # Set to false for a quick demo when snet-app has no egress path (see infra/README.md, egress).
 # route_all_outbound_through_vnet = true

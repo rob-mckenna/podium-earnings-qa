@@ -1,158 +1,388 @@
-# Podium — earnings-call executive preparation and live-call assist (POC kit)
+# Podium infrastructure (Terraform)
 
-Everything a GitHub Squad team (an AI agent team in GitHub Copilot CLI) needs to build a full, demo-ready
-**Podium** application on a network-isolated, keyless Azure environment — under organizational package
-restrictions (no npm in the app, approved feeds only).
+This folder deploys the Podium demo to one resource group, following `SQUAD_BOOTSTRAP.md` §9. It creates:
 
-| File | Purpose |
+- a Foundry resource and a Foundry project (no hub);
+- the model deployments;
+- Azure AI Search;
+- PostgreSQL Flexible Server;
+- a Linux App Service with Easy Auth;
+- an optional Key Vault;
+- the network: a VNet, private endpoints and private DNS;
+- monitoring.
+
+The design has these properties:
+
+- **Keyless.** Every data plane has local or key auth disabled, and the app uses only its system-assigned identity.
+- **Private.** Every data plane has public access disabled and is reached through a private endpoint. Only the web
+  app is public, and it sits behind Entra sign-in.
+- **No Azure Storage accounts** (zero), **no hub or `Microsoft.MachineLearningServices` resources**, and **no
+  relay or messaging service**. Real time runs on native WebSockets on App Service.
+
+| File | Contents |
 |---|---|
-| `SQUAD_BOOTSTRAP.md` | Source of truth: mission, guardrails, architecture, contracts, data model, Terraform requirements, milestones M0–M8, team and models |
-| `KICKOFF_PROMPT.md` | Prompt to start the squad + one follow-up prompt per milestone (incl. pasting `terraform plan` errors and `terraform output`) |
-| `HANDS_ON_LAB.md` | Hands-on lab of the full solution with expected results, a 15-minute talk track and troubleshooting |
-| `data/` | Synthetic collateral and labelled data: 43-page focus-questions PDF, 32 focus questions + 30 "if pressed" children, synonyms, IR rules, reminders, personas, live script, 123-item retrieval eval set, 60 labelled practice answers — see `data/README.md` |
-| `scripts/generate_synthetic_data.py` | Regenerates `data/` deterministically (Python stdlib + reportlab) |
-| `scripts/preflight.sh` | Pre-deployment checks (read-only except optional provider registration): tooling and approved versions, npm-free app, policy assignments, providers, model availability, and (once written) `infra/` static checks |
-| `squad-config/config.example.json` | Per-agent model pinning template for `.squad/config.json` |
-| `.github/copilot-instructions.md` | Guardrails summary used by Squad and by the Copilot coding agent fallback |
-| `.github/mcp.json` | Shared MCP servers for the squad (Microsoft Learn, Azure MCP, Terraform) — see `SQUAD_BOOTSTRAP.md` §12 |
-| `.npmrc.example` | Developer-tooling npm config pointing at the approved feed (the app itself has no npm) |
-| `.gitignore` | Terraform state, tfvars, `.env`, virtualenvs, caches, `node_modules/` |
+| `providers.tf` | Terraform ≥ 1.9, `hashicorp/azurerm = 5.14.0`, `hashicorp/random = 3.9.1`, local state, `resource_provider_registrations = "none"` |
+| `variables.tf` | §9.3 variables plus `pip_index_url` (see [Variables](#variables)) |
+| `main.tf` | Name suffix, naming and tags, resource group, optional Key Vault |
+| `network.tf` | VNet, subnets, NSGs (or bring-your-own), private DNS zones and links, private endpoints |
+| `ai.tf` | Foundry resource (`AIServices`, `S0`), Foundry project, sequential model deployments |
+| `search.tf` | Azure AI Search (semantic ranker `free`, Entra only) |
+| `postgres.tf` | PostgreSQL Flexible Server (Entra only, app identity as administrator, `VECTOR`, database `podium`) |
+| `app.tf` | App Service plan, web app, all §8 app settings, Easy Auth v2 |
+| `rbac.tf` | Role assignments for the app identity and the deployer |
+| `monitoring.tf` | Log Analytics workspace and workspace-based Application Insights |
+| `outputs.tf` | §9.4 outputs |
+| `terraform.tfvars.example` | Copy to `terraform.tfvars` (git-ignored) |
 
-**The squad builds the code and the infrastructure.** There is no application code and no Terraform in this
-kit: the Infra member writes `infra/` to `SQUAD_BOOTSTRAP.md` §9 (milestone M2), the Security reviewer approves
-it, and the Infra member runs `terraform plan` / `apply` from the Squad session after you approve (guardrail 12).
-Only you run `terraform destroy`. The design uses a **Microsoft Foundry resource with a Foundry
-project** — never a hub — zero storage accounts, and native WebSockets for real time.
+Names follow `<name_prefix>-<environment>-<suffix>`. The suffix is a 5-character `random_string` held in state.
+The resource group is `rg-<name_prefix>-<environment>-<suffix>`.
 
 ---
 
-## Get started (npm-restricted organizations)
+## Prerequisites
 
-### 1. Prerequisites
-- Git, GitHub CLI (`gh`), Azure CLI 2.70+, Terraform 1.9+, Python 3.12 — from your organization's software catalog.
-- For the squad's MCP servers: .NET 10 SDK (Azure MCP via `dotnet dnx`) and Docker (Terraform MCP) — no npm needed.
-- Node.js and npm **only as developer tooling** for Copilot CLI and Squad CLI, at the versions your platform team
-  approves. The Podium app never uses npm.
-- Approved feed values from your platform team (keep these placeholders until you have them):
+- **Tools:** Terraform ≥ 1.9, Azure CLI, `bash` and `zip` (the scripts are bash), and optionally `tflint` and
+  `checkov`. Providers come from the registry or mirror your organisation allows. `.terraform.lock.hcl` is
+  committed, so `terraform init` installs exactly the pinned versions.
+- **Demo subscription:** run `az login`, then `az account set --subscription <id>`. Then confirm
+  `az account show --query id -o tsv` matches `subscription_id` in `terraform.tfvars`. Check this before every
+  plan, apply or deploy (guardrail 15).
+- **Azure rights on the subscription or resource-group scope:**
+  - rights to create the resources;
+  - rights to create role assignments (`rbac.tf`), for example Owner or Contributor plus Role Based Access
+    Control Administrator;
+  - with [bring-your-own VNet](#bring-your-own-vnet-and-dns), `subnets/join/action` on the existing subnets.
+- **Entra app registration** with the app roles `Executive`, `IR` and `Admin`, and ID-token issuance enabled
+  (`HANDS_ON_LAB.md` Module 1, step 1). Its `appId` is `entra_auth_client_id`. See
+  [Easy Auth without a client secret](#easy-auth-without-a-client-secret).
+- **Approved Python index:** the `<approved-python-index-url>` for `pip_index_url`. It is required.
+- **Preflight.** From the repository root, run:
 
-| Placeholder | Used for |
+  ```bash
+  ./scripts/preflight.sh <subscription-id> [region]
+  ```
+
+  It checks:
+  - tooling and approved CLI versions;
+  - the npm-free app and the Python pins;
+  - sign-in and the policy assignments in scope;
+  - the `infra/` static checks (see [Policy and static checks](#policy-and-static-checks));
+  - model availability in the region.
+
+  It also **registers missing resource providers**, because `providers.tf` sets
+  `resource_provider_registrations = "none"` and Terraform never registers providers itself. That registration
+  is the only Azure change preflight can make. Set `PREFLIGHT_READ_ONLY=1` to skip it. Use the model names and
+  versions it lists for `voice_model` and `transcribe_model`.
+
+## Deploy
+
+Run every step from `infra/` unless noted.
+
+```bash
+cd infra
+cp terraform.tfvars.example terraform.tfvars   # git-ignored; never commit it
+```
+
+Edit `terraform.tfvars`:
+
+- Set `subscription_id`, `entra_auth_client_id`, `pip_index_url` and the `tags` your policy requires.
+- Set `voice_model` and `transcribe_model` from the preflight output. The `<verify …>` and `<replace …>`
+  placeholders fail validation on purpose.
+- Settle the [egress decision](#egress-and-route-all-oq-07) before you plan.
+
+```bash
+az account show --query "{name:name, id:id}" -o table   # must be the demo subscription
+terraform init
+terraform fmt -check -recursive
+terraform validate
+terraform plan -out tfplan
+```
+
+Before you apply, review the plan:
+
+- Post the plan summary (add / change / destroy counts) for review. Security reviews the saved plan before the
+  first `apply`.
+- **Stop and ask the human** if the plan destroys or replaces anything, reaches outside the demo resource group,
+  or changes names, SKUs or network posture.
+- Check that there are no policy denials.
+
+Then apply **the saved plan only**:
+
+```bash
+terraform apply tfplan     # about 20-30 minutes; model deployments are created one after another
+terraform output
+```
+
+Finish the app registration (`HANDS_ON_LAB.md` Module 1, step 4):
+
+1. Add the redirect URI `$(terraform output -raw app_url)/.auth/login/aad/callback`.
+2. Assign users to app roles.
+
+Then deploy the application from the repository root:
+
+```bash
+cd ..
+./scripts/package-app.sh
+```
+
+`package-app.sh` (also the `deploy_command` output) does the following:
+
+1. Checks that `az account show` matches `subscription_id` in `infra/terraform.tfvars`.
+2. Zips `app/`, `data/` and `requirements.txt`.
+3. Runs `az webapp deploy --type zip` with your Entra sign-in. It uses no storage account and no publishing
+   credentials.
+
+App Service then builds the app (`SCM_DO_BUILD_DURING_DEPLOYMENT=true`) and installs `requirements.txt` from
+`PIP_INDEX_URL`. Re-run the script after each merged app milestone.
+
+Ingestion and seeding run **inside the VNet**, because the data planes are private. Use either of these:
+
+- the Admin page buttons (`/api/admin/ingest`, `/api/admin/seed`);
+- SSH or Kudu on App Service: `python -m app.ingest && python -m app.seed`.
+
+Never open public access to seed.
+
+## Outputs
+
+These names are fixed by §9.4, and the lab depends on them.
+
+| Output | Value |
 |---|---|
-| `<approved-npm-registry-url>` | Installing Copilot CLI and Squad CLI |
-| `<approved-copilot-cli-version>` | Pinned GitHub Copilot CLI version |
-| `<approved-squad-cli-version>` | Pinned Squad CLI version |
-| `<approved-python-index-url>` | `PIP_INDEX_URL` for all Python packages (local and App Service build) |
-| `<approved-container-registry>` | Base image in the squad's `Dockerfile` (production path) |
+| `resource_group` | Resource group name |
+| `app_name` | App Service name. It is also the PostgreSQL Entra administrator name and `PGUSER` |
+| `app_url` | `https://<app default hostname>`. Entra sign-in is required |
+| `foundry_account` | Foundry resource (Cognitive Services account) name |
+| `foundry_project` | Foundry project name |
+| `foundry_project_endpoint` | `https://<foundry>.services.ai.azure.com/api/projects/<project>`, used by `azure-ai-projects` |
+| `search_service` | Azure AI Search service name |
+| `postgres_fqdn` | PostgreSQL FQDN. It resolves to a private IP inside the VNet |
+| `private_endpoint_ips` | Map `foundry`, `search`, `postgres`, plus `keyvault` when `enable_key_vault = true` |
+| `storage_accounts_created` | Always `0` |
+| `deploy_command` | `./scripts/package-app.sh` |
 
-### 2. Point npm at the approved feed (user level)
-```bash
-cp .npmrc.example ~/.npmrc        # then replace the placeholders; add the auth line your feed requires
-npm config get registry           # must print <approved-npm-registry-url>
-```
+None of the outputs is sensitive.
 
-### 3. Install the pinned, approved CLIs
-```bash
-npm install -g @github/copilot@<approved-copilot-cli-version> --ignore-scripts
-npm install -g @bradygaster/squad-cli@<approved-squad-cli-version> --ignore-scripts
-copilot --version && squad --version
-```
-If a CLI does not work with `--ignore-scripts`, ask the platform team to approve its install scripts rather than
-working around the policy. Upgrade only to versions your organization has approved. If either CLI is not approved,
-use the [fallback](#fallback-github-copilot-coding-agent).
+## Variables
 
-### 4. Create the repo and add this kit
-```bash
-gh auth login && gh auth status
-gh repo create podium-earnings-qa --private --clone && cd podium-earnings-qa
-unzip ../podium-poc-kit.zip -d .          # kit contents go in the repo root (includes .github/, .gitignore, .npmrc.example)
-chmod +x scripts/*.sh
-git add . && git commit -m "Podium POC kit: bootstrap, kickoff, lab, synthetic data"
-git push -u origin HEAD
-```
-Recommended names: repository **`podium-earnings-qa`**; Terraform `name_prefix` default **`podium`**.
+The §9.3 names are fixed. `pip_index_url` is the one additive variable.
 
-### 5. Prepare the squad's MCP servers
-The repo ships `.github/mcp.json` (Microsoft Learn, Azure MCP, Terraform MCP). Copilot CLI loads
-it automatically inside the repo once you confirm folder trust.
-```bash
-az login                                     # demo subscription only
-docker pull hashicorp/terraform-mcp-server   # or your approved mirror (update .github/mcp.json)
-```
-After starting Copilot CLI in step 6, run `/mcp list` and check that `mslearn`, `azure-mcp` and `terraform` are
-connected. Details, rules and the optional Playwright server: `SQUAD_BOOTSTRAP.md` §12.
-
-### 6. Initialise Squad and start the session
-```bash
-squad init            # guided setup so the team follows SQUAD_BOOTSTRAP.md
-squad doctor
-```
-Start the session signed in to the **demo** subscription, with the destructive commands blocked (PowerShell
-shown; deny rules win over every allow rule, including `--yolo`):
-```powershell
-az account set --subscription "<demo-subscription-id>"
-copilot --agent squad `
-  --deny-tool='shell(terraform destroy)' --deny-tool='shell(az group delete)'
-```
-- Type `/model` and choose **Claude Opus 5.5** for the planning/kickoff session; `/permissions assisted` reduces
-  prompts for safe commands.
-- The squad deploys (guardrail 12): approve `terraform apply` and other Azure-changing commands at the prompt. To
-  let `apply` run unprompted, add `--allow-tool='shell(terraform:*)'`. Avoid `--yolo` in a terminal signed in to
-  Azure; if you use it, keep the two `--deny-tool` rules.
-- Test the deny rules once: ask an agent to run `terraform destroy -help`; it must be refused.
-- Resume later with `copilot --agent squad --resume` plus the same flags (flags are not saved with the session).
-
-### 7. Kick off and pin models
-Paste the prompt from `KICKOFF_PROMPT.md`. Review the proposed team and type `yes`. Pin models per agent
-(`use claude-opus-5.5 for <Lead>`, …) or copy `squad-config/config.example.json` into `.squad/config.json` with
-the cast names, then `git add .squad && git commit -m "Cast squad" && git push`.
-
-### 8. Preflight before the first deployment
-The Infra member runs it before the first `apply` (M2); you can also run it yourself:
-```bash
-./scripts/preflight.sh <subscription-id> eastus2
-```
-
----
-
-## Fallback: GitHub Copilot coding agent
-
-If Squad CLI or Copilot CLI is not approved, the same kit drives the **Copilot coding agent** on GitHub:
-
-1. Keep `.github/copilot-instructions.md` in the repo root — it carries the guardrails the agent follows.
-2. Create one issue per milestone M0–M8 with the acceptance criteria from `SQUAD_BOOTSTRAP.md` §10
-   (e.g. `gh issue create --title "M0 Scaffold + mock mode" --body-file <criteria.md>`).
-3. Assign each issue to **Copilot** (M0 and M2 first, in parallel). Review each pull request like a squad PR;
-   for M2, paste `terraform plan` errors as PR comments.
-4. The coding agent has no Azure access, so in this fallback you run `terraform plan/apply`, `package-app.sh` and
-   every command that changes Azure.
-5. Configure `mslearn` (and optionally `terraform`) in the repository's coding agent MCP settings (§12.3); give the
-   coding agent no Azure credentials.
-
----
-
-## Recommended GitHub Copilot models (for the squad)
-
-| Work | Model | Why |
+| Variable | Default | Notes |
 |---|---|---|
-| Kickoff, architecture, reviews, security gate | **Claude Opus 5.5** | Strong at long-running, multi-step agentic work and error recovery |
-| Backend (incl. voice/realtime), frontend, Terraform | **Claude Sonnet 5.5** | Completes coding tasks in fewer steps and tool calls |
-| Tests and evaluation harness | **GPT-5.3-Codex** | Built for agentic coding; a different model family gives a real second opinion |
-| Scribe / mechanical work | **Claude Haiku 5.5** | Fast tier |
-| Alternative for hard debugging | **GPT-6.2 Sol** | Advanced reasoning, if your org enables it |
+| `subscription_id` | — (required) | GUID. Must match `az account show` |
+| `location` | `eastus2` | Must offer every selected model (preflight checks) |
+| `name_prefix` | `podium` | 3-13 characters: lowercase letters, digits and hyphens, starting with a letter |
+| `environment` | `demo` | 2-8 lowercase letters or digits |
+| `tags` | `{}` | Merged with `workload`, `environment` and `managed-by` on every resource. Add the tags your policy requires |
+| `vnet_address_space` | `["10.40.0.0/16"]` | Used only when Terraform creates the VNet |
+| `subnet_cidrs` | `{ app = "10.40.0.0/24", private_endpoints = "10.40.1.0/24" }` | Used only when Terraform creates the VNet (also used in its NSG rules) |
+| `existing_vnet_id` | `null` | Bring your own VNet (see below) |
+| `create_private_dns_zones` | `true` | `false` means you supply `existing_private_dns_zone_ids` |
+| `existing_private_dns_zone_ids` | `{}` | Keys: `cognitiveservices`, `openai`, `services_ai`, `search`, `postgres`, and `vault` when Key Vault is enabled. Validated when `create_private_dns_zones = false` |
+| `route_all_outbound_through_vnet` | `true` | Sets `vnet_route_all_enabled`. Needs an egress path (see [Egress](#egress-and-route-all-oq-07)) |
+| `allowed_ip_cidrs` | `[]` | Optional inbound allow-list for the main site, on top of Entra sign-in. Empty means no IP restriction |
+| `entra_auth_client_id` | — (required) | GUID of the app registration with the app roles `Executive`, `IR` and `Admin` |
+| `app_service_sku` | `B2` | Linux plan |
+| `python_version` | `3.12` | |
+| `search_sku` | `basic` | `basic` or `standard` |
+| `postgres_sku` | `B_Standard_B2s` | `GP_Standard_D2ds_v5` for heavier demos |
+| `postgres_version` | `16` | |
+| `enable_key_vault` | `false` | The design is keyless |
+| `chat_model` | `{ name = "gpt-5.6-luna", version = "2026-07-09", sku = "GlobalStandard", capacity = 50 }` | |
+| `embedding_model` | `{ name = "text-embedding-3-small", version = "1", sku = "GlobalStandard", capacity = 50, dimensions = 1536 }` | `dimensions` sets `EMBEDDING_DIMENSIONS` |
+| `voice_model` | `{ name = "<verify gpt-realtime name>", version = "<verify>", … }` | Validation fails until you set real values from preflight |
+| `transcribe_model` | `{ name = "<verify transcription model>", version = "<verify>", … }` | Validation fails until you set real values from preflight |
+| `enable_gpt_live` | `false` | Deploys `gpt-live-1` (`2026-09-10`) and sets `GPT_LIVE_DEPLOYMENT` |
+| `enable_speech_diarization` | `false` | Sets `SPEECH_DIARIZATION_ENABLED` and `SPEECH_RESOURCE_ID` (the Foundry resource) |
+| **`pip_index_url`** | — (**required**) | Not in §9.3. Sets the `PIP_INDEX_URL` app setting (§8) used by the build-time `pip install`. Must be the `<approved-python-index-url>` as an `https://` URL **with no embedded credentials** (`user:pass@` or `token@` is rejected). Credentials would end up in app settings and Terraform state. There is no default, because an empty value would let the build fall back to public PyPI (guardrail 12) |
 
-- Run Squad in **Copilot CLI**: per-agent model selection works there.
-- Avoid preview and evaluation models; they can be disabled by policy. Available models depend on your Copilot
-  plan and org policy.
+## Bring your own VNet and DNS
 
-## Models used by the app (deployed on the Foundry resource)
+**VNet.** Set `existing_vnet_id` to the full resource ID of an existing VNet. Terraform parses the resource
+group and name from the ID and reads two subnets by name. The names are fixed:
 
-| Deployment (Terraform variable) | Use | Notes |
-|---|---|---|
-| `gpt-5.6-luna` `2026-07-09` (`chat_model`) | Pick among candidate IDs, split multi-part questions, decompose key points, grade and coach (Practice only) | Never writes answer text |
-| `text-embedding-3-small` `1` (`embedding_model`) | Vectors for Azure AI Search and pgvector | 1536 dimensions |
-| Realtime voice (`voice_model`) | Rehearsal analyst persona and coach (turn-based, default) | Verify the current gpt-realtime name/version at build time |
-| Transcription (`transcribe_model`) | Live call and practice voice answers, server-side VAD | Verify the current model at build time |
-| `gpt-live-1` `2026-09-10` (`enable_gpt_live`) | Optional full-duplex rehearsal | GA; regions include East US 2, Sweden Central, Central US |
-| Document Intelligence prebuilt-layout | Collateral ingestion | Same Foundry resource, keyless |
-| Azure AI Speech (`enable_speech_diarization`) | Optional diarization + phrase list | Same Foundry resource |
+| Subnet | Requirements |
+|---|---|
+| `snet-app` | Delegated to `Microsoft.Web/serverFarms`, used for regional VNet integration. Needs an egress path if `route_all_outbound_through_vnet = true` |
+| `snet-private-endpoints` | Hosts the private endpoints. NSG enforcement (`private_endpoint_network_policies = "Enabled"`) is recommended |
 
-All are reached through private endpoints with Entra ID tokens; local auth is disabled.
+When `existing_vnet_id` is set:
+
+- Terraform creates **no** VNet, subnets, NSGs or NSG associations. You own those, including NSG rules that
+  allow `snet-app` to reach `snet-private-endpoints` on 443 and 5432.
+- `vnet_address_space` and `subnet_cidrs` are ignored.
+- The deployer needs `Microsoft.Network/virtualNetworks/subnets/join/action` on both subnets.
+
+**Private DNS zones.** The Foundry endpoint is registered in all three Foundry zones.
+
+| Key | Zone |
+|---|---|
+| `cognitiveservices` | `privatelink.cognitiveservices.azure.com` |
+| `openai` | `privatelink.openai.azure.com` |
+| `services_ai` | `privatelink.services.ai.azure.com` |
+| `search` | `privatelink.search.windows.net` |
+| `postgres` | `privatelink.postgres.database.azure.com` |
+| `vault` | `privatelink.vaultcore.azure.net` (only with `enable_key_vault = true`) |
+
+- **`create_private_dns_zones = true`** (the default): Terraform creates the zones in the demo resource group and
+  links them to the VNet (yours or its own) with `registration_enabled = false`.
+- **`create_private_dns_zones = false`**: set `existing_private_dns_zone_ids` with the keys above. Variable
+  validation fails if a key is missing. Terraform attaches each private endpoint's DNS zone group to those zones
+  but **does not create VNet links**. The zones must already resolve from the VNet, either through a link or
+  through your hub's DNS. In a landing zone with central private DNS, use this mode; creating duplicate zones
+  splits name resolution.
+
+See `terraform.tfvars.example` for the shape of the bring-your-own settings.
+
+## Remote state
+
+State is **local** by default (`terraform.tfstate` in `infra/`). The `.gitignore` covers `*.tfstate*`,
+`.terraform/`, `*.tfvars` and `tfplan`.
+
+The configuration writes no secrets to state. State still holds resource IDs, principal IDs and the Application
+Insights connection string, so keep it private.
+
+**Never create a storage account for state**, not in this configuration and not by hand for this demo
+(guardrail 8). Options that respect the storage policy:
+
+1. **HCP Terraform / Terraform Enterprise, or the platform team's state service.** Add a `cloud {}` block, or the
+   backend they specify, in an uncommitted `backend.tf` or through `-backend-config`. Then run
+   `terraform init -migrate-state`.
+2. **An existing, platform-owned `azurerm` backend reached over a private endpoint from inside the network.** Use
+   it only if your platform team already runs one. Authenticate with Entra (`use_azuread_auth = true`), never
+   with access keys or SAS. Run Terraform from a host inside the network, for example a self-hosted runner or a
+   jump box. For example, `backend.hcl` (not committed) with `terraform init -backend-config=backend.hcl`:
+
+   ```hcl
+   # providers.tf would need an empty `backend "azurerm" {}` block; keep values out of git.
+   resource_group_name  = "<platform state RG>"
+   storage_account_name = "<platform-owned state account>"
+   container_name       = "<container>"
+   key                  = "podium-demo.tfstate"
+   use_azuread_auth     = true
+   ```
+
+With either option, keep the backend outside the demo resource group, because the demo's lifecycle must never
+own its own state.
+
+## Egress and route-all (OQ-07)
+
+> **Open question OQ-07: the human chooses before the plan review.** Terraform deploys **no NAT gateway and no
+> firewall**.
+
+With `route_all_outbound_through_vnet = true` (the §9.3 default), all outbound traffic from the web app follows
+the VNet routes of `snet-app`. New subnets may have no default outbound internet access. Two things still need
+egress:
+
+- **Easy Auth**, to fetch the Entra OpenID metadata and keys from `login.microsoftonline.com`. Without it, sign-in
+  fails.
+- **The build-time `pip install`** from `pip_index_url`. Without it, `package-app.sh` builds fail.
+
+Private-endpoint traffic (Foundry, Search, PostgreSQL, Key Vault) is not affected. It always uses the VNet,
+because the private DNS zones resolve to private IPs.
+
+Choose one option, record it in `.squad/decisions.md`, and approve it before the plan review:
+
+1. **Landing-zone hub firewall (preferred if available).** Use `existing_vnet_id` with a spoke whose `snet-app`
+   routes (UDR) to the hub firewall. Allow `login.microsoftonline.com`, `login.windows.net` and the Python index
+   host.
+2. **NAT gateway on `snet-app`.** This is a **new resource not listed in §9**. It needs a decision entry and human
+   approval before anyone adds it to Terraform.
+3. **Quick demo: set `route_all_outbound_through_vnet = false`.** Internet-bound traffic (Entra, the Python index)
+   then uses App Service's default outbound. Private-endpoint traffic still flows through the VNet.
+
+On a VNet that Terraform creates, `nsg-app` has outbound **allow** rules: 443 and 5432 to the private-endpoint
+subnet, 443 to `Internet`, and 53. It has no explicit outbound deny, so the default NSG rules still apply. The
+NSG does not create an egress path; routing does.
+
+## Easy Auth without a client secret
+
+`app.tf` configures App Service authentication v2 with the Microsoft Entra provider:
+
+- `require_authentication = true` and `unauthenticated_action = "RedirectToLoginPage"`, with no excluded paths;
+- the single-tenant v2 issuer `https://login.microsoftonline.com/<tenant>/v2.0/`;
+- `client_id = var.entra_auth_client_id`;
+- **no `client_secret_setting_name`**;
+- a token store using App Service's built-in token cache (no storage account or SAS).
+
+**Default: the ID-token flow.** With no client secret, Easy Auth uses the implicit flow
+(`response_type=id_token`). That is enough, because the app needs only the ID token's `roles` claim (through
+`X-MS-CLIENT-PRINCIPAL`) and never calls downstream APIs as the user. Roles are still enforced server side.
+
+Set up the app registration as follows:
+
+- Under **Authentication → Implicit grant**, enable **ID tokens only**, not access tokens. With the CLI, use
+  `--enable-id-token-issuance true` and do not pass `--enable-access-token-issuance`.
+- Add the redirect URI `https://<app>.azurewebsites.net/.auth/login/aad/callback` after `apply`.
+- On the enterprise application, set **Assignment required = Yes**, so only users assigned `Executive`, `IR` or
+  `Admin` can sign in:
+
+  ```bash
+  az ad sp update --id <appId> --set appRoleAssignmentRequired=true
+  ```
+
+**Secretless alternative (not deployed): a managed identity as a federated identity credential.** Easy Auth can
+use a managed identity as a federated credential on the app registration (app setting
+`OVERRIDE_USE_MI_FIC_ASSERTION_CLIENTID`). That runs the confidential code flow with no secret. However, it needs
+a **user-assigned** managed identity. That is a new resource, and it conflicts with guardrail 7 (system-assigned
+identity only), so it needs a decision and human approval first.
+
+**A client secret is the last resort.** If one is unavoidable, it lives in Key Vault (`enable_key_vault = true`)
+and the app reads it through a Key Vault reference. The human creates it, and it never goes in tfvars or state
+(§9.6).
+
+References:
+
+- https://learn.microsoft.com/azure/app-service/overview-authentication-authorization#client-type-and-oauth-flow-behavior
+- https://learn.microsoft.com/azure/app-service/configure-authentication-provider-aad#use-a-managed-identity-instead-of-a-secret
+
+## Policy and static checks
+
+Every change to `infra/` must pass these checks (§9.5). `scripts/preflight.sh` and CI run the greps too.
+
+```bash
+terraform fmt -check -recursive
+terraform init -backend=false && terraform validate
+tflint
+checkov -d .        # if installed
+
+# No hits expected (run from the repository root):
+grep -RIiE --include="*.tf" "azurerm_storage_account|Microsoft.Storage/storageAccounts" infra/   # storage
+grep -RIiE --include="*.tf" "azurerm_ai_foundry|machine_learning_workspace|MachineLearningServices" infra/   # hubs
+grep -RIiE --include="*.tf" "signalr|web_pubsub" infra/   # relay
+```
+
+Policy notes:
+
+- Preflight lists the policy assignments in scope. Look for `Deny`, `Modify` or `DeployIfNotExists` effects on
+  storage, networking, Cognitive Services, Search, PostgreSQL, App Service, Key Vault and tags. Add required tags
+  through `tags`.
+- `terraform plan` must show no policy denials. If policy requires a change to names, SKUs or network posture, it
+  needs a decision entry and human approval before `apply`. Never work around policy outside Terraform.
+- Every data plane keeps `public_network_access_enabled = false` and local or key auth disabled
+  (`local_auth_enabled`, `local_authentication_enabled`, `password_auth_enabled = false`).
+
+## Destroy (human only)
+
+**Teardown is human-only.** Agents never run `terraform destroy`, `az group delete`, or any deletion outside
+Terraform.
+
+When the human tears the demo down:
+
+1. Check the subscription with `az account show`.
+2. Run `terraform plan -destroy -out destroy.tfplan`, review it, then run `terraform apply destroy.tfplan`.
+
+Before you redeploy, note what destroy leaves behind:
+
+- **Key Vault** (only with `enable_key_vault = true`) has purge protection and 7-day soft delete. The provider is
+  set to not purge and not recover (`purge_soft_delete_on_destroy = false`). The vault **name stays reserved for
+  7 days**, so a redeploy with the same state suffix fails until then. A new state gets a new random suffix.
+- **Foundry resource:** Cognitive Services accounts support soft delete. This configuration leaves the azurerm
+  `cognitive_account` feature at its default, which purges on destroy. If the account remains soft-deleted, the
+  custom subdomain stays reserved until it is purged (a human action).
+- **The resource group:** azurerm keeps its default `prevent_deletion_if_contains_resources = true`. If Azure
+  created resources in the group that are not in state (for example an Application Insights smart-detection alert
+  rule), destroy stops at the resource group, and the human reviews and removes them.
+- **The Entra app registration** and its user assignments are not managed by Terraform. The human removes them
+  separately.
+- Local `terraform.tfstate`, `tfplan` and `terraform.tfvars` remain on disk and are git-ignored. Delete them when
+  you no longer need them.
