@@ -42,7 +42,7 @@ pip_index_url = "<approved-python-index-url>"
 # enable_speech_diarization = false
 # enable_key_vault         = false
 # search_sku               = "basic"
-# postgres_sku             = "B_Standard_B2s"
+# postgres_sku             = "GP_Standard_D2ds_v5"
 
 # Bring your own network:
 # existing_vnet_id              = "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.Network/virtualNetworks/<vnet>"

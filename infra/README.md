@@ -230,7 +230,7 @@ The §9.3 names are fixed. `pip_index_url` is the one additive variable.
 | `app_service_sku` | `B2` | Linux plan |
 | `python_version` | `3.12` | |
 | `search_sku` | `basic` | `basic` or `standard` |
-| `postgres_sku` | `B_Standard_B2s` | `GP_Standard_D2ds_v5` for heavier demos, or when Burstable is not available in your region (see [PostgreSQL SKU availability](#postgresql-sku-availability)) |
+| `postgres_sku` | `GP_Standard_D2ds_v5` | General Purpose. Burstable (for example `B_Standard_B2s`) is cheaper where available but was not in westus3 (see [PostgreSQL SKU availability](#postgresql-sku-availability)) |
 | `postgres_version` | `16` | |
 | `enable_key_vault` | `false` | The design is keyless |
 | `chat_model` | `{ name = "gpt-5.6-luna", version = "2026-07-09", sku = "GlobalStandard", capacity = 50 }` | |
@@ -243,18 +243,18 @@ The §9.3 names are fixed. `pip_index_url` is the one additive variable.
 
 ### PostgreSQL SKU availability
 
-The `variables.tf` default stays `B_Standard_B2s` (Burstable). Burstable capacity is not always available at
+The `variables.tf` default is `GP_Standard_D2ds_v5` (General Purpose). Burstable capacity is not always available at
 create time, even when the CLI reports no restriction.
 
 **What happened in the demo subscription (westus3).** Both `B_Standard_B2s` and `B_Standard_B1ms` failed at
 create with `SkuNotAvailable`, although `az postgres flexible-server list-skus --location westus3` showed no
-restriction for either. The demo deployment therefore uses `GP_Standard_D2ds_v5`, set with `postgres_sku` in
-the git-ignored `terraform.tfvars`. The human approved this SKU change.
+restriction for either. The default is therefore `GP_Standard_D2ds_v5`, and the demo deployment uses it. The human
+approved this SKU change.
 
 If you hit the same error:
 
-- **Override `postgres_sku` in `terraform.tfvars`**, for example `postgres_sku = "GP_Standard_D2ds_v5"`. Do not
-  edit the default in `variables.tf`. A SKU change needs human approval (guardrail 15).
+- **Override `postgres_sku` in `terraform.tfvars`** (for example another General Purpose size). A SKU change
+  needs human approval (guardrail 15).
 - **General Purpose costs more than Burstable.** Check current pricing for your region before you choose it.
 - **After a failed create, wait for the server to leave the `Dropping` state before you re-plan.** Azure removes
   the failed server asynchronously, and a new plan or apply while it is still dropping can fail on the name.
