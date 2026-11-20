@@ -1,0 +1,82 @@
+"""Shared retry/timeout/span helper for every external call (guardrail 19, SQUAD_BOOTSTRAP.md section 13).
+
+Every adapter that talks to Azure wraps the call in `retry_call` / `aretry_call`: a per-attempt timeout,
+at most 2 retries with full jitter, and an OpenTelemetry span. Arguments and results are never logged or
+attached to spans (they may contain tokens, audio or internal text); only the operation name is recorded.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import random
+import time
+from collections.abc import Awaitable, Callable
+
+from opentelemetry import trace
+
+MAX_RETRIES = 2
+DEFAULT_TIMEOUT_S = 30.0
+BASE_BACKOFF_S = 0.25
+MAX_BACKOFF_S = 4.0
+
+_log = logging.getLogger(__name__)
+_tracer = trace.get_tracer("podium.external")
+
+
+def _backoff(attempt: int, rng: random.Random | None) -> float:
+    ceiling = min(MAX_BACKOFF_S, BASE_BACKOFF_S * (2**attempt))
+    return (rng or random).uniform(0, ceiling)
+
+
+def retry_call[T](
+    op: Callable[[float], T],
+    *,
+    name: str,
+    timeout_s: float = DEFAULT_TIMEOUT_S,
+    retries: int = MAX_RETRIES,
+    retry_on: tuple[type[BaseException], ...] = (Exception,),
+    sleep: Callable[[float], None] = time.sleep,
+    rng: random.Random | None = None,
+) -> T:
+    """Run `op(timeout_s)`; `op` must pass the timeout to the underlying client."""
+    retries = min(max(retries, 0), MAX_RETRIES)
+    with _tracer.start_as_current_span(name) as span:
+        for attempt in range(retries + 1):
+            try:
+                return op(timeout_s)
+            except retry_on as exc:
+                span.set_attribute("podium.attempts", attempt + 1)
+                if attempt >= retries:
+                    span.record_exception(exc)
+                    raise
+                _log.warning("%s failed (%s); retry %d/%d", name, type(exc).__name__, attempt + 1, retries)
+                sleep(_backoff(attempt, rng))
+    raise AssertionError("unreachable")
+
+
+async def aretry_call[T](
+    op: Callable[[], Awaitable[T]],
+    *,
+    name: str,
+    timeout_s: float = DEFAULT_TIMEOUT_S,
+    retries: int = MAX_RETRIES,
+    retry_on: tuple[type[BaseException], ...] = (Exception,),
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    rng: random.Random | None = None,
+) -> T:
+    """Async variant: each attempt is bounded by `asyncio.timeout(timeout_s)`."""
+    retries = min(max(retries, 0), MAX_RETRIES)
+    with _tracer.start_as_current_span(name) as span:
+        for attempt in range(retries + 1):
+            try:
+                async with asyncio.timeout(timeout_s):
+                    return await op()
+            except retry_on as exc:
+                span.set_attribute("podium.attempts", attempt + 1)
+                if attempt >= retries:
+                    span.record_exception(exc)
+                    raise
+                _log.warning("%s failed (%s); retry %d/%d", name, type(exc).__name__, attempt + 1, retries)
+                await sleep(_backoff(attempt, rng))
+    raise AssertionError("unreachable")

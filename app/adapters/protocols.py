@@ -1,0 +1,122 @@
+"""Adapter Protocols (SQUAD_BOOTSTRAP.md sections 3.4, 3.9). Each has a mock and an Azure implementation.
+
+Rules every Azure implementation must follow: keyless `DefaultAzureCredential`, a timeout, at most 2 jittered
+retries and an OpenTelemetry span on every external call (use `app.resilience`), no logging of tokens, audio
+or internal text. Model output is schema-validated JSON; a block ID outside the candidate set means abstain.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Mapping, Sequence
+from typing import Any, Protocol, runtime_checkable
+
+from app.models import (
+    Candidate,
+    CoachTip,
+    KeyPoint,
+    PickResult,
+    PointVerdict,
+    SearchContext,
+    SubQuestion,
+    VoiceEvent,
+)
+
+
+@runtime_checkable
+class Picker(Protocol):
+    """Chooses among candidate IDs only. Candidates carry redacted text; never internal-only text."""
+
+    def pick(self, question: str, candidates: Sequence[Candidate]) -> PickResult: ...
+
+
+@runtime_checkable
+class Splitter(Protocol):
+    """Splits a multi-part question. Returned spans must be substrings of the input."""
+
+    def split(self, text: str) -> list[SubQuestion]: ...
+
+
+@runtime_checkable
+class Grader(Protocol):
+    """Judges each key point against the executive's answer (Practice only; never used in Live)."""
+
+    def grade(self, key_points: Sequence[KeyPoint], answer_text: str) -> list[PointVerdict]: ...
+
+
+@runtime_checkable
+class Coach(Protocol):
+    """Generates labelled AI coaching that cites approved blocks (Practice/Rehearsal only)."""
+
+    def coach(self, block_id: str, verdicts: Sequence[PointVerdict]) -> list[CoachTip]: ...
+
+
+@runtime_checkable
+class KeyPointExtractor(Protocol):
+    """Decomposes an approved block into key points at ingestion time."""
+
+    def extract(self, block_id: str, answer_bullets: Sequence[str]) -> list[KeyPoint]: ...
+
+
+@runtime_checkable
+class Embedder(Protocol):
+    dimensions: int
+
+    def embed(self, texts: Sequence[str]) -> list[list[float]]: ...
+
+
+@runtime_checkable
+class DocumentIntelligence(Protocol):
+    """Returns a Document Intelligence prebuilt-layout shaped dict (paragraphs, styles, pages)."""
+
+    def analyze_layout(self, pdf_bytes: bytes) -> dict[str, Any]: ...
+
+
+@runtime_checkable
+class Retriever(Protocol):
+    """Shared by the Azure AI Search and pgvector retrievers; scores are normalised 0..1."""
+
+    name: str
+
+    def search(self, query: str, k: int, context: SearchContext | None = None) -> list[Candidate]: ...
+
+
+@runtime_checkable
+class Store(Protocol):
+    """Authoritative approved collateral. Internal-only text is exposed only when explicitly requested."""
+
+    def put_blocks(
+        self, blocks: Sequence[Mapping[str, Any]], internal: Mapping[str, Sequence[str]] | None = None
+    ) -> None: ...
+
+    def get_block(self, block_id: str, include_internal: bool = False) -> dict[str, Any] | None: ...
+
+    def list_blocks(
+        self, section: str | None = None, executive_id: str | None = None, kind: str | None = None
+    ) -> list[dict[str, Any]]: ...
+
+    def log_match(self, record: Mapping[str, Any]) -> None: ...
+
+
+@runtime_checkable
+class Transcriber(Protocol):
+    def transcribe(self, audio: bytes, content_type: str, hint_text: str | None = None) -> str: ...
+
+
+@runtime_checkable
+class VoiceSession(Protocol):
+    """One rehearsal voice session (realtime or gpt-live adapter behind the same interface)."""
+
+    async def start(self, persona_id: str) -> None: ...
+
+    async def send_audio(self, pcm16_24khz_mono: bytes) -> None: ...
+
+    async def send_text(self, text: str) -> None: ...
+
+    def events(self) -> AsyncIterator[VoiceEvent]: ...
+
+    async def close(self) -> None: ...
+
+
+@runtime_checkable
+class VoiceProvider(Protocol):
+    def open_session(self) -> VoiceSession: ...
