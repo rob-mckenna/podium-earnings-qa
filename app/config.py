@@ -1,0 +1,89 @@
+"""Runtime configuration (SQUAD_BOOTSTRAP.md section 8). All values come from environment variables."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+Role = Literal["Executive", "IR", "Admin"]
+ROLES: tuple[str, ...] = ("Executive", "IR", "Admin")
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False)
+
+    mock_azure: bool = False
+    auth_mode: Literal["easyauth", "mock"] = "easyauth"
+    mock_role: Role = "Executive"
+
+    azure_tenant_id: str = ""
+    foundry_account_endpoint: str = ""
+    azure_openai_endpoint: str = ""
+    foundry_project_endpoint: str = ""
+
+    chat_deployment: str = "gpt-5.6-luna"
+    embedding_deployment: str = "text-embedding-3-small"
+    embedding_dimensions: int = 1536
+    voice_deployment: str = ""
+    transcribe_deployment: str = ""
+    gpt_live_deployment: str = ""
+    voice_provider: Literal["realtime", "gpt-live"] = "realtime"
+    speech_diarization_enabled: bool = False
+    speech_resource_id: str = ""
+
+    search_endpoint: str = ""
+    search_index: str = "podium-collateral"
+    search_synonym_map: str = "podium-synonyms"
+
+    pghost: str = ""
+    pgdatabase: str = "podium"
+    pguser: str = ""
+    pgport: int = 5432
+    pgsslmode: str = "require"
+
+    retriever: Literal["search", "pgvector"] = "search"
+    match_confidence_threshold: float = 0.70
+    candidate_top_k: int = 5
+
+    collateral_pdf: str = "data/focus_questions.pdf"
+    ingest_on_startup: bool = False
+    page_image_dpi: int = 110
+
+    applicationinsights_connection_string: str = ""
+    otel_service_name: str = "podium"
+
+    scm_do_build_during_deployment: bool = True
+    pip_index_url: str = ""
+
+    # Not in section 8: where the synthetic data lives (mock DI, mock search, key-point reference).
+    data_dir: str = "data"
+
+    @model_validator(mode="after")
+    def _validate(self) -> Settings:
+        if self.auth_mode == "mock" and not self.mock_azure:
+            raise ValueError("AUTH_MODE=mock is only allowed when MOCK_AZURE=true")
+        if not 0.0 <= self.match_confidence_threshold <= 1.0:
+            raise ValueError("MATCH_CONFIDENCE_THRESHOLD must be between 0 and 1")
+        if self.candidate_top_k < 1:
+            raise ValueError("CANDIDATE_TOP_K must be >= 1")
+        return self
+
+    @property
+    def mock_auth_active(self) -> bool:
+        return self.auth_mode == "mock" and self.mock_azure
+
+    @property
+    def data_path(self) -> Path:
+        p = Path(self.data_dir)
+        return p if p.is_absolute() else REPO_ROOT / p
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

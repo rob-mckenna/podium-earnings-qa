@@ -1,0 +1,68 @@
+"""FastAPI application. Start with `uvicorn app.main:app`."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, HTTPException, Response
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from app.adapters.factory import build_adapters
+from app.auth import (
+    MOCK_ROLE_COOKIE,
+    Principal,
+    get_principal,
+    require_roles,
+)
+from app.config import ROLES, Settings, get_settings
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+class MockRoleRequest(BaseModel):
+    role: str
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    app = FastAPI(title="Podium", docs_url=None, redoc_url=None)
+    app.state.settings = settings
+    app.state.adapters = build_adapters(settings)
+
+    @app.get("/healthz")
+    def healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/api/me")
+    def me(principal: Principal = Depends(get_principal)) -> dict:
+        return {"name": principal.name, "oid": principal.oid, "roles": list(principal.roles)}
+
+    if settings.mock_auth_active:
+
+        @app.get("/api/mock/role")
+        def get_mock_role(principal: Principal = Depends(get_principal)) -> dict:
+            return {"role": principal.roles[0], "available": list(ROLES)}
+
+        @app.post("/api/mock/role")
+        def set_mock_role(body: MockRoleRequest, response: Response) -> dict:
+            if body.role not in ROLES:
+                raise HTTPException(status_code=422, detail="unknown role")
+            response.set_cookie(MOCK_ROLE_COOKIE, body.role, httponly=True, samesite="lax", path="/")
+            return {"role": body.role}
+
+    @app.get("/api/admin/ping")
+    def admin_ping(_: Principal = Depends(require_roles("Admin"))) -> dict[str, str]:
+        """Smoke-test route for server-side role enforcement; real Admin routes arrive with M1/M3."""
+        return {"status": "ok"}
+
+    @app.get("/", include_in_schema=False)
+    def index() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html")
+
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    return app
+
+
+app = create_app()

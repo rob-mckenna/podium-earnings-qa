@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Podium</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+  <header>
+    <h1>Podium</h1>
+    <p class="tag">Earnings-call preparation &mdash; synthetic demo data (Contoso Health)</p>
+  </header>
+  <main>
+    <section aria-labelledby="who">
+      <h2 id="who">Signed in as</h2>
+      <p id="user">Loading&hellip;</p>
+    </section>
+    <section id="mock" hidden aria-labelledby="mock-h">
+      <h2 id="mock-h">Mock role (local mode only)</h2>
+      <label for="role">Role</label>
+      <select id="role"></select>
+    </section>
+    <p id="error" role="alert" hidden></p>
+  </main>
+  <script type="module" src="/static/js/main.js"></script>
+</body>
+</html>
