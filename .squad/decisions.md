@@ -121,6 +121,17 @@
 - Easy Auth client ID: Rob creates the Podium app registration; apply waits for its appId.
 **Why:** Aligns monitoring with guardrail 7 / HR-06 (keyless, private endpoints).
 
+#### Implementation (PR #14)
+**By:** Infra
+- Log Analytics and Application Insights: local auth off, public ingestion and query off (azurerm 5.14.0 names: LAW `local_authentication_enabled` / `internet_ingestion_access_type` / `internet_query_access_type`; App Insights `local_authentication_enabled` / `internet_ingestion_enabled` / `internet_query_enabled`).
+- AMPLS `<base>-ampls` (ingestion and query `PrivateOnly`), both resources scoped; private endpoint `<base>-pe-monitor` (`azuremonitor`) in `snet-private-endpoints`; five Azure Monitor private DNS zones linked to the VNet. `existing_private_dns_zone_ids` gains keys `monitor`, `oms`, `ods`, `agentsvc`, `blob` (variable name unchanged).
+- App identity gets `Monitoring Metrics Publisher` on App Insights; app setting `APPLICATIONINSIGHTS_AUTHENTICATION_STRING = Authorization=AAD`.
+- No NAT gateway, no `WEBSITE_DNS_SERVER`, no route-all change. Private-endpoint IPs are RFC1918 and resolve through the linked private zones.
+- **Flagged, not resolved:**
+  - *Route-all wording:* the implementation notes assume route-all is off for the VNet path. The Terraform default is `route_all_outbound_through_vnet = true` (§9.3, see OQ-07). Confirm which posture the demo runs with.
+  - *Query access:* query is PrivateOnly, so portal Logs, Transaction search and Live Metrics need VNet access (see "Monitoring query access" below). Infra asked whether to switch to `query_access_mode = "Open"` with public query enabled while ingestion stays private. That would reopen the PrivateOnly decision and needs Rob's call.
+- M3 must wire `azure-monitor-opentelemetry` with `DefaultAzureCredential`.
+
 ### 2026-11-20: Monitoring query access + Podium app registration
 **By:** Rob McKenna (via Squad Coordinator); app registration created by Infra
 **What:**
