@@ -121,6 +121,14 @@
 - Easy Auth client ID: Rob creates the Podium app registration; apply waits for its appId.
 **Why:** Aligns monitoring with guardrail 7 / HR-06 (keyless, private endpoints).
 
+### 2026-11-20: Monitoring query access + Podium app registration
+**By:** Rob McKenna (via Squad Coordinator); app registration created by Infra
+**What:**
+- Monitoring query access stays **PrivateOnly** (AMPLS). Portal Logs/Transaction search/Live Metrics need VNet access; HANDS_ON_LAB notes this.
+- Entra app registration `podium-earnings-qa` (name per HANDS_ON_LAB Module 1): appId `573be18e-be75-4236-979a-2b45e4ac967d`, single tenant, ID tokens only, no secret/certificate/federated credential, app roles Executive/IR/Admin, `appRoleAssignmentRequired = true`; Rob assigned all three roles.
+- Redirect URI is added after apply (web app name has an apply-time suffix): `az ad app update --id <appId> --web-redirect-uris "<app_url>/.auth/login/aad/callback"`.
+- Lab test users (exec-demo, ir-demo) not yet assigned.
+**Why:** Completes OQ-07/OQ-10 inputs for the M2 apply.
 ## Open Questions
 
 ### 2026-11-20: OQ-01 — Document Intelligence grey-highlight detection (internal-only text)
