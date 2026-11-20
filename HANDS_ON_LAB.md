@@ -315,8 +315,12 @@ actor, role, action and latency. Optional: switch the source to **Microphone** a
 Compare **search** vs **pgvector**: synonym recall and multi-part coverage usually favour Azure AI Search
 (semantic ranker + synonym map); discuss what it would take to augment an existing pgvector app instead. Change
 `MATCH_CONFIDENCE_THRESHOLD` to `0.50`, re-run retrieval, and discuss the abstain-precision trade-off that IR owns;
-set it back to `0.70`. In Application Insights, follow one `practice.ask` request across its spans (query access
-is private-only, so open it from a client that resolves and reaches the VNet; see `infra/README.md`, Monitoring).
+set it back to `0.70`. In Application Insights, follow one `practice.ask` request across its spans. In the demo,
+query access is open, so Logs and Application Insights work from the Azure portal outside the VNet with Entra
+sign-in plus RBAC (e.g. Reader / Log Analytics Reader on the resource group); ingestion stays private-only and
+local auth is disabled. In production (CVS), set AMPLS query access to PrivateOnly, disable public query on the
+workspace and Application Insights, and query over a private network path or jumpbox (see `infra/README.md`,
+Monitoring).
 
 ✅ **Checkpoint:** targets met at 0.70; you can explain the A/B result and the threshold trade-off.
 
