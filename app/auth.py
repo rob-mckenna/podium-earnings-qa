@@ -28,6 +28,7 @@ PRINCIPAL_NAME_HEADER = "x-ms-client-principal-name"
 PRINCIPAL_ID_HEADER = "x-ms-client-principal-id"
 MOCK_ROLE_HEADER = "x-mock-role"
 MOCK_ROLE_COOKIE = "podium_mock_role"
+MAX_PRINCIPAL_HEADER_LENGTH = 16 * 1024
 
 _ROLE_CLAIM_TYPES = {"roles", "role", "http://schemas.microsoft.com/ws/2008/06/identity/claims/role"}
 _NAME_CLAIM_TYPES = {"name", "preferred_username"}
@@ -52,6 +53,8 @@ def _b64decode(value: str) -> bytes:
 
 def parse_client_principal(header_value: str, fallback_name: str = "", fallback_oid: str = "") -> Principal:
     """Parse an Easy Auth `X-MS-CLIENT-PRINCIPAL` value. Raises ValueError when it is not valid."""
+    if len(header_value) > MAX_PRINCIPAL_HEADER_LENGTH:
+        raise ValueError("invalid client principal")
     try:
         data = json.loads(_b64decode(header_value.strip()))
         if not isinstance(data, dict):
@@ -66,6 +69,7 @@ def parse_client_principal(header_value: str, fallback_name: str = "", fallback_
         AttributeError,
         TypeError,
         ValueError,
+        RecursionError,
     ) as exc:
         raise ValueError("invalid client principal") from exc
 

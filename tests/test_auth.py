@@ -29,6 +29,16 @@ def encoded_header(payload):
     return base64.b64encode(payload).decode()
 
 
+NESTED_PAYLOAD = "[" * 3000 + "]" * 3000
+OVERSIZED_PAYLOAD = {
+    "claims": [
+        {"typ": "name", "val": "x" * (16 * 1024)},
+        {"typ": OID_CLAIM, "val": "1111-2222"},
+        {"typ": "roles", "val": "IR"},
+    ]
+}
+
+
 def easyauth_client(**kw):
     from fastapi.testclient import TestClient
 
@@ -84,6 +94,8 @@ def test_easyauth_missing_or_invalid_header_is_401():
         encoded_header({"claims": [{"typ": "roles", "val": ["IR"]}]}),
         encoded_header({"claims": [{"typ": {"bad": "type"}, "val": "IR"}]}),
         encoded_header({"claims": [{"typ": "roles", "val": {"bad": "value"}}]}),
+        encoded_header(NESTED_PAYLOAD),
+        encoded_header(OVERSIZED_PAYLOAD),
     ],
 )
 def test_easyauth_malformed_principal_is_401(header):
@@ -140,6 +152,8 @@ def test_websocket_role_enforced():
         {"claims": [{"typ": "roles", "val": ["IR"]}]},
         {},
         {"claims": [{"typ": "name", "val": "Sam Whitaker"}]},
+        NESTED_PAYLOAD,
+        OVERSIZED_PAYLOAD,
     ],
 )
 def test_websocket_invalid_or_identityless_principal_closes_1008(payload):
