@@ -1,0 +1,19 @@
+[project]
+name = "podium"
+version = "0.1.0"
+description = "Podium: earnings-call preparation and live-call assist"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+extend-exclude = ["data", "infra", "scripts/generate_synthetic_data.py", ".squad"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+ignore = ["B008"]  # FastAPI Depends() in argument defaults
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
