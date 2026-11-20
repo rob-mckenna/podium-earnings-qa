@@ -17,8 +17,8 @@ The design has these properties:
   disabled. The app uses only its system-assigned identity, also for telemetry (`Monitoring Metrics Publisher`
   on Application Insights). The Application Insights connection string is an endpoint and resource identifier,
   not a credential: with local auth off, ingestion without an Entra token is rejected.
-- **Private.** Every data plane, including monitoring ingestion and query, has public access disabled and is
-  reached through a private endpoint. Only the web app is public, and it sits behind Entra sign-in.
+- **Private.** Every data plane has public access disabled and is reached through a private endpoint (monitoring
+  ingestion too; monitoring query is open in this demo, see the monitoring trade-offs below). Only the web app is public, and it sits behind Entra sign-in.
 - **No Azure Storage accounts** (zero), **no hub or `Microsoft.MachineLearningServices` resources**, and **no
   relay or messaging service**. Real time runs on native WebSockets on App Service.
 
@@ -33,7 +33,7 @@ The design has these properties:
 | `postgres.tf` | PostgreSQL Flexible Server (Entra only, app identity as administrator, `VECTOR`, database `podium`) |
 | `app.tf` | App Service plan, web app, all §8 app settings, Easy Auth v2 |
 | `rbac.tf` | Role assignments for the app identity and the deployer |
-| `monitoring.tf` | Log Analytics workspace, workspace-based Application Insights (both Entra-only, no public ingestion or query), AMPLS with both scoped, and its private endpoint |
+| `monitoring.tf` | Log Analytics workspace, workspace-based Application Insights (both Entra-only, no public ingestion; public query enabled for the demo), AMPLS with both scoped, and its private endpoint |
 | `outputs.tf` | §9.4 outputs |
 | `terraform.tfvars.example` | Copy to `terraform.tfvars` (git-ignored) |
 
@@ -379,9 +379,9 @@ Approved by the human in the M2 plan review (`.squad/decisions.md`, "M2 plan rev
 
 | Resource | Setting |
 |---|---|
-| Log Analytics workspace | `local_authentication_enabled = false`, `internet_ingestion_access_type = "Disabled"`, `internet_query_access_type = "Disabled"` |
-| Application Insights (workspace-based) | `local_authentication_enabled = false`, `internet_ingestion_enabled = false`, `internet_query_enabled = false` |
-| Azure Monitor Private Link Scope (`<base>-ampls`, global) | `ingestion_access_mode = "PrivateOnly"`, `query_access_mode = "PrivateOnly"`; the workspace and Application Insights are scoped resources |
+| Log Analytics workspace | `local_authentication_enabled = false`, `internet_ingestion_access_type = "Disabled"`, `internet_query_access_type = "Enabled"` (demo only) |
+| Application Insights (workspace-based) | `local_authentication_enabled = false`, `internet_ingestion_enabled = false`, `internet_query_enabled = true` (demo only) |
+| Azure Monitor Private Link Scope (`<base>-ampls`, global) | `ingestion_access_mode = "PrivateOnly"`, `query_access_mode = "Open"` (demo only); the workspace and Application Insights are scoped resources |
 | Private endpoint `<base>-pe-monitor` | In `snet-private-endpoints`, subresource `azuremonitor`, registered in the five Azure Monitor zones ([Private DNS zones](#bring-your-own-vnet-and-dns)) |
 | Role assignment | App system-assigned identity → `Monitoring Metrics Publisher` on Application Insights |
 | App settings | `APPLICATIONINSIGHTS_CONNECTION_STRING` (endpoints and resource ID) and `APPLICATIONINSIGHTS_AUTHENTICATION_STRING = "Authorization=AAD"` (system-assigned form) |
@@ -395,9 +395,9 @@ Those are RFC1918 addresses, so App Service sends them through VNet integration 
 
 **Trade-offs.**
 
-- **Query is private-only.** The portal (Logs, Transaction search, Live Metrics) and `az monitor` queries work
-  only from a client that resolves the private zones and reaches the VNet (VPN, ExpressRoute, a jump host).
-  From the public internet the resources still appear in the portal, but queries are rejected. Azure Resource
+- **Query access mode is `Open` (demo only).** The AMPLS default query mode lets clients outside the VNet query scoped resources, and access still requires Entra RBAC. Production should set `PrivateOnly` and query through a private network path or jump host. For the same reason the workspace (`internet_query_access_type = "Enabled"`) and Application Insights (`internet_query_enabled = true`) allow queries from public networks (demo only); these resource-level settings are independent of the AMPLS mode, and both need to be open for portal queries (Logs, Transaction search) to work from outside the VNet. Ingestion stays private on both. In production set them to `"Disabled"`/`false`: the portal and `az monitor` queries then work
+  only from a client that resolves the private zones and reaches the VNet (VPN, ExpressRoute, a jump host);
+  from the public internet the resources still appear in the portal, but queries are rejected. Azure Resource
   Manager operations (Terraform, metrics on other resources) are unaffected.
 - **AMPLS DNS is shared.** The `privatelink.monitor.azure.com` records cover global Azure Monitor endpoints.
   Inside this VNet, `PrivateOnly` ingestion blocks telemetry to any Azure Monitor resource that is not in this
