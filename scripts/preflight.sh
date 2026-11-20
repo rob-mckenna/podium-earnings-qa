@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Podium preflight — run by a human before `terraform apply` (safe before the squad has written infra/ or app/).
+# Podium preflight — run before the first `terraform apply`, by the Infra member or a human (safe before the squad
+# has written infra/ or app/).
 #
 #   usage: ./scripts/preflight.sh <subscription-id> [region]
 #
@@ -8,7 +9,7 @@
 # model availability (read-only `az cognitiveservices model list`).
 #
 # The only Azure change it can make is registering missing resource providers. Set PREFLIGHT_READ_ONLY=1 to
-# skip that (agents must always run with PREFLIGHT_READ_ONLY=1).
+# skip that.
 #
 # Optional environment overrides (defaults are the kit placeholders / defaults):
 #   APPROVED_NPM_REGISTRY, APPROVED_COPILOT_CLI_VERSION, APPROVED_SQUAD_CLI_VERSION
@@ -67,7 +68,8 @@ check_version "Squad CLI" squad "$APPROVED_SQUAD_CLI_VERSION"
 echo "== Squad MCP servers (developer tooling; see SQUAD_BOOTSTRAP.md §12)"
 if [ -f .github/mcp.json ]; then
   ok ".github/mcp.json present"
-  grep -q -- '--read-only' .github/mcp.json && ok "azure-mcp runs read-only" || fail "azure-mcp must run with --read-only"
+  if grep -q -- '--read-only' .github/mcp.json; then ok "azure-mcp runs read-only (inspection only)"
+  else ok "azure-mcp can change resources: infrastructure changes must still go through Terraform (§12.2)"; fi
   grep -qiE 'token|secret|password|api[_-]?key' .github/mcp.json && fail "possible secret in .github/mcp.json" || ok "no secrets in .github/mcp.json"
 else warn ".github/mcp.json not found"; fi
 
@@ -119,7 +121,7 @@ for p in Microsoft.CognitiveServices Microsoft.Search Microsoft.DBforPostgreSQL 
   state=$(az provider show -n "$p" --query registrationState -o tsv 2>/dev/null || echo "Unknown")
   printf "  %-32s %s\n" "$p" "$state"
   if [ "$state" != "Registered" ]; then
-    if [ "$READ_ONLY" = "1" ]; then echo "    -> not registered (read-only mode: ask a human to register it)";
+    if [ "$READ_ONLY" = "1" ]; then echo "    -> not registered (read-only mode: rerun without PREFLIGHT_READ_ONLY=1 to register it)";
     else az provider register -n "$p" >/dev/null && echo "    -> registering"; fi
   fi
 done

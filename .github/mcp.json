@@ -14,8 +14,7 @@
         "dnx",
         "Azure.Mcp",
         "server",
-        "start",
-        "--read-only"
+        "start"
       ],
       "env": {},
       "tools": [

@@ -11,16 +11,17 @@ restrictions (no npm in the app, approved feeds only).
 | `HANDS_ON_LAB.md` | Hands-on lab of the full solution with expected results, a 15-minute talk track and troubleshooting |
 | `data/` | Synthetic collateral and labelled data: 43-page focus-questions PDF, 32 focus questions + 30 "if pressed" children, synonyms, IR rules, reminders, personas, live script, 123-item retrieval eval set, 60 labelled practice answers — see `data/README.md` |
 | `scripts/generate_synthetic_data.py` | Regenerates `data/` deterministically (Python stdlib + reportlab) |
-| `scripts/preflight.sh` | Read-only checks: tooling and approved versions, npm-free app, policy assignments, providers, model availability, and (once written) `infra/` static checks |
+| `scripts/preflight.sh` | Pre-deployment checks (read-only except optional provider registration): tooling and approved versions, npm-free app, policy assignments, providers, model availability, and (once written) `infra/` static checks |
 | `squad-config/config.example.json` | Per-agent model pinning template for `.squad/config.json` |
 | `.github/copilot-instructions.md` | Guardrails summary used by Squad and by the Copilot coding agent fallback |
-| `.github/mcp.json` | Shared MCP servers for the squad (Microsoft Learn, Azure MCP read-only, Terraform) — see `SQUAD_BOOTSTRAP.md` §12 |
+| `.github/mcp.json` | Shared MCP servers for the squad (Microsoft Learn, Azure MCP, Terraform) — see `SQUAD_BOOTSTRAP.md` §12 |
 | `.npmrc.example` | Developer-tooling npm config pointing at the approved feed (the app itself has no npm) |
 | `.gitignore` | Terraform state, tfvars, `.env`, virtualenvs, caches, `node_modules/` |
 
 **The squad builds the code and the infrastructure.** There is no application code and no Terraform in this
 kit: the Infra member writes `infra/` to `SQUAD_BOOTSTRAP.md` §9 (milestone M2), the Security reviewer approves
-it, and you run `terraform plan` / `apply`. The design uses a **Microsoft Foundry resource with a Foundry
+it, and the Infra member runs `terraform plan` / `apply` from the Squad session after you approve (guardrail 12).
+Only you run `terraform destroy`. The design uses a **Microsoft Foundry resource with a Foundry
 project** — never a hub — zero storage accounts, and native WebSockets for real time.
 
 ---
@@ -70,7 +71,7 @@ git push -u origin HEAD
 Recommended names: repository **`podium-earnings-qa`**; Terraform `name_prefix` default **`podium`**.
 
 ### 5. Prepare the squad's MCP servers
-The repo ships `.github/mcp.json` (Microsoft Learn, Azure MCP in read-only mode, Terraform MCP). Copilot CLI loads
+The repo ships `.github/mcp.json` (Microsoft Learn, Azure MCP, Terraform MCP). Copilot CLI loads
 it automatically inside the repo once you confirm folder trust.
 ```bash
 az login                                     # demo subscription only
@@ -83,18 +84,29 @@ connected. Details, rules and the optional Playwright server: `SQUAD_BOOTSTRAP.m
 ```bash
 squad init            # guided setup so the team follows SQUAD_BOOTSTRAP.md
 squad doctor
-copilot --agent squad
 ```
-- Type `/model` and choose **Claude Opus 5.5** for the planning/kickoff session.
-- `--yolo` skips per-tool approvals; use it only in a terminal that is **not** signed in to Azure with rights to
-  change resources (humans deploy; agents don't).
+Start the session signed in to the **demo** subscription, with the destructive commands blocked (PowerShell
+shown; deny rules win over every allow rule, including `--yolo`):
+```powershell
+az account set --subscription "<demo-subscription-id>"
+copilot --agent squad `
+  --deny-tool='shell(terraform destroy)' --deny-tool='shell(az group delete)'
+```
+- Type `/model` and choose **Claude Opus 5.5** for the planning/kickoff session; `/permissions assisted` reduces
+  prompts for safe commands.
+- The squad deploys (guardrail 12): approve `terraform apply` and other Azure-changing commands at the prompt. To
+  let `apply` run unprompted, add `--allow-tool='shell(terraform:*)'`. Avoid `--yolo` in a terminal signed in to
+  Azure; if you use it, keep the two `--deny-tool` rules.
+- Test the deny rules once: ask an agent to run `terraform destroy -help`; it must be refused.
+- Resume later with `copilot --agent squad --resume` plus the same flags (flags are not saved with the session).
 
 ### 7. Kick off and pin models
 Paste the prompt from `KICKOFF_PROMPT.md`. Review the proposed team and type `yes`. Pin models per agent
 (`use claude-opus-5.5 for <Lead>`, …) or copy `squad-config/config.example.json` into `.squad/config.json` with
 the cast names, then `git add .squad && git commit -m "Cast squad" && git push`.
 
-### 8. Run preflight before deploying
+### 8. Preflight before the first deployment
+The Infra member runs it before the first `apply` (M2); you can also run it yourself:
 ```bash
 ./scripts/preflight.sh <subscription-id> eastus2
 ```
@@ -110,7 +122,8 @@ If Squad CLI or Copilot CLI is not approved, the same kit drives the **Copilot c
    (e.g. `gh issue create --title "M0 Scaffold + mock mode" --body-file <criteria.md>`).
 3. Assign each issue to **Copilot** (M0 and M2 first, in parallel). Review each pull request like a squad PR;
    for M2, paste `terraform plan` errors as PR comments.
-4. Humans still run `terraform plan/apply`, `package-app.sh` and every command that changes Azure.
+4. The coding agent has no Azure access, so in this fallback you run `terraform plan/apply`, `package-app.sh` and
+   every command that changes Azure.
 5. Configure `mslearn` (and optionally `terraform`) in the repository's coding agent MCP settings (§12.3); give the
    coding agent no Azure credentials.
 

@@ -9,7 +9,8 @@ with Ask, Flash cards and a voice rehearsal; run a simulated live earnings call 
 executive iPad view; and measure accuracy and latency.
 
 > All company names, people, analysts and figures are fictional (Contoso Health, 4Q FY2026).
-> Steps marked **(human)** change Azure or Entra ID and are run by you, never by an agent.
+> Steps marked **(you or the squad)** change Azure or Entra ID: run them yourself, or ask the squad to run them
+> from the Squad session (guardrail 12; you approve each `apply`). Steps marked **(human)** are run only by you.
 
 ---
 
@@ -52,7 +53,7 @@ git clone <your-repo-url> podium-earnings-qa && cd podium-earnings-qa   # M2 mer
 
 ## Module 1 — Deploy the squad-written Terraform (30 min)
 
-1. **(human) App registration with app roles.** Create the registration and its three app roles:
+1. **(you or the squad) App registration with app roles.** Create the registration and its three app roles:
    ```bash
    cat > app-roles.json <<'EOF'
    [
@@ -73,14 +74,14 @@ git clone <your-repo-url> podium-earnings-qa && cd podium-earnings-qa   # M2 mer
    `voice_model` / `transcribe_model` to names and versions preflight listed. Optional: `enable_gpt_live = true`
    (region must offer `gpt-live-1`), `allowed_ip_cidrs`. If your subnet has no egress path, discuss
    `route_all_outbound_through_vnet` with the squad first (see `infra/README.md`).
-3. **(human) Deploy:**
+3. **(you or the squad) Deploy:**
    ```bash
    terraform init
    terraform plan -out tfplan        # errors? paste them into the Squad session (KICKOFF_PROMPT.md "Plan errors")
    terraform apply tfplan            # ~20-30 minutes; model deployments are created one after another
    terraform output
    ```
-4. **(human) Finish the app registration:** add the redirect URI and assign users.
+4. **(you or the squad) Finish the app registration:** add the redirect URI and assign users.
    ```bash
    APP_URL=$(terraform output -raw app_url)
    az ad app update --id <appId> --web-redirect-uris "$APP_URL/.auth/login/aad/callback"
@@ -136,7 +137,7 @@ from your browser — it is outside the network. That is the point.
 ## Module 3 — Deploy, ingest the collateral, use the viewer (10 min)
 
 ```bash
-cd .. && ./scripts/package-app.sh          # (human) written by the squad in M2; zip deploy with Entra auth
+cd .. && ./scripts/package-app.sh          # (you or the squad) written by the squad in M2; zip deploy with Entra auth
 ```
 
 Sign in as **ir-demo**. Open **Admin** (`<app_url>/admin.html`) → **Readiness**, **Network diagnostics**, then

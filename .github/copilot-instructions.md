@@ -36,10 +36,14 @@ any deviation in `.squad/decisions.md` (or the PR description when using the cod
     Never suggest "latest" tags, unpinned upgrades, or alternative installers to bypass policy.
 
 ## Infrastructure and Azure
-14. The squad **writes** Terraform in `infra/` to `SQUAD_BOOTSTRAP.md` §9 and keeps the variable/output names.
-    Agents may run `terraform init -backend=false`, `fmt`, `validate`, `tflint`/`checkov`; `plan` only when asked.
-15. Agents **never** run `terraform apply`, `terraform destroy`, or any `az` command that changes Azure or Entra ID.
-    Run `scripts/preflight.sh` only with `PREFLIGHT_READ_ONLY=1`. Humans deploy.
+14. The squad **writes and deploys** Terraform in `infra/` to `SQUAD_BOOTSTRAP.md` §9 (guardrail 12) and keeps the
+    variable/output names. Agents run `init`, `fmt`, `validate`, `tflint`/`checkov`, `plan` and `apply`, and the
+    `az` commands needed to deploy and operate the demo (`preflight.sh`, `package-app.sh`, app registration).
+15. Before any Azure- or Entra-changing command, confirm `az account show` is the demo subscription. Apply only a
+    saved plan after posting its summary; stop and ask if it destroys or replaces anything, leaves the demo
+    resource group, or changes names, SKUs or network posture. Infrastructure changes go through Terraform only.
+    Agents **never** run `terraform destroy`, `az group delete`, deletions outside Terraform, or anything outside
+    the demo subscription; those stay with the human.
 16. `infra/` must pass: no storage accounts, no hub resources, no relay service (`scripts/preflight.sh` checks).
 
 ## Way of working
@@ -53,5 +57,6 @@ any deviation in `.squad/decisions.md` (or the PR description when using the cod
 
 ## MCP servers (developer tooling, `.github/mcp.json`, `SQUAD_BOOTSTRAP.md` §12)
 21. Verify Azure APIs with `mslearn` and Terraform resources with `terraform` before coding; cite the source in the PR.
-22. `azure-mcp` is read-only and for the demo subscription only; never use any MCP tool to change Azure or Entra ID.
+22. `azure-mcp` is for inspecting and troubleshooting the demo subscription only; make changes through Terraform,
+    never through MCP tools, and never delete anything with it.
 23. No tokens or secrets in MCP config; no real data in MCP tool calls. The app itself never calls MCP servers.

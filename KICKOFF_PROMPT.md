@@ -7,7 +7,7 @@ approved in your organization, use the GitHub Copilot coding agent instead (see 
 
 I'm starting a new project. Read `SQUAD_BOOTSTRAP.md` end to end first, then `data/README.md`,
 `HANDS_ON_LAB.md` and `.github/copilot-instructions.md`. These files are the source of truth.
-Use the MCP servers in §12 (`mslearn`, `terraform`, read-only `azure-mcp`) to verify SDKs, API versions and
+Use the MCP servers in §12 (`mslearn`, `terraform`, `azure-mcp`) to verify SDKs, API versions and
 Terraform resources before coding; confirm with `/mcp list` which ones are connected and tell me if any are missing.
 
 **What we're building:** Podium — a full, demo-ready earnings-call executive preparation and live-call assist
@@ -38,7 +38,7 @@ Frontend, Infra, Tester/Eval, Security reviewer, plus Scribe. Put each member's 
 8. Foundry resource + Foundry project only — never hubs or `MachineLearningServices` resources.
 9. Real time uses native WebSockets from FastAPI; no relay service.
 10. No npm in the app: no `package.json`, no `node_modules`, no `npm`/`npx`, no CDN `<script>` tags, no PDF.js; vanilla HTML/CSS/JS, no build step. Python packages pinned exactly and installed from `<approved-python-index-url>`.
-11. The squad writes the Terraform; agents never run `terraform apply/destroy` or mutating `az` commands — humans deploy.
+11. The squad writes and deploys the Terraform under guardrail 12: confirm the demo subscription first, apply only a saved plan after posting its summary, stop and ask on any destroy/replace or change outside the demo resource group; infrastructure changes through Terraform only. `terraform destroy` and `az group delete` are human-only.
 12. Everything runs offline with `MOCK_AZURE=true`; synthetic data only.
 
 **First session deliverables (stop after these and wait for my review):**
@@ -57,14 +57,17 @@ Frontend, Infra, Tester/Eval, Security reviewer, plus Scribe. Put each member's 
    - Egress path for route-all outbound (Entra metadata, build-time pip) and Easy Auth without a client secret.
    - azurerm version and Foundry role names (`Foundry User` vs `Azure AI User`).
    - MCP servers: which of `mslearn`, `azure-mcp`, `terraform` are connected; approved versions to pin in `.github/mcp.json`.
+   - Deployment scope: demo subscription ID, resource group name, region, and whether my account can create the
+     Podium app registration and assign users (if not, those two steps stay with me).
 4. Then start two streams in parallel, one PR each, and summarise what to review:
    - **M0** (scaffold + mock mode) on branch `squad/m0-scaffold`: layout, config, adapter Protocols with mocks,
      `/healthz`, mock auth + role switcher, pytest + ruff passing, `scripts/run-local.sh`, `Dockerfile`, pinned
      `requirements.txt`.
    - **M2** (infrastructure) on branch `squad/m2-infra`: the Infra member writes `infra/` exactly to §9 (variables
      and outputs named as listed), `infra/README.md` and `scripts/package-app.sh`; runs
-     `terraform init -backend=false`, `fmt`, `validate` and the §9.5 static checks. The Security reviewer reviews
-     it against the guardrails before I run `plan`.
+     `terraform init`, `fmt`, `validate` and the §9.5 static checks. The Security reviewer reviews it against the
+     guardrails. Do not `apply` until I have reviewed the PR; then run `terraform plan -out tfplan`, show me the
+     summary and apply when I approve.
 
 Work in parallel where it is safe (Frontend can build pages against the mock API in §7 while Backend builds the
 ingestion and retrieval core). Verify current SDK APIs before coding. Keep `HANDS_ON_LAB.md` accurate whenever
@@ -77,8 +80,8 @@ behaviour changes. Ask me before changing scope, contracts, the §9 variable/out
 | When | Prompt |
 |---|---|
 | M0 merged | `Team, M0 is merged. Start M1 (collateral ingestion + viewer) per §10. Chunker and redaction tests first, using data/collateral_layout.json and podium_ground_truth. Prove the Executive role never receives internal text or full page images. PR when done.` |
-| Plan errors | `Team, here is my terraform plan output (below). Fix any errors or policy denials in infra/ without changing variable/output names, re-run fmt/validate and the §9.5 checks, update the PR, and tell me what changed and why.` — paste the plan summary or error text |
-| M2 applied | `Team, M2 is applied; terraform output is below. Start M3: Azure adapters, ingest + seed from inside the VNet, Ask mode, /readyz and /api/diag/network. Give me the exact commands I run (package-app.sh, Admin buttons or SSH). Do not run az or terraform commands that change Azure.` — paste `terraform output` (no secrets are in it) |
+| M2 reviewed | `Team, the M2 PR looks good. Infra: confirm the demo subscription, run preflight and terraform plan -out tfplan, show me the summary, and apply when I approve. Fix any errors or policy denials without changing variable/output names, re-run fmt/validate and the §9.5 checks, and update the PR with what changed and why. Post terraform output when done.` |
+| M2 applied | `Team, M2 is applied. Start M3: Azure adapters, ingest + seed from inside the VNet, Ask mode, /readyz and /api/diag/network. Deploy with package-app.sh, run ingest + seed, and verify /readyz and /api/diag/network yourselves. Tell me only the steps that need me (app registration, user assignment, approvals).` |
 | M3 merged | `Team, start M4 (flash cards + grading). Run the grading suite on data/practice_answers.jsonl in mock mode, then give me the commands to run it on Azure. Report false-incorrect on paraphrases and missing/incorrect recall before and after tuning.` |
 | M4 merged | `Team, start M5 (rehearsal voice). Realtime adapter first behind the VoiceSession Protocol, fake coach in mock mode, then the gpt-live adapter if enable_gpt_live is true. Figures always from PostgreSQL on screen.` |
 | M5 merged | `Team, start M6 (live call assist). Scripted session SIM-A then SIM-B end to end (IR console + exec view + reminders + audit + latency), then microphone. Show me the per-stage latency table.` |

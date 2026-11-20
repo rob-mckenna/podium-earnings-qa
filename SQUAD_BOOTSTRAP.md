@@ -75,11 +75,21 @@ The demo company, people and numbers are **fictional** (Contoso Health, 4Q FY202
       approved index (`PIP_INDEX_URL=<approved-python-index-url>`).
     - **Developer tooling:** Copilot CLI and Squad CLI come only from the org-approved npm feed at approved,
       pinned versions. Upgrade only to approved versions.
-12. **The squad writes the Terraform; humans deploy it.** Agents author everything in `infra/` (§9) and may
-    run `terraform init -backend=false`, `terraform fmt`, `terraform validate` and (if installed)
-    `tflint`/`checkov`. `terraform plan` only when the human asks. Agents **never** run `terraform apply`,
-    `terraform destroy`, or any `az` command that changes Azure. Agents run preflight only as
-    `PREFLIGHT_READ_ONLY=1 ./scripts/preflight.sh <subscription-id> [region]`.
+12. **The squad writes and deploys the Terraform, with guardrails.** Agents author everything in `infra/` (§9)
+    and run `terraform init`, `fmt`, `validate`, `tflint`/`checkov`, `plan` and `apply`, plus the `az` commands
+    needed to deploy and operate the demo (`scripts/preflight.sh`, `scripts/package-app.sh`, provider
+    registration, the Podium app registration and its user assignments, and any read). Before every command
+    that changes Azure or Entra ID:
+    - confirm `az account show` is the demo subscription (`subscription_id` in `infra/terraform.tfvars`);
+    - apply only a saved plan (`terraform plan -out tfplan`, then `terraform apply tfplan`), after posting the
+      plan summary (add / change / destroy counts and any replacements) in the session;
+    - **stop and ask the human** if the plan destroys or replaces anything, touches a resource outside the demo
+      resource group, or changes names, SKUs or network posture.
+    Infrastructure changes go through Terraform only, never ad hoc `az` or MCP edits (no drift).
+    **Human only, never an agent:** `terraform destroy`, `az group delete`, deleting resources or role assignments
+    outside Terraform, anything outside the demo subscription, and tenant-wide Entra ID settings. The human
+    approves each `apply` at the Copilot CLI permission prompt unless they allowed it when starting the session
+    (`README.md` step 6).
 13. **Offline-first.** `MOCK_AZURE=true` runs the whole app locally with no Azure access and canned model
     behaviour (§3.9). All tests run in mock mode.
 14. **Synthetic data only.** Never add real company names, real people or real financials.
@@ -523,7 +533,8 @@ Provide `.env.example` for local mock mode. Never commit `.env`.
 ## 9. Infrastructure (Terraform — the squad writes it)
 
 `infra/` starts empty. The **Infra** member writes it to the requirements below; the **Security reviewer**
-approves the PR; the **human** runs `plan` and `apply`. The app and the hands-on lab depend on the exact
+reviews the plan; the **Infra member** runs `plan` and `apply` under guardrail 12 (the human approves each
+`apply`; only the human runs `destroy`). The app and the hands-on lab depend on the exact
 variable and output names listed here, so keep them.
 
 ### 9.1 Providers and conventions
@@ -615,9 +626,9 @@ when enabled), `storage_accounts_created` (always `0`), `deploy_command`.
    policy notes and destroy (Key Vault purge protection keeps the name for 7 days when enabled).
 5. `scripts/package-app.sh` zips `app/`, `data/`, `requirements.txt` and runs Entra-authenticated
    `az webapp deploy --type zip` using the Terraform outputs (no storage account, no publishing credentials).
-   It is run by the human.
-6. The human's `terraform plan` shows no policy denials; any change to names, SKUs or network posture has a
-   decision entry and human approval.
+   The Infra member runs it after each merged app milestone (the human may run it too).
+6. `terraform plan` shows no policy denials; any change to names, SKUs or network posture has a decision entry
+   and human approval before `apply`.
 
 ### 9.6 Notes the Infra member must handle
 
@@ -643,7 +654,7 @@ One PR per milestone, branch `squad/m<N>-<slug>`. **M2 runs in parallel with M0/
 |---|---|---|
 | M0 | Scaffold + mock mode | Layout (§4); config; all adapters as Protocols with mocks; `MOCK_AZURE=true` app starts; `/healthz`; mock auth with role switcher; `pytest` + `ruff` pass; `scripts/run-local.sh`; `Dockerfile`; `requirements.txt` exact pins; no `package.json`/`node_modules`/CDN scripts |
 | M1 | Collateral ingestion + viewer | Mock DI from `collateral_layout.json`; chunker reproduces `focus_questions.json` (blocks, children, pages, internal notes, placemats); internal text detected by style and by marker fallback, redacted from index/prompts; page images (full + redacted) rendered with pypdfium2; viewer with highlight overlay; Executive role cannot see internal text (API test + image test) |
-| M2 | Infrastructure (Terraform) | `infra/` meets every requirement in §9; `fmt`/`validate` clean; static checks pass (no storage, no hub, no relay service); `infra/README.md` and `scripts/package-app.sh` written; **Security reviewer approves**; human runs `plan` + `apply` successfully |
+| M2 | Infrastructure (Terraform) | `infra/` meets every requirement in §9; `fmt`/`validate` clean; static checks pass (no storage, no hub, no relay service); `infra/README.md` and `scripts/package-app.sh` written; **Security reviewer approves** the PR and the plan; Infra member runs `plan` + `apply` successfully (human approves the apply); `terraform output` posted in the PR |
 | M3 | Azure adapters + seed + Ask mode | DI, embeddings, chat picker/splitter, Search (index + synonym map + semantic config), PostgreSQL (Entra token auth, pgvector) adapters; ingest + seed idempotent from inside the VNet; `/readyz`; `/api/diag/network` shows private IPs; Ask UI with page highlight; exact, synonym, redirect, abstain and multi-part behaviours work on Azure |
 | M4 | Flash cards + answer grading | Card selection; voice (transcribe) and text answers; key points from ingestion; grader + deterministic figure check + false-incorrect guard; scorecard with page links and labelled AI coaching; grading targets in `data/README.md` met on Azure |
 | M5 | Rehearsal voice simulation | `VoiceSession` Protocol; `realtime` adapter (default) and `gpt-live` adapter (when deployed); server audio proxy (keyless); personas; `doc_search` + `grade_answer` tools; figures panel from PostgreSQL; fake voice coach in mock mode |
@@ -663,9 +674,9 @@ and an updated decisions log.
 | Lead / Architect | Plan, contracts, reviews, decisions, cross-cutting design | Claude Opus 5.5 |
 | Backend | FastAPI, ingestion, retrieval core, grading, Azure adapters, **voice/realtime adapters and audio proxy** | Claude Sonnet 5.5 |
 | Frontend | iPad-first vanilla JS UI, viewer overlay, AudioWorklet capture, live views | Claude Sonnet 5.5 |
-| Infra | Authors all Terraform (§9), `infra/README.md`, `package-app.sh`; keeps preflight in sync | Claude Sonnet 5.5 |
+| Infra | Authors and deploys all Terraform (§9) under guardrail 12; `infra/README.md`, `package-app.sh`, app deploys; keeps preflight in sync | Claude Sonnet 5.5 |
 | Tester / Eval | pytest, evaluation harness, latency checks, labelled-data analysis | GPT-5.3-Codex (cross-family second opinion) |
-| Security reviewer | Guardrails 1–12; reviews every infra PR and every change touching auth, redaction or audio | Claude Opus 5.5 |
+| Security reviewer | Guardrails 1–12; reviews every infra PR, every plan before `apply`, and every change touching auth, redaction or audio | Claude Opus 5.5 |
 | Scribe | Logs, decisions, PR summaries | Claude Haiku 5.5 |
 
 Alternative for hard debugging: **GPT-6.2 Sol**. Keep the team small (5–7). Do not use preview/evaluation
@@ -675,7 +686,7 @@ models for this work. `squad-config/config.example.json` mirrors this table.
 
 ## 12. MCP servers for the squad (developer tooling)
 
-MCP servers give squad members current documentation and read-only visibility of the demo environment. They are
+MCP servers give squad members current documentation and visibility of the demo environment. They are
 **developer tooling only**: the Podium app never calls an MCP server, and nothing here changes guardrails 10–12.
 The shared configuration is committed at **`.github/mcp.json`**; Copilot CLI loads it when started inside the repo.
 
@@ -685,19 +696,20 @@ The shared configuration is committed at **`.github/mcp.json`**; Copilot CLI loa
 |---|---|---|---|---|
 | GitHub (built in) | All | Issues, PRs, branches, reviews for M0–M8 | Built into Copilot CLI; nothing to configure | No |
 | `mslearn` — Microsoft Learn | All, especially Lead, Backend, Infra | Current docs and code samples: Foundry resource + project (never hubs), AI Search (semantic, synonym maps), Document Intelligence, realtime/transcription models, App Service, private endpoints, PostgreSQL Entra auth | Remote HTTP (`https://learn.microsoft.com/api/mcp`) | No |
-| `azure-mcp` — Azure MCP Server | Lead, Backend, Infra, Tester | Read-only inspection of the deployed demo: resource groups, private endpoints, AI Search indexes, PostgreSQL, Key Vault, App Service, Foundry deployments, logs | Local, `dotnet dnx Azure.Mcp server start --read-only` | No (.NET) |
+| `azure-mcp` — Azure MCP Server | Lead, Backend, Infra, Tester | Inspecting and troubleshooting the deployed demo: resource groups, private endpoints, AI Search indexes, PostgreSQL, Key Vault, App Service, Foundry deployments, logs (changes go through Terraform) | Local, `dotnet dnx Azure.Mcp server start` | No (.NET) |
 | `terraform` — Terraform MCP Server | Infra, Security reviewer | Provider/resource docs and current versions for `azurerm`/`azapi` (Foundry `accounts/projects`, private endpoints, App Service, Search, PostgreSQL); module lookups | Local container `hashicorp/terraform-mcp-server` (or the pre-compiled binary) | No |
 | `playwright` — Playwright MCP *(optional, not in `.github/mcp.json`)* | Tester, Frontend | Driving the web app at iPad viewports (1024×1366, 1366×1024) for the M8 lab walk-through | `npx @playwright/mcp@<approved-version>` | **Yes** — add only if approved on `<approved-npm-registry-url>`; otherwise use pytest + Python Playwright |
 
-Not added on purpose: separate PostgreSQL/Redis/AI Search MCP servers (Azure MCP covers them read-only) and
+Not added on purpose: separate PostgreSQL/Redis/AI Search MCP servers (Azure MCP covers them) and
 third-party documentation servers (Microsoft Learn + the Terraform registry cover this stack).
 
 ### 12.2 Rules for agents
 1. **Docs before code.** Before using an Azure SDK call, realtime event name, Terraform resource or API version,
    check it with `mslearn` (Azure) or `terraform` (providers). Record the source URL in the PR description.
-2. **Azure MCP is read-only.** It runs with `--read-only` and uses the developer's `az login`. Agents never use it
-   (or any tool) to create, change or delete Azure or Entra ID resources; guardrail 11 and §9 still apply —
-   humans deploy. Point it only at the demo subscription.
+2. **Azure MCP is for inspection and troubleshooting.** It uses the developer's `az login` and can change
+   resources, so: point it only at the demo subscription; use it to read state, configuration, metrics and logs;
+   make infrastructure changes through Terraform (guardrail 12), never through MCP tools; never use it to delete
+   anything. (For an inspection-only server, add `--read-only` to its arguments in `.github/mcp.json`.)
 3. **No secrets in MCP config.** `.github/mcp.json` contains no tokens. The Terraform MCP server runs against the
    public registry only; do not add an HCP Terraform/Terraform Enterprise token.
 4. **Synthetic data only.** Never paste real collateral, credentials or customer data into an MCP tool call.
@@ -711,6 +723,16 @@ az login                                   # demo subscription only; Azure MCP u
 docker pull hashicorp/terraform-mcp-server # or mirror it into <approved-container-registry> and update .github/mcp.json
 cd podium-earnings-qa && copilot           # confirm folder trust when asked: project MCP servers load only in trusted folders
 ```
+**Start the squad with the destructive commands blocked** (deny rules win over every allow rule, including
+`--yolo`; PowerShell shown, use `\` line continuation in bash):
+```powershell
+az account set --subscription "<demo-subscription-id>"
+copilot --agent squad `
+  --deny-tool='shell(terraform destroy)' --deny-tool='shell(az group delete)'
+```
+Approve `terraform apply` and other Azure-changing commands at the prompt. To let `apply` run without a prompt,
+add `--allow-tool='shell(terraform:*)'` (the deny rules still apply). Test the deny rules once by asking an agent
+to run `terraform destroy -help`: it must be refused.
 In the session, run `/mcp list` (all servers and status) and `/mcp show azure-mcp` (tools). From a terminal,
 `copilot mcp list` shows servers from user, workspace and plugin sources. In prompt mode (`copilot -p`),
 project servers load only if the folder is already trusted.
@@ -741,7 +763,8 @@ do not give the coding agent Azure credentials.
   transcription reconnect with backoff.
 - Log questions and results to `match_log`; never log tokens, credentials, audio or internal text.
 - Prefer boring, well-documented SDK calls; verify current SDK signatures and realtime event names before use.
-- If blocked by Azure access, continue in mock mode and record the blocker in `.squad/decisions.md`.
+- If blocked by Azure access or a policy denial, continue in mock mode and record the blocker in `.squad/decisions.md`.
+- Before any Azure-changing command, run `az account show` and confirm the demo subscription (guardrail 12).
 - Keep `HANDS_ON_LAB.md` accurate whenever behaviour changes.
 - Verify SDK signatures, API versions and Terraform resources with the MCP servers in §12 before coding.
 
