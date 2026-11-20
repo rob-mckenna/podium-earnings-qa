@@ -48,16 +48,16 @@ The resource group is `rg-<name_prefix>-<environment>-<suffix>`.
   scripts use it to build and check the zip), and optionally `tflint` and
   `checkov`. Providers come from the registry or mirror your organisation allows. `.terraform.lock.hcl` is
   committed, so `terraform init` installs exactly the pinned versions.
-- **Windows: use Git Bash for the `.sh` scripts** (`scripts/preflight.sh`, `scripts/package-app.sh`), for example:
-
-  ```powershell
-  & "C:\Program Files\Git\bin\bash.exe" scripts/package-app.sh
-  ```
-
-  Do not use `C:\WINDOWS\system32\bash.exe`. That is WSL bash: it does not see the Windows `terraform` and
-  Python, and its `az` sign-in and selected subscription are separate from your Windows `az`. Both scripts set
-  `MSYS_NO_PATHCONV=1` so Git Bash does not rewrite Azure resource IDs (`/subscriptions/...`) into Windows
-  paths; other platforms ignore it. See [What `package-app.sh` needs](#what-package-appsh-needs).
+- **Windows: run every step from Git Bash**: `az`, `terraform`, `gh`, `git`, the `.sh` scripts
+  (`scripts/preflight.sh`, `scripts/package-app.sh`) and `copilot --agent squad`. Do not use WSL bash
+  (`C:\WINDOWS\system32\bash.exe`) or a separate PowerShell window: WSL does not see the Windows `terraform` and
+  Python, and mixing shells gives `az`, Terraform and azure-mcp different `AZURE_CONFIG_DIR` profiles (see
+  "Multiple tenants / subscriptions" in `README.md`). PowerShell 7 must still be installed because Copilot CLI
+  uses it internally on Windows.
+- **Path conversion:** the scripts do not set `MSYS_NO_PATHCONV` script-wide, because that stops Git Bash
+  converting paths for other arguments. If you run an `az` command that passes a `/subscriptions/...` resource ID
+  (`--scope`, `--ids`, `az rest --url`), prefix just that command: `MSYS_NO_PATHCONV=1 az ...`.
+  See [What `package-app.sh` needs](#what-package-appsh-needs).
 - **Demo subscription:** run `az login`, then `az account set --subscription <id>`. Then confirm
   `az account show --query id -o tsv` matches `subscription_id` in `terraform.tfvars`. Check this before every
   plan, apply or deploy (guardrail 15).
@@ -139,8 +139,8 @@ cd ..
 ./scripts/package-app.sh
 ```
 
-On Windows, run it with Git Bash from the repository root:
-`& "C:\Program Files\Git\bin\bash.exe" scripts/package-app.sh` (not WSL bash; see [Prerequisites](#prerequisites)).
+On Windows, run it from Git Bash in the repository root, as above (not WSL bash or PowerShell; see
+[Prerequisites](#prerequisites)).
 
 `package-app.sh` (also the `deploy_command` output) does the following:
 
