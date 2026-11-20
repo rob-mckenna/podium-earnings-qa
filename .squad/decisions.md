@@ -78,7 +78,7 @@
 **What:**
 - **azurerm pinned `= 5.14.0`** (latest stable via terraform MCP; includes `azurerm_cognitive_account_project`); random `= 3.9.1`; azapi not needed. `resource_provider_registrations = "none"` (preflight registers providers).
 - **Easy Auth v2 without a secret:** Entra provider with `entra_auth_client_id`, no `client_secret_setting_name` => App Service uses the ID-token (implicit) flow; app registration needs ID-token issuance (lab already sets it). Federated-credential alternative documented in `infra/README.md`. Needs Rob's OK if the tenant forbids implicit flow.
-- **Egress (§9.6):** NO NAT gateway/firewall added. With `route_all_outbound_through_vnet = true` a new snet-app may lack egress for Entra metadata and the pip build. Human chooses: BYO VNet with egress, approve a NAT gateway separately, or set the variable to `false` for the demo.
+- **Egress (§9.6):** *(Superseded: route-all stays `true`; NAT gateway only if needed. See "Monitoring query access and route-all (demo)".)* NO NAT gateway/firewall added. With `route_all_outbound_through_vnet = true` a new snet-app may lack egress for Entra metadata and the pip build. Human chooses: BYO VNet with egress, approve a NAT gateway separately, or set the variable to `false` for the demo.
 - **Foundry role:** assigned by definition ID `53ca6127-db72-4b80-b1b0-d745d6d5456d` ("Foundry User", formerly "Azure AI User"; confirmed in Learn built-in roles).
 - **Deviation (additive, flagged):** extra optional variable `pip_index_url` (default empty) so Terraform can set the §8 `PIP_INDEX_URL` app setting; also `WEBSITES_PORT=8000` app setting for the custom startup port. No §9.3 variable or §9.4 output names changed.
 - `voice_model` / `transcribe_model` keep the `<verify ...>` defaults and fail variable validation until real values are set.
@@ -107,7 +107,7 @@
 **By:** Rob McKenna (via Squad Coordinator)
 **What:**
 - OQ-10: demo subscription `bcf6ee84-d4fe-4186-9f0f-24f7407da08d` (tenant `ecf423e6-…`), resource group `rg-podium-demo`, region **westus3**. Rob's account can create the Podium app registration and assign users.
-- OQ-07: egress for the demo = `route_all_outbound_through_vnet = false` (no NAT gateway, no firewall).
+- OQ-07: ~~egress for the demo = `route_all_outbound_through_vnet = false`~~ **Superseded** by "Monitoring query access and route-all (demo)": route-all stays `true`; NAT gateway only if needed.
 - OQ-02: approved gpt-realtime-2.1 (voice) and gpt-realtime-whisper (transcription), subject to westus3 availability (Infra verifies before plan).
 - OQ-06 (partial): approved Python index `https://packagefeedproxy.microsoft.io/pypi/simple/`. npm registry, CLI versions and container registry still open.
 - PRs #12, #11, #10 reviewed and merged by Rob.
@@ -124,18 +124,18 @@
 #### Implementation (PR #14)
 **By:** Infra
 - Log Analytics and Application Insights: local auth off, public ingestion and query off (azurerm 5.14.0 names: LAW `local_authentication_enabled` / `internet_ingestion_access_type` / `internet_query_access_type`; App Insights `local_authentication_enabled` / `internet_ingestion_enabled` / `internet_query_enabled`).
-- AMPLS `<base>-ampls` (ingestion and query `PrivateOnly`), both resources scoped; private endpoint `<base>-pe-monitor` (`azuremonitor`) in `snet-private-endpoints`; five Azure Monitor private DNS zones linked to the VNet. `existing_private_dns_zone_ids` gains keys `monitor`, `oms`, `ods`, `agentsvc`, `blob` (variable name unchanged).
+- AMPLS `<base>-ampls` (ingestion `PrivateOnly`; query `PrivateOnly` at PR #14, changed to `Open` for the demo, see "Monitoring query access and route-all (demo)"), both resources scoped; private endpoint `<base>-pe-monitor` (`azuremonitor`) in `snet-private-endpoints`; five Azure Monitor private DNS zones linked to the VNet. `existing_private_dns_zone_ids` gains keys `monitor`, `oms`, `ods`, `agentsvc`, `blob` (variable name unchanged).
 - App identity gets `Monitoring Metrics Publisher` on App Insights; app setting `APPLICATIONINSIGHTS_AUTHENTICATION_STRING = Authorization=AAD`.
 - No NAT gateway, no `WEBSITE_DNS_SERVER`, no route-all change. Private-endpoint IPs are RFC1918 and resolve through the linked private zones.
-- **Flagged, not resolved:**
-  - *Route-all wording:* the implementation notes assume route-all is off for the VNet path. The Terraform default is `route_all_outbound_through_vnet = true` (§9.3, see OQ-07). Confirm which posture the demo runs with.
-  - *Query access:* query is PrivateOnly, so portal Logs, Transaction search and Live Metrics need VNet access (see "Monitoring query access" below). Infra asked whether to switch to `query_access_mode = "Open"` with public query enabled while ingestion stays private. That would reopen the PrivateOnly decision and needs Rob's call.
+- **Resolved** by "Monitoring query access and route-all (demo)":
+  - *Route-all:* `route_all_outbound_through_vnet = true` stays. No route-all change; NAT gateway only if the app cannot reach Entra or the package feed.
+  - *Query access:* AMPLS query access is `Open` for the demo, with public query enabled on the workspace and App Insights. Ingestion stays private.
 - M3 must wire `azure-monitor-opentelemetry` with `DefaultAzureCredential`.
 
 ### 2026-11-20: Monitoring query access + Podium app registration
 **By:** Rob McKenna (via Squad Coordinator); app registration created by Infra
 **What:**
-- Monitoring query access stays **PrivateOnly** (AMPLS). Portal Logs/Transaction search/Live Metrics need VNet access; HANDS_ON_LAB notes this.
+- ~~Monitoring query access stays **PrivateOnly** (AMPLS).~~ **Superseded** by "Monitoring query access and route-all (demo)": AMPLS query access is `Open` for the demo.
 - Entra app registration `podium-earnings-qa` (name per HANDS_ON_LAB Module 1): appId `573be18e-be75-4236-979a-2b45e4ac967d`, single tenant, ID tokens only, no secret/certificate/federated credential, app roles Executive/IR/Admin, `appRoleAssignmentRequired = true`; Rob assigned all three roles.
 - Redirect URI is added after apply (web app name has an apply-time suffix): `az ad app update --id <appId> --web-redirect-uris "<app_url>/.auth/login/aad/callback"`.
 - Lab test users (exec-demo, ir-demo) not yet assigned.
@@ -179,6 +179,20 @@ GP D2ds_v5 costs noticeably more than Burstable B2s. Scale down or delete after 
 - **Stale docs:** `infra/README.md` (around line 190) and `SQUAD_BOOTSTRAP.md` (around line 601) still say B2s.
 - **Docs to add:** `infra/README.md` should note that the healthz check needs a browser User-Agent, and that `package-app.sh` needs a bash with az, terraform and zip signed into the demo subscription (Git Bash works).
 - **Superseded:** the earlier advice to revert tfvars to B2s if B1ms was not kept is superseded by the attempt 3 decision not to revert.
+
+### 2026-11-20: Monitoring query access and route-all (demo)
+**By:** Rob McKenna
+**Supersedes:** "Monitoring query access + Podium app registration" (query PrivateOnly), "Rob's answers" OQ-07 (route-all `false`), and the flagged items in "Implementation (PR #14)".
+**Implemented in:** PR #20
+
+#### What
+- **AMPLS:** ingestion access mode `PrivateOnly`, query access mode `Open`. Demo only, so logs can be read from the portal; access still requires Entra RBAC.
+- **Log Analytics workspace:** `internet_query_access_type = Enabled`. **Application Insights:** `internet_query_enabled = true`. Ingestion stays private on both; local auth stays disabled.
+- **Route-all:** `route_all_outbound_through_vnet` stays `true`. If the app cannot reach Entra or the package feed, add a NAT gateway to the integration subnet. Do not turn route-all off. A NAT gateway is a new resource, so it needs a Terraform change and plan review when needed.
+- **Production (CVS):** use query `PrivateOnly` and disable public query on the workspace and App Insights. Reach them through a private network path or jumpbox.
+
+#### Why
+- Portal Logs, Transaction search and Live Metrics need query access for the demo. Keeping route-all on preserves the §9.3 default and the private-endpoint posture. The NAT fallback covers the case where Entra or the package feed is unreachable.
 
 ## Open Questions
 
@@ -262,7 +276,8 @@ GP D2ds_v5 costs noticeably more than Burstable B2s. Scale down or delete after 
 **Owner:** Lead (record), Infra/Backend (wire in).
 **Needs human input?** Yes — all four values, and whether Copilot CLI 1.0.115-1 / Squad CLI 1.1.0 are the approved versions.
 
-### 2026-11-20: OQ-07 — Egress with route-all, and Easy Auth without a client secret
+### 2026-11-20: OQ-07 — Egress with route-all, and Easy Auth without a client secret (egress resolved)
+**Resolution (egress):** Rob McKenna decided route-all stays `true`; a NAT gateway is added to the integration subnet only if needed, via a Terraform change and plan review. See "Monitoring query access and route-all (demo)". Easy Auth ID-token flow is still open.
 **By:** Lead
 **Question:** What egress path serves Entra sign-in metadata (Easy Auth) and build-time `pip` when `vnet_route_all_enabled = true`, and how to run Easy Auth with no client secret.
 **Proposed answer:**
@@ -272,7 +287,7 @@ GP D2ds_v5 costs noticeably more than Burstable B2s. Scale down or delete after 
 **Evidence:** https://learn.microsoft.com/azure/app-service/overview-authentication-authorization (client type: without a secret Easy Auth "falls back to the implicit flow (`response_type=id_token`)"); https://learn.microsoft.com/azure/app-service/configure-authentication-provider-aad#use-a-managed-identity-instead-of-a-secret (UAMI FIC); https://learn.microsoft.com/azure/app-service/overview-vnet-integration#routes; https://learn.microsoft.com/azure/app-service/overview-nat-gateway-integration; https://learn.microsoft.com/azure/app-service/network-secure-outbound-traffic-azure-firewall.
 **How it will be verified:** M2 plan review (Security) checks no secret in tfvars/state; post-apply: browse `app_url` → Entra sign-in → `/api/me` shows roles; `az webapp deploy` build log shows pip install from the approved index; if either fails with route-all, record the chosen option.
 **Owner:** Infra (Security blocking review).
-**Needs human input?** Yes — choose the egress option (hub firewall / NAT gateway / `false`), and confirm the ID-token (implicit) flow is acceptable under tenant policy.
+**Needs human input?** Egress: no (resolved, route-all `true`). Still open: confirm the ID-token (implicit) flow is acceptable under tenant policy.
 
 ### 2026-11-20: OQ-08 — azurerm version and Foundry role names/IDs
 **By:** Lead
