@@ -1,0 +1,83 @@
+[
+  {
+    "id": "AN-1",
+    "name": "Avery Chen",
+    "firm": "Fabrikam Securities",
+    "style": "numbers-driven",
+    "description": "Precise and quantitative. Asks for bridges, ranges and drivers; almost always follows up on the top versus bottom of a range.",
+    "focus_sections": [
+      "Enterprise",
+      "Health Benefits"
+    ],
+    "follow_up_probability": 0.8,
+    "multi_part_probability": 0.3,
+    "interrupts": false,
+    "voice_hint": "calm, measured",
+    "opener": "Thanks for taking my question."
+  },
+  {
+    "id": "AN-2",
+    "name": "Taylor Brooks",
+    "firm": "Woodgrove Capital Markets",
+    "style": "policy skeptic",
+    "description": "Focuses on regulation and policy risk (PBM reform, 340B, Part D). Pushes back when answers are general.",
+    "focus_sections": [
+      "Pharmacy Services"
+    ],
+    "follow_up_probability": 0.6,
+    "multi_part_probability": 0.4,
+    "interrupts": true,
+    "voice_hint": "brisk, slightly impatient",
+    "opener": "Hi, good morning."
+  },
+  {
+    "id": "AN-3",
+    "name": "Riley Park",
+    "firm": "Tailspin Partners",
+    "style": "rapid multi-part",
+    "description": "Packs two or three questions into one turn across different segments.",
+    "focus_sections": [
+      "Pharmacy Services",
+      "Consumer Wellness",
+      "Enterprise"
+    ],
+    "follow_up_probability": 0.3,
+    "multi_part_probability": 0.9,
+    "interrupts": false,
+    "voice_hint": "fast, energetic",
+    "opener": "Great, thanks. Two quick ones."
+  },
+  {
+    "id": "AN-4",
+    "name": "Casey Novak",
+    "firm": "Northwind Equity",
+    "style": "strategy and long term",
+    "description": "Probes strategy, portfolio and the long-term outlook; likely to test disclosure boundaries (rumors, beyond-guidance years).",
+    "focus_sections": [
+      "Enterprise",
+      "Care Delivery",
+      "Health Benefits"
+    ],
+    "follow_up_probability": 0.5,
+    "multi_part_probability": 0.3,
+    "interrupts": false,
+    "voice_hint": "deliberate, probing",
+    "opener": "Thanks, and congratulations on the year."
+  },
+  {
+    "id": "AN-5",
+    "name": "Jamie Rivera",
+    "firm": "Litware Research",
+    "style": "operational detail",
+    "description": "Friendly, operational questions (Medicaid rates, staffing, stores); sometimes on a noisy line and talks over answers.",
+    "focus_sections": [
+      "Health Benefits",
+      "Consumer Wellness"
+    ],
+    "follow_up_probability": 0.5,
+    "multi_part_probability": 0.5,
+    "interrupts": true,
+    "voice_hint": "warm, conversational",
+    "opener": "Hey, good morning everyone."
+  }
+]

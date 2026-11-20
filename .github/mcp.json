@@ -1,0 +1,40 @@
+{
+  "mcpServers": {
+    "mslearn": {
+      "type": "http",
+      "url": "https://learn.microsoft.com/api/mcp",
+      "tools": [
+        "*"
+      ]
+    },
+    "azure-mcp": {
+      "type": "local",
+      "command": "dotnet",
+      "args": [
+        "dnx",
+        "Azure.Mcp",
+        "server",
+        "start",
+        "--read-only"
+      ],
+      "env": {},
+      "tools": [
+        "*"
+      ]
+    },
+    "terraform": {
+      "type": "local",
+      "command": "docker",
+      "args": [
+        "run",
+        "-i",
+        "--rm",
+        "hashicorp/terraform-mcp-server"
+      ],
+      "env": {},
+      "tools": [
+        "*"
+      ]
+    }
+  }
+}

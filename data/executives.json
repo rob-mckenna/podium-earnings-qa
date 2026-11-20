@@ -1,32 +1,44 @@
 [
   {
     "id": "EX-CEO",
-    "name": "Jordan Ellis",
-    "title": "Chief Executive Officer"
+    "name": "Jordan Avery",
+    "title": "Chief Executive Officer",
+    "label": "Jordan Avery (CEO)",
+    "placemat_id": "PM-CEO"
   },
   {
     "id": "EX-CFO",
-    "name": "Priya Raman",
-    "title": "Chief Financial Officer"
+    "name": "Morgan Lee",
+    "title": "Chief Financial Officer",
+    "label": "Morgan Lee (CFO)",
+    "placemat_id": "PM-CFO"
   },
   {
-    "id": "EX-PB",
-    "name": "Marcus Bell",
-    "title": "President, Pharmacy Benefits"
-  },
-  {
-    "id": "EX-HP",
+    "id": "EX-HB",
     "name": "Elena Ortiz",
-    "title": "President, Health Plans"
+    "title": "President, Health Benefits",
+    "label": "Elena Ortiz (President, Health Benefits)",
+    "placemat_id": "PM-HB"
   },
   {
-    "id": "EX-CS",
+    "id": "EX-PS",
+    "name": "Priya Raman",
+    "title": "President, Pharmacy Services",
+    "label": "Priya Raman (President, Pharmacy Services)",
+    "placemat_id": "PM-PS"
+  },
+  {
+    "id": "EX-CD",
     "name": "Dr. Nia Okafor",
-    "title": "President, Care Services and Chief Medical Officer"
+    "title": "President, Care Delivery and Chief Medical Officer",
+    "label": "Dr. Nia Okafor (President, Care Delivery)",
+    "placemat_id": "PM-CD"
   },
   {
     "id": "EX-IR",
     "name": "Sam Whitaker",
-    "title": "Vice President, Investor Relations"
+    "title": "Vice President, Investor Relations",
+    "label": "Sam Whitaker (VP, Investor Relations)",
+    "placemat_id": null
   }
 ]

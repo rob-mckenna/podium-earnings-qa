@@ -1,522 +1,2180 @@
-[
-  {
-    "id": "FQ-001",
-    "type": "standard",
-    "topic": "FY2027 EPS guidance",
-    "segment": "Enterprise",
-    "owner_executive_id": "EX-CFO",
-    "canonical_question": "What is your adjusted EPS guidance for fiscal 2027 and what are the key assumptions?",
-    "approved_answer": "We are guiding fiscal 2027 adjusted EPS to a range of $7.40 to $7.60, which represents 5% to 8% growth over our fiscal 2026 result of $7.05. The range assumes a medical benefit ratio of 87.0% to 87.5%, continued progress on our $2 billion cost program, and approximately $2 billion of share repurchases. We believe the range is prudent given the utilization environment.",
-    "key_points": [
-      "Guide $7.40-$7.60 adj. EPS (5-8% growth)",
-      "MBR 87.0-87.5%",
-      "~$2B buybacks assumed"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-002",
-    "type": "standard",
-    "topic": "FY2027 revenue outlook",
-    "segment": "Enterprise",
-    "owner_executive_id": "EX-CFO",
-    "canonical_question": "What revenue growth do you expect in fiscal 2027?",
-    "approved_answer": "We expect fiscal 2027 revenue of at least $196 billion, driven by membership growth in Health Plans, new Pharmacy Benefits client starts on January 1, and continued expansion in Care Services. That outlook is net of the planned store optimization in Consumer Health.",
-    "key_points": [
-      "At least $196B revenue",
-      "Drivers: membership, PBM client starts, Care Services",
-      "Net of store optimization"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-003",
-    "type": "standard",
-    "topic": "Medical cost trend and utilization",
-    "segment": "Health Plans",
-    "owner_executive_id": "EX-HP",
-    "canonical_question": "What are you seeing in medical cost trend and utilization?",
-    "approved_answer": "Fourth-quarter medical benefit ratio was 88.9%, consistent with the elevated utilization we flagged in the third quarter, primarily in outpatient and behavioral health services. Our fiscal 2027 pricing and our 87.0% to 87.5% MBR outlook reflect that trend. We are not assuming any moderation in utilization in our guidance.",
-    "key_points": [
-      "Q4 MBR 88.9%, in line with Q3 commentary",
-      "Pressure: outpatient + behavioral health",
-      "2027 pricing reflects trend; no moderation assumed"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-004",
-    "type": "standard",
-    "topic": "Medicare Advantage Star ratings",
-    "segment": "Health Plans",
-    "owner_executive_id": "EX-HP",
-    "canonical_question": "How did your Medicare Advantage Star ratings come in and what is the financial impact?",
-    "approved_answer": "For payment year 2027, 72% of our Medicare Advantage members are in plans rated four Stars or higher, up from 61% a year ago. The improvement is fully reflected in our 2027 guidance. We continue to invest in clinical quality and member experience to sustain that performance.",
-    "key_points": [
-      "72% of MA members in 4+ Star plans (from 61%)",
-      "Reflected in 2027 guidance"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-005",
-    "type": "standard",
-    "topic": "Medicare Advantage margin recovery",
-    "segment": "Health Plans",
-    "owner_executive_id": "EX-HP",
-    "canonical_question": "What is your plan to restore Medicare Advantage margins?",
-    "approved_answer": "We are prioritizing margin over membership in Medicare Advantage. For 2027 we repriced benefits, exited 18 counties, and reduced supplemental benefit richness where it was not sustainable. We expect MA margins to improve in 2027 and to reach our target range over the next two to three years.",
-    "key_points": [
-      "Margin over membership",
-      "Exited 18 counties, repriced benefits",
-      "Target range in 2-3 years"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-006",
-    "type": "standard",
-    "topic": "Membership outlook",
-    "segment": "Health Plans",
-    "owner_executive_id": "EX-HP",
-    "canonical_question": "What is your membership outlook for 2027?",
-    "approved_answer": "We ended fiscal 2026 with 26.4 million medical members. For 2027 we expect total medical membership to be roughly flat, with growth in commercial and individual exchange offset by an expected decline in Medicare Advantage from our margin actions.",
-    "key_points": [
-      "26.4M medical members",
-      "2027 roughly flat",
-      "Commercial/exchange up, MA down"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-007",
-    "type": "standard",
-    "topic": "Pharmacy Benefits client retention",
-    "segment": "Pharmacy Benefits",
-    "owner_executive_id": "EX-PB",
-    "canonical_question": "How was your PBM selling season and client retention?",
-    "approved_answer": "Our 2027 selling season was strong, with a client retention rate of approximately 98% and net new business that adds roughly 3 million members on January 1. We now serve about 92 million pharmacy benefit members. We will not comment on individual client contracts.",
-    "key_points": [
-      "~98% retention",
-      "~3M net new members Jan 1",
-      "92M PBM members"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-008",
-    "type": "standard",
-    "topic": "PBM reform and drug pricing policy",
-    "segment": "Pharmacy Benefits",
-    "owner_executive_id": "EX-PB",
-    "canonical_question": "How are you positioned for PBM reform legislation and drug pricing policy changes?",
-    "approved_answer": "We support transparency and have already moved the majority of our clients to pass-through and cost-plus pricing models. Our 2027 guidance does not assume any legislative change. If reforms are enacted, we believe our model can adapt, because our value comes from lowering net drug cost for clients rather than from any single pricing mechanism.",
-    "key_points": [
-      "Majority of clients on pass-through / cost-plus",
-      "No legislative change assumed",
-      "Model adapts; value = lower net cost"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-009",
-    "type": "standard",
-    "topic": "GLP-1 and specialty drug trend",
-    "segment": "Pharmacy Benefits",
-    "owner_executive_id": "EX-PB",
-    "canonical_question": "What are you seeing in GLP-1 and specialty pharmacy trend?",
-    "approved_answer": "GLP-1 utilization continues to grow, and our weight management program now covers clients representing 30 million members, combining utilization management with lifestyle support. In specialty, biosimilar adoption reached 65% where we have made a preferred biosimilar available, which is lowering cost for clients.",
-    "key_points": [
-      "GLP-1 program covers clients with 30M members",
-      "Biosimilar adoption 65%"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-010",
-    "type": "standard",
-    "topic": "Care Services growth and value-based care",
-    "segment": "Care Services",
-    "owner_executive_id": "EX-CS",
-    "canonical_question": "How is Care Services performing and what is the value-based care outlook?",
-    "approved_answer": "Care Services grew revenue 14% in fiscal 2026. We now operate 260 clinics and manage about 1.1 million lives in value-based arrangements. Clinics opened before 2024 are contributing positively, and we expect the segment to reach breakeven on an adjusted operating basis in 2027.",
-    "key_points": [
-      "Revenue +14%",
-      "260 clinics, 1.1M value-based lives",
-      "Breakeven in 2027"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-011",
-    "type": "standard",
-    "topic": "Consumer Health and store optimization",
-    "segment": "Consumer Health",
-    "owner_executive_id": "EX-CEO",
-    "canonical_question": "What is the strategy for Consumer Health and the retail store footprint?",
-    "approved_answer": "Consumer Health delivered same-store sales growth of 3.2% in the fourth quarter. As part of our ongoing optimization, we plan to close approximately 150 stores in 2027, primarily in markets with overlapping coverage, and we expect to retain the majority of those prescriptions in nearby locations.",
-    "key_points": [
-      "Q4 same-store sales +3.2%",
-      "~150 store closures in 2027",
-      "Retain most prescriptions"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-012",
-    "type": "standard",
-    "topic": "Pharmacy reimbursement pressure",
-    "segment": "Consumer Health",
-    "owner_executive_id": "EX-CFO",
-    "canonical_question": "How are pharmacy reimbursement rates affecting margins?",
-    "approved_answer": "Reimbursement pressure was in line with our expectations in fiscal 2026. We are moving to cost-based reimbursement models with major payers, which now cover about 40% of our retail prescriptions, and we expect that share to exceed 60% by the end of 2027, improving earnings visibility.",
-    "key_points": [
-      "Pressure in line with expectations",
-      "Cost-based models: ~40% of scripts, >60% by end of 2027"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-013",
-    "type": "standard",
-    "topic": "Capital deployment and share repurchase",
-    "segment": "Enterprise",
-    "owner_executive_id": "EX-CFO",
-    "canonical_question": "What are your capital deployment priorities, including buybacks?",
-    "approved_answer": "Our priorities are unchanged: invest in the business, maintain our dividend, reduce leverage to about 3.0 times by the end of 2027, and return excess capital. We repurchased $2.0 billion of shares in fiscal 2026 and expect a similar amount in 2027.",
-    "key_points": [
-      "Invest, dividend, delever to ~3.0x, return excess",
-      "$2.0B buybacks FY26, similar FY27"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-014",
-    "type": "standard",
-    "topic": "Dividend",
-    "segment": "Enterprise",
-    "owner_executive_id": "EX-CFO",
-    "canonical_question": "What is your dividend policy?",
-    "approved_answer": "Our board approved a 4% increase in the quarterly dividend to $0.68 per share. We remain committed to a growing dividend supported by our cash flow.",
-    "key_points": [
-      "Quarterly dividend $0.68 (+4%)"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-015",
-    "type": "standard",
-    "topic": "Balance sheet and leverage",
-    "segment": "Enterprise",
-    "owner_executive_id": "EX-CFO",
-    "canonical_question": "Where is leverage today and what is your target?",
-    "approved_answer": "Net leverage ended the year at 3.1 times. We are targeting approximately 3.0 times by the end of fiscal 2027 and remain committed to our current credit ratings.",
-    "key_points": [
-      "Net leverage 3.1x",
-      "Target ~3.0x by end of FY27",
-      "Committed to ratings"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-016",
-    "type": "standard",
-    "topic": "Operating cash flow",
-    "segment": "Enterprise",
-    "owner_executive_id": "EX-CFO",
-    "canonical_question": "How was cash flow in the year?",
-    "approved_answer": "We generated $9.1 billion of operating cash flow in fiscal 2026, ahead of our outlook, driven by working capital improvements in Pharmacy Benefits. We expect 2027 operating cash flow of at least $9 billion.",
-    "key_points": [
-      "FY26 operating cash flow $9.1B",
-      "FY27 at least $9B"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-017",
-    "type": "standard",
-    "topic": "Cost savings program",
-    "segment": "Enterprise",
-    "owner_executive_id": "EX-CFO",
-    "canonical_question": "What progress have you made on your cost savings program?",
-    "approved_answer": "We have achieved $1.3 billion of our $2 billion multi-year cost savings target, primarily through automation, procurement and organizational simplification. We expect to deliver the remainder by the end of fiscal 2028, with a portion reinvested in technology and care delivery.",
-    "key_points": [
-      "$1.3B of $2B achieved",
-      "Remainder by end of FY28",
-      "Partly reinvested"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-018",
-    "type": "standard",
-    "topic": "Technology and AI investment",
-    "segment": "Enterprise",
-    "owner_executive_id": "EX-CEO",
-    "canonical_question": "How are you using technology and AI, and what is the return?",
-    "approved_answer": "We are investing approximately $1.2 billion in technology in 2027, with AI focused on prior authorization, member service and pharmacy operations. AI-assisted prior authorization now completes most eligible requests in under one business day. These initiatives are an important contributor to our cost program.",
-    "key_points": [
-      "~$1.2B tech investment in 2027",
-      "AI: prior auth, member service, pharmacy ops",
-      "Contributes to cost program"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-019",
-    "type": "standard",
-    "topic": "Medicaid",
-    "segment": "Health Plans",
-    "owner_executive_id": "EX-HP",
-    "canonical_question": "What is your outlook for the Medicaid business?",
-    "approved_answer": "Medicaid rates for 2027 are improving and are now better aligned with the acuity of our membership following redeterminations. We expect Medicaid margins to improve modestly in 2027, and we continue to pursue selected state procurements.",
-    "key_points": [
-      "Rates improving, aligned with acuity",
-      "Modest margin improvement in 2027"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-020",
-    "type": "standard",
-    "topic": "Individual exchange business",
-    "segment": "Health Plans",
-    "owner_executive_id": "EX-HP",
-    "canonical_question": "How is the individual exchange business performing?",
-    "approved_answer": "Our individual exchange business grew membership in the 2027 open enrollment period and is priced for the expected risk pool following changes to enhanced subsidies. We expect the business to remain profitable in 2027.",
-    "key_points": [
-      "Grew in 2027 open enrollment",
-      "Priced for subsidy changes",
-      "Profitable in 2027"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-021",
-    "type": "standard",
-    "topic": "Digital engagement",
-    "segment": "Consumer Health",
-    "owner_executive_id": "EX-CEO",
-    "canonical_question": "How is your digital engagement strategy progressing?",
-    "approved_answer": "We now have 52 million digital users across our app and web properties. Digital engagement is improving adherence and lowering cost to serve, and we are integrating pharmacy, benefits and care navigation into a single experience in 2027.",
-    "key_points": [
-      "52M digital users",
-      "Single integrated experience in 2027"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-022",
-    "type": "standard",
-    "topic": "Fourth-quarter results summary",
-    "segment": "Enterprise",
-    "owner_executive_id": "EX-CFO",
-    "canonical_question": "Can you summarize fourth-quarter results?",
-    "approved_answer": "Fourth-quarter revenue was $48.2 billion, up 6.1% year over year, and adjusted EPS was $1.82. For the full year, revenue was $189.4 billion and adjusted EPS was $7.05, at the high end of our most recent outlook.",
-    "key_points": [
-      "Q4 revenue $48.2B (+6.1%)",
-      "Q4 adj. EPS $1.82",
-      "FY revenue $189.4B, adj. EPS $7.05"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-023",
-    "type": "standard",
-    "topic": "Workforce and pharmacist staffing",
-    "segment": "Consumer Health",
-    "owner_executive_id": "EX-CEO",
-    "canonical_question": "How are you managing pharmacist staffing and workforce?",
-    "approved_answer": "Pharmacist staffing is stable, and we have reduced vacancy rates by more than half since 2024. Central fill and automation now handle a growing share of prescription volume, which frees pharmacists to focus on patient care.",
-    "key_points": [
-      "Vacancy rates down >50% since 2024",
-      "Central fill + automation"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-024",
-    "type": "standard",
-    "topic": "Cybersecurity and resilience",
-    "segment": "Enterprise",
-    "owner_executive_id": "EX-CEO",
-    "canonical_question": "How are you protecting the business against cyber risk and outages?",
-    "approved_answer": "Security and resilience are board-level priorities. We continue to invest in identity protection, segmentation and recovery testing across our pharmacy and claims platforms, and we test our continuity plans with our largest partners each year.",
-    "key_points": [
-      "Board-level priority",
-      "Identity, segmentation, recovery testing"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-R01",
-    "type": "redirect",
-    "topic": "Redirect: M&A and market rumors",
-    "segment": "IR redirect",
-    "owner_executive_id": "EX-CEO",
-    "canonical_question": "Are you pursuing acquisitions, divestitures or responding to market rumors?",
-    "approved_answer": "As a matter of policy, we do not comment on market rumors or speculation about potential transactions. Our priorities remain executing on our plan and the capital deployment framework we outlined.",
-    "key_points": [
-      "Do not comment on rumors or potential transactions"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-R02",
-    "type": "redirect",
-    "topic": "Redirect: guidance beyond FY2027",
-    "segment": "IR redirect",
-    "owner_executive_id": "EX-CFO",
-    "canonical_question": "What is your outlook for 2028 and beyond?",
-    "approved_answer": "We are providing guidance for fiscal 2027 today. We will update our longer-term financial framework at our investor day later this year.",
-    "key_points": [
-      "Guidance only for FY2027",
-      "Long-term framework at investor day"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-R03",
-    "type": "redirect",
-    "topic": "Redirect: litigation and investigations",
-    "segment": "IR redirect",
-    "owner_executive_id": "EX-CEO",
-    "canonical_question": "Can you comment on pending litigation or government investigations?",
-    "approved_answer": "We do not comment on pending litigation or ongoing regulatory matters beyond what is disclosed in our filings. Please refer to the legal proceedings section of our annual report.",
-    "key_points": [
-      "Refer to filings; no further comment"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-R04",
-    "type": "redirect",
-    "topic": "Redirect: individual client contracts",
-    "segment": "IR redirect",
-    "owner_executive_id": "EX-PB",
-    "canonical_question": "Can you comment on a specific client contract or renewal?",
-    "approved_answer": "We do not comment on individual client relationships or contract terms. What I can say is that our overall retention rate for 2027 was approximately 98%.",
-    "key_points": [
-      "No comment on individual clients",
-      "Overall retention ~98%"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-R05",
-    "type": "redirect",
-    "topic": "Redirect: current-quarter trends",
-    "segment": "IR redirect",
-    "owner_executive_id": "EX-CFO",
-    "canonical_question": "What are you seeing so far in the first quarter?",
-    "approved_answer": "We are not going to comment on quarter-to-date results. Our fiscal 2027 guidance reflects everything we know today, and we will report first-quarter results in the usual course.",
-    "key_points": [
-      "No quarter-to-date commentary",
-      "Guidance reflects what we know"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  },
-  {
-    "id": "FQ-R06",
-    "type": "redirect",
-    "topic": "Redirect: executive succession and personnel",
-    "segment": "IR redirect",
-    "owner_executive_id": "EX-CEO",
-    "canonical_question": "Can you comment on executive succession or leadership changes?",
-    "approved_answer": "Our board conducts robust succession planning as part of its normal governance, and we do not comment on individual personnel matters beyond our public announcements.",
-    "key_points": [
-      "Board-led succession; no individual comment"
-    ],
-    "disclosure_status": "approved",
-    "version": 1,
-    "approved_by": "EX-IR",
-    "approved_on": "2027-01-28"
-  }
-]
+{
+  "document": "focus_questions.pdf",
+  "title": "Contoso Health 4Q FY2026 Earnings Call Focus Questions",
+  "page_count": 43,
+  "placemats": [
+    {
+      "id": "PM-CEO",
+      "executive_id": "EX-CEO",
+      "title": "Strategy, Consumer Wellness, technology and resilience",
+      "page": 3,
+      "key_messages": [
+        "We delivered fiscal 2026 at the high end of our outlook.",
+        "Consumer Wellness is being optimized; digital engagement keeps growing.",
+        "Technology and AI investments support the cost program."
+      ],
+      "focus_question_ids": [
+        "FQ-018",
+        "FQ-024",
+        "FQ-011",
+        "FQ-021",
+        "FQ-023",
+        "FQ-R01",
+        "FQ-R03",
+        "FQ-R06"
+      ]
+    },
+    {
+      "id": "PM-CFO",
+      "executive_id": "EX-CFO",
+      "title": "Results, guidance and capital",
+      "page": 4,
+      "key_messages": [
+        "FY2027 adjusted EPS guidance $7.40 to $7.60.",
+        "Revenue of at least $196 billion; operating cash flow of at least $9 billion.",
+        "Capital priorities unchanged; leverage to about 3.0 times by end of FY2027."
+      ],
+      "focus_question_ids": [
+        "FQ-001",
+        "FQ-002",
+        "FQ-013",
+        "FQ-014",
+        "FQ-015",
+        "FQ-016",
+        "FQ-017",
+        "FQ-022",
+        "FQ-012",
+        "FQ-R02",
+        "FQ-R05"
+      ]
+    },
+    {
+      "id": "PM-HB",
+      "executive_id": "EX-HB",
+      "title": "Health Benefits",
+      "page": 5,
+      "key_messages": [
+        "Q4 MBR of 88.9% in line with Q3 commentary; FY2027 MBR outlook 87.0% to 87.5%.",
+        "Margin over membership in Medicare Advantage.",
+        "72% of MA members in plans rated four stars or higher."
+      ],
+      "focus_question_ids": [
+        "FQ-003",
+        "FQ-004",
+        "FQ-005",
+        "FQ-006",
+        "FQ-019",
+        "FQ-020"
+      ]
+    },
+    {
+      "id": "PM-PS",
+      "executive_id": "EX-PS",
+      "title": "Pharmacy Services",
+      "page": 6,
+      "key_messages": [
+        "Selling season: about 98% retention and about 3 million net new members.",
+        "Positioned for reform: majority of clients on pass-through or cost-plus pricing.",
+        "340B exposure limited; GLP-1 and biosimilar programs lowering cost."
+      ],
+      "focus_question_ids": [
+        "FQ-007",
+        "FQ-008",
+        "FQ-009",
+        "FQ-025",
+        "FQ-026",
+        "FQ-R04"
+      ]
+    },
+    {
+      "id": "PM-CD",
+      "executive_id": "EX-CD",
+      "title": "Care Delivery",
+      "page": 7,
+      "key_messages": [
+        "Revenue up 14%; 260 clinics; about 1.1 million value-based lives.",
+        "Breakeven on adjusted operating income expected in 2027."
+      ],
+      "focus_question_ids": [
+        "FQ-010"
+      ]
+    }
+  ],
+  "focus_questions": [
+    {
+      "id": "FQ-001",
+      "type": "standard",
+      "topic": "FY2027 EPS guidance",
+      "section": "Enterprise",
+      "pages": [
+        8,
+        9
+      ],
+      "executive_id": "EX-CFO",
+      "speaker": "Morgan Lee (CFO)",
+      "canonical_question": "What is your adjusted EPS guidance for fiscal 2027 and what are the key assumptions?",
+      "approved_answer": [
+        "We are guiding fiscal 2027 adjusted EPS to $7.40 to $7.60, which is 5% to 8% growth over our fiscal 2026 result of $7.05.",
+        "The range assumes a medical benefit ratio of 87.0% to 87.5% and approximately $2.0 billion of share repurchases.",
+        "It includes continued progress on our $2 billion cost savings program.",
+        "We believe the range is prudent given the current utilization environment."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-001-KP1",
+          "text": "Adjusted EPS guidance of $7.40 to $7.60",
+          "figures": [
+            {
+              "text": "$7.40",
+              "number": "7.40",
+              "value": 7.4,
+              "unit": "usd"
+            },
+            {
+              "text": "$7.60",
+              "number": "7.60",
+              "value": 7.6,
+              "unit": "usd"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-001-KP2",
+          "text": "5% to 8% growth over fiscal 2026 adjusted EPS of $7.05",
+          "figures": [
+            {
+              "text": "5%",
+              "number": "5",
+              "value": 5.0,
+              "unit": "percent"
+            },
+            {
+              "text": "8%",
+              "number": "8",
+              "value": 8.0,
+              "unit": "percent"
+            },
+            {
+              "text": "$7.05",
+              "number": "7.05",
+              "value": 7.05,
+              "unit": "usd"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-001-KP3",
+          "text": "Assumes a medical benefit ratio of 87.0% to 87.5%",
+          "figures": [
+            {
+              "text": "87.0%",
+              "number": "87.0",
+              "value": 87.0,
+              "unit": "percent"
+            },
+            {
+              "text": "87.5%",
+              "number": "87.5",
+              "value": 87.5,
+              "unit": "percent"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-001-KP4",
+          "text": "Assumes about $2.0 billion of share repurchases",
+          "figures": [
+            {
+              "text": "$2.0 billion",
+              "number": "2.0",
+              "value": 2.0,
+              "unit": "usd_billion"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-001-KP5",
+          "text": "The range is prudent given the utilization environment",
+          "figures": [],
+          "required": false
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-001-P1",
+          "trigger": "the top versus the bottom of the range",
+          "answer": [
+            "The top end assumes utilization in line with our pricing and full delivery of 2027 cost savings.",
+            "The bottom end assumes utilization stays at fourth-quarter levels for the full year."
+          ],
+          "pages": [
+            9
+          ]
+        },
+        {
+          "id": "FQ-001-P2",
+          "trigger": "quarterly earnings cadence",
+          "answer": [
+            "We expect roughly 55% of full-year adjusted EPS in the first half, consistent with seasonal patterns in Health Benefits."
+          ],
+          "pages": [
+            9
+          ]
+        }
+      ],
+      "internal_notes": [
+        "Board approved the range on Jan 26; do not discuss the $7.30 downside scenario."
+      ],
+      "placemat_ref": "PM-CFO",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-002",
+      "type": "standard",
+      "topic": "FY2027 revenue outlook",
+      "section": "Enterprise",
+      "pages": [
+        10
+      ],
+      "executive_id": "EX-CFO",
+      "speaker": "Morgan Lee (CFO)",
+      "canonical_question": "What revenue growth do you expect in fiscal 2027?",
+      "approved_answer": [
+        "We expect fiscal 2027 revenue of at least $196 billion.",
+        "Growth is driven by membership in Health Benefits, new Pharmacy Services client starts on January 1, and continued expansion in Care Delivery.",
+        "The outlook is net of the planned store optimization in Consumer Wellness."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-002-KP1",
+          "text": "Revenue of at least $196 billion",
+          "figures": [
+            {
+              "text": "$196 billion",
+              "number": "196",
+              "value": 196.0,
+              "unit": "usd_billion"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-002-KP2",
+          "text": "Drivers: Health Benefits membership, Pharmacy Services client starts, Care Delivery expansion",
+          "figures": [],
+          "required": true
+        },
+        {
+          "id": "FQ-002-KP3",
+          "text": "Net of the store optimization in Consumer Wellness",
+          "figures": [],
+          "required": false
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-002-P1",
+          "trigger": "segment mix of revenue growth",
+          "answer": [
+            "Pharmacy Services remains the largest contributor to revenue growth; we will provide segment detail in our annual report."
+          ],
+          "pages": [
+            10
+          ]
+        }
+      ],
+      "internal_notes": [
+        "Consensus sits at $195.1 billion; do not reference consensus on the call."
+      ],
+      "placemat_ref": "PM-CFO",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-013",
+      "type": "standard",
+      "topic": "Capital deployment and share repurchase",
+      "section": "Enterprise",
+      "pages": [
+        11
+      ],
+      "executive_id": "EX-CFO",
+      "speaker": "Morgan Lee (CFO)",
+      "canonical_question": "What are your capital deployment priorities, including buybacks?",
+      "approved_answer": [
+        "Our priorities are unchanged: invest in the business, maintain our dividend, reduce leverage and return excess capital.",
+        "We are targeting net leverage of about 3.0 times by the end of fiscal 2027.",
+        "We repurchased $2.0 billion of shares in fiscal 2026 and expect a similar amount in 2027."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-013-KP1",
+          "text": "Priorities: invest in the business, maintain the dividend, reduce leverage, return excess capital",
+          "figures": [],
+          "required": true
+        },
+        {
+          "id": "FQ-013-KP2",
+          "text": "Net leverage target of about 3.0 times by the end of fiscal 2027",
+          "figures": [
+            {
+              "text": "3.0 times",
+              "number": "3.0",
+              "value": 3.0,
+              "unit": "times"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-013-KP3",
+          "text": "$2.0 billion of repurchases in fiscal 2026 and a similar amount in 2027",
+          "figures": [
+            {
+              "text": "$2.0 billion",
+              "number": "2.0",
+              "value": 2.0,
+              "unit": "usd_billion"
+            }
+          ],
+          "required": true
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-013-P1",
+          "trigger": "timing of repurchases",
+          "answer": [
+            "We expect repurchases to be weighted to the second half of 2027, after our debt maturities in the first half."
+          ],
+          "pages": [
+            11
+          ]
+        }
+      ],
+      "internal_notes": [],
+      "placemat_ref": "PM-CFO",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-014",
+      "type": "standard",
+      "topic": "Dividend",
+      "section": "Enterprise",
+      "pages": [
+        12
+      ],
+      "executive_id": "EX-CFO",
+      "speaker": "Morgan Lee (CFO)",
+      "canonical_question": "What is your dividend policy?",
+      "approved_answer": [
+        "Our board approved a 4% increase in the quarterly dividend to $0.68 per share.",
+        "We remain committed to a growing dividend supported by our cash flow."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-014-KP1",
+          "text": "Quarterly dividend of $0.68 per share, up 4%",
+          "figures": [
+            {
+              "text": "$0.68",
+              "number": "0.68",
+              "value": 0.68,
+              "unit": "usd"
+            },
+            {
+              "text": "4%",
+              "number": "4",
+              "value": 4.0,
+              "unit": "percent"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-014-KP2",
+          "text": "Committed to a growing dividend",
+          "figures": [],
+          "required": false
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-014-P1",
+          "trigger": "payout ratio",
+          "answer": [
+            "Our target payout ratio remains approximately 35% to 40% of adjusted earnings."
+          ],
+          "pages": [
+            12
+          ]
+        }
+      ],
+      "internal_notes": [],
+      "placemat_ref": "PM-CFO",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-015",
+      "type": "standard",
+      "topic": "Balance sheet and leverage",
+      "section": "Enterprise",
+      "pages": [
+        13
+      ],
+      "executive_id": "EX-CFO",
+      "speaker": "Morgan Lee (CFO)",
+      "canonical_question": "Where is leverage today and what is your target?",
+      "approved_answer": [
+        "Net leverage ended the year at 3.1 times.",
+        "We are targeting approximately 3.0 times by the end of fiscal 2027.",
+        "We remain committed to our current credit ratings."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-015-KP1",
+          "text": "Net leverage of 3.1 times at year end",
+          "figures": [
+            {
+              "text": "3.1 times",
+              "number": "3.1",
+              "value": 3.1,
+              "unit": "times"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-015-KP2",
+          "text": "Target of about 3.0 times by the end of fiscal 2027",
+          "figures": [
+            {
+              "text": "3.0 times",
+              "number": "3.0",
+              "value": 3.0,
+              "unit": "times"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-015-KP3",
+          "text": "Committed to current credit ratings",
+          "figures": [],
+          "required": false
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-015-P1",
+          "trigger": "debt maturities",
+          "answer": [
+            "We have $3.5 billion of debt maturing in 2027, which we plan to repay from cash flow."
+          ],
+          "pages": [
+            13
+          ]
+        }
+      ],
+      "internal_notes": [],
+      "placemat_ref": "PM-CFO",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-016",
+      "type": "standard",
+      "topic": "Operating cash flow",
+      "section": "Enterprise",
+      "pages": [
+        14
+      ],
+      "executive_id": "EX-CFO",
+      "speaker": "Morgan Lee (CFO)",
+      "canonical_question": "How was cash flow in the year?",
+      "approved_answer": [
+        "We generated $9.1 billion of operating cash flow in fiscal 2026, ahead of our outlook.",
+        "The outperformance was driven by working capital improvements in Pharmacy Services.",
+        "We expect fiscal 2027 operating cash flow of at least $9 billion."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-016-KP1",
+          "text": "Fiscal 2026 operating cash flow of $9.1 billion, ahead of outlook",
+          "figures": [
+            {
+              "text": "$9.1 billion",
+              "number": "9.1",
+              "value": 9.1,
+              "unit": "usd_billion"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-016-KP2",
+          "text": "Driven by working capital in Pharmacy Services",
+          "figures": [],
+          "required": false
+        },
+        {
+          "id": "FQ-016-KP3",
+          "text": "Fiscal 2027 operating cash flow of at least $9 billion",
+          "figures": [
+            {
+              "text": "$9 billion",
+              "number": "9",
+              "value": 9.0,
+              "unit": "usd_billion"
+            }
+          ],
+          "required": true
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-016-P1",
+          "trigger": "working capital sustainability",
+          "answer": [
+            "About $0.4 billion of the 2026 working capital benefit was timing-related and is not expected to repeat."
+          ],
+          "pages": [
+            14
+          ]
+        }
+      ],
+      "internal_notes": [],
+      "placemat_ref": "PM-CFO",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-017",
+      "type": "standard",
+      "topic": "Cost savings program",
+      "section": "Enterprise",
+      "pages": [
+        15
+      ],
+      "executive_id": "EX-CFO",
+      "speaker": "Morgan Lee (CFO)",
+      "canonical_question": "What progress have you made on your cost savings program?",
+      "approved_answer": [
+        "We have achieved $1.3 billion of our $2 billion multi-year cost savings target.",
+        "Savings came primarily from automation, procurement and organizational simplification.",
+        "We expect to deliver the remainder by the end of fiscal 2028, with a portion reinvested in technology and care delivery."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-017-KP1",
+          "text": "$1.3 billion of the $2 billion target achieved",
+          "figures": [
+            {
+              "text": "$1.3 billion",
+              "number": "1.3",
+              "value": 1.3,
+              "unit": "usd_billion"
+            },
+            {
+              "text": "$2 billion",
+              "number": "2",
+              "value": 2.0,
+              "unit": "usd_billion"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-017-KP2",
+          "text": "Savings from automation, procurement and simplification",
+          "figures": [],
+          "required": false
+        },
+        {
+          "id": "FQ-017-KP3",
+          "text": "Remainder by the end of fiscal 2028, partly reinvested",
+          "figures": [],
+          "required": true
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-017-P1",
+          "trigger": "upside to the target",
+          "answer": [
+            "We are focused on delivering the $2 billion; we will update the target if we see opportunities beyond it."
+          ],
+          "pages": [
+            15
+          ]
+        }
+      ],
+      "internal_notes": [
+        "Program office is tracking $2.3 billion of run-rate potential; do not disclose."
+      ],
+      "placemat_ref": "PM-CFO",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-018",
+      "type": "standard",
+      "topic": "Technology and AI investment",
+      "section": "Enterprise",
+      "pages": [
+        16
+      ],
+      "executive_id": "EX-CEO",
+      "speaker": "Jordan Avery (CEO)",
+      "canonical_question": "How are you using technology and AI, and what is the return?",
+      "approved_answer": [
+        "We are investing approximately $1.2 billion in technology in 2027.",
+        "Our AI work is focused on prior authorization, member service and pharmacy operations.",
+        "AI-assisted prior authorization now completes most eligible requests in under one business day.",
+        "These initiatives are an important contributor to our cost program."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-018-KP1",
+          "text": "About $1.2 billion of technology investment in 2027",
+          "figures": [
+            {
+              "text": "$1.2 billion",
+              "number": "1.2",
+              "value": 1.2,
+              "unit": "usd_billion"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-018-KP2",
+          "text": "AI focus: prior authorization, member service, pharmacy operations",
+          "figures": [],
+          "required": true
+        },
+        {
+          "id": "FQ-018-KP3",
+          "text": "Most eligible prior authorizations completed in under one business day",
+          "figures": [],
+          "required": true
+        },
+        {
+          "id": "FQ-018-KP4",
+          "text": "Contributes to the cost program",
+          "figures": [],
+          "required": false
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-018-P1",
+          "trigger": "AI governance in clinical decisions",
+          "answer": [
+            "Every AI use case goes through our responsible AI review, and clinical decisions remain with licensed clinicians."
+          ],
+          "pages": [
+            16
+          ]
+        }
+      ],
+      "internal_notes": [],
+      "placemat_ref": "PM-CEO",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-022",
+      "type": "standard",
+      "topic": "Fourth-quarter results summary",
+      "section": "Enterprise",
+      "pages": [
+        17
+      ],
+      "executive_id": "EX-CFO",
+      "speaker": "Morgan Lee (CFO)",
+      "canonical_question": "Can you summarize fourth-quarter results?",
+      "approved_answer": [
+        "Fourth-quarter revenue was $48.2 billion, up 6.1% year over year, and adjusted EPS was $1.82.",
+        "For the full year, revenue was $189.4 billion and adjusted EPS was $7.05, at the high end of our most recent outlook."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-022-KP1",
+          "text": "Q4 revenue of $48.2 billion, up 6.1%",
+          "figures": [
+            {
+              "text": "$48.2 billion",
+              "number": "48.2",
+              "value": 48.2,
+              "unit": "usd_billion"
+            },
+            {
+              "text": "6.1%",
+              "number": "6.1",
+              "value": 6.1,
+              "unit": "percent"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-022-KP2",
+          "text": "Q4 adjusted EPS of $1.82",
+          "figures": [
+            {
+              "text": "$1.82",
+              "number": "1.82",
+              "value": 1.82,
+              "unit": "usd"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-022-KP3",
+          "text": "Full-year revenue of $189.4 billion and adjusted EPS of $7.05",
+          "figures": [
+            {
+              "text": "$189.4 billion",
+              "number": "189.4",
+              "value": 189.4,
+              "unit": "usd_billion"
+            },
+            {
+              "text": "$7.05",
+              "number": "7.05",
+              "value": 7.05,
+              "unit": "usd"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-022-KP4",
+          "text": "At the high end of the most recent outlook",
+          "figures": [],
+          "required": false
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-022-P1",
+          "trigger": "items excluded from adjusted EPS",
+          "answer": [
+            "Adjusted EPS excludes $0.21 of restructuring charges related to store optimization."
+          ],
+          "pages": [
+            17
+          ]
+        }
+      ],
+      "internal_notes": [],
+      "placemat_ref": "PM-CFO",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-024",
+      "type": "standard",
+      "topic": "Cybersecurity and resilience",
+      "section": "Enterprise",
+      "pages": [
+        18
+      ],
+      "executive_id": "EX-CEO",
+      "speaker": "Jordan Avery (CEO)",
+      "canonical_question": "How are you protecting the business against cyber risk and outages?",
+      "approved_answer": [
+        "Security and resilience are board-level priorities.",
+        "We continue to invest in identity protection, segmentation and recovery testing across our pharmacy and claims platforms.",
+        "We test our continuity plans with our largest partners each year."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-024-KP1",
+          "text": "Security and resilience are board-level priorities",
+          "figures": [],
+          "required": true
+        },
+        {
+          "id": "FQ-024-KP2",
+          "text": "Investment in identity protection, segmentation and recovery testing",
+          "figures": [],
+          "required": true
+        },
+        {
+          "id": "FQ-024-KP3",
+          "text": "Annual continuity testing with largest partners",
+          "figures": [],
+          "required": false
+        }
+      ],
+      "if_pressed": [],
+      "internal_notes": [],
+      "placemat_ref": "PM-CEO",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-003",
+      "type": "standard",
+      "topic": "Medical cost trend and utilization",
+      "section": "Health Benefits",
+      "pages": [
+        19,
+        20
+      ],
+      "executive_id": "EX-HB",
+      "speaker": "Elena Ortiz (President, Health Benefits)",
+      "canonical_question": "What are you seeing in medical cost trend and utilization?",
+      "approved_answer": [
+        "Fourth-quarter medical benefit ratio was 88.9%, consistent with the elevated utilization we described in the third quarter.",
+        "Pressure was concentrated in outpatient services and behavioral health.",
+        "Our fiscal 2027 pricing and our 87.0% to 87.5% MBR outlook reflect that trend.",
+        "We are not assuming any moderation in utilization in our guidance."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-003-KP1",
+          "text": "Q4 medical benefit ratio of 88.9%, consistent with third-quarter commentary",
+          "figures": [
+            {
+              "text": "88.9%",
+              "number": "88.9",
+              "value": 88.9,
+              "unit": "percent"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-003-KP2",
+          "text": "Pressure concentrated in outpatient services and behavioral health",
+          "figures": [],
+          "required": true
+        },
+        {
+          "id": "FQ-003-KP3",
+          "text": "2027 MBR outlook of 87.0% to 87.5% reflects the trend",
+          "figures": [
+            {
+              "text": "87.0%",
+              "number": "87.0",
+              "value": 87.0,
+              "unit": "percent"
+            },
+            {
+              "text": "87.5%",
+              "number": "87.5",
+              "value": 87.5,
+              "unit": "percent"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-003-KP4",
+          "text": "No moderation in utilization assumed",
+          "figures": [],
+          "required": true
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-003-P1",
+          "trigger": "the outpatient versus behavioral split",
+          "answer": [
+            "Roughly two-thirds of the excess trend was outpatient, mainly ambulatory surgery and outpatient procedures.",
+            "The remaining one-third was behavioral health, where we have expanded network access."
+          ],
+          "pages": [
+            20
+          ]
+        },
+        {
+          "id": "FQ-003-P2",
+          "trigger": "prior-period development and reserves",
+          "answer": [
+            "Prior-period reserve development in the quarter was favorable, modest and in line with historical patterns.",
+            "Days claims payable ended the year at 46.2 days."
+          ],
+          "pages": [
+            20
+          ]
+        }
+      ],
+      "internal_notes": [
+        "Actuarial range for Q1 MBR is 85.8% to 86.4%; do not disclose."
+      ],
+      "placemat_ref": "PM-HB",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-004",
+      "type": "standard",
+      "topic": "Medicare Advantage star ratings",
+      "section": "Health Benefits",
+      "pages": [
+        21
+      ],
+      "executive_id": "EX-HB",
+      "speaker": "Elena Ortiz (President, Health Benefits)",
+      "canonical_question": "How did your Medicare Advantage star ratings come in and what is the financial impact?",
+      "approved_answer": [
+        "For payment year 2027, 72% of our Medicare Advantage members are in plans rated four stars or higher, up from 61% a year ago.",
+        "The improvement is fully reflected in our 2027 guidance.",
+        "We continue to invest in clinical quality and member experience to sustain that performance."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-004-KP1",
+          "text": "72% of Medicare Advantage members in plans rated four stars or higher, up from 61%",
+          "figures": [
+            {
+              "text": "72%",
+              "number": "72",
+              "value": 72.0,
+              "unit": "percent"
+            },
+            {
+              "text": "61%",
+              "number": "61",
+              "value": 61.0,
+              "unit": "percent"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-004-KP2",
+          "text": "Improvement fully reflected in 2027 guidance",
+          "figures": [],
+          "required": true
+        },
+        {
+          "id": "FQ-004-KP3",
+          "text": "Continued investment in clinical quality and member experience",
+          "figures": [],
+          "required": false
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-004-P1",
+          "trigger": "the next ratings cycle",
+          "answer": [
+            "Our operational measures for the next ratings cycle are tracking ahead of last year; we will update you when ratings are published in October."
+          ],
+          "pages": [
+            21
+          ]
+        }
+      ],
+      "internal_notes": [],
+      "placemat_ref": "PM-HB",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-005",
+      "type": "standard",
+      "topic": "Medicare Advantage margin recovery",
+      "section": "Health Benefits",
+      "pages": [
+        22,
+        23
+      ],
+      "executive_id": "EX-HB",
+      "speaker": "Elena Ortiz (President, Health Benefits)",
+      "canonical_question": "What is your plan to restore Medicare Advantage margins?",
+      "approved_answer": [
+        "We are prioritizing margin over membership in Medicare Advantage.",
+        "For 2027 we repriced benefits, exited 18 counties and reduced supplemental benefits where they were not sustainable.",
+        "We expect Medicare Advantage margins to improve in 2027 and to reach our target range over the next two to three years."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-005-KP1",
+          "text": "Margin over membership in Medicare Advantage",
+          "figures": [],
+          "required": true
+        },
+        {
+          "id": "FQ-005-KP2",
+          "text": "Repriced benefits and exited 18 counties for 2027",
+          "figures": [
+            {
+              "text": "18",
+              "number": "18",
+              "value": 18.0,
+              "unit": "count"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-005-KP3",
+          "text": "Margins improve in 2027 and reach the target range in two to three years",
+          "figures": [],
+          "required": true
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-005-P1",
+          "trigger": "the target margin range",
+          "answer": [
+            "Our target range for Medicare Advantage is a 3% to 5% pre-tax margin over time.",
+            "2027 is the first step; we are not providing a specific 2027 Medicare Advantage margin."
+          ],
+          "pages": [
+            23
+          ]
+        },
+        {
+          "id": "FQ-005-P2",
+          "trigger": "the final rate notice",
+          "answer": [
+            "The final 2027 rate notice was in line with our bid assumptions and is reflected in guidance."
+          ],
+          "pages": [
+            23
+          ]
+        }
+      ],
+      "internal_notes": [
+        "County exits reduce Medicare Advantage membership by about 310,000; confirm with Health Benefits before quoting."
+      ],
+      "placemat_ref": "PM-HB",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-006",
+      "type": "standard",
+      "topic": "Membership outlook",
+      "section": "Health Benefits",
+      "pages": [
+        24
+      ],
+      "executive_id": "EX-HB",
+      "speaker": "Elena Ortiz (President, Health Benefits)",
+      "canonical_question": "What is your membership outlook for 2027?",
+      "approved_answer": [
+        "We ended fiscal 2026 with 26.4 million medical members.",
+        "For 2027 we expect total medical membership to be roughly flat.",
+        "Growth in commercial and individual exchange is expected to offset a decline in Medicare Advantage from our margin actions."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-006-KP1",
+          "text": "26.4 million medical members at year end",
+          "figures": [
+            {
+              "text": "26.4 million",
+              "number": "26.4",
+              "value": 26.4,
+              "unit": "million"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-006-KP2",
+          "text": "2027 medical membership roughly flat",
+          "figures": [],
+          "required": true
+        },
+        {
+          "id": "FQ-006-KP3",
+          "text": "Commercial and exchange growth offsets the Medicare Advantage decline",
+          "figures": [],
+          "required": true
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-006-P1",
+          "trigger": "Medicare Advantage membership decline",
+          "answer": [
+            "We expect Medicare Advantage membership to decline by a mid-single-digit percentage in 2027."
+          ],
+          "pages": [
+            24
+          ]
+        }
+      ],
+      "internal_notes": [],
+      "placemat_ref": "PM-HB",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-019",
+      "type": "standard",
+      "topic": "Medicaid",
+      "section": "Health Benefits",
+      "pages": [
+        25
+      ],
+      "executive_id": "EX-HB",
+      "speaker": "Elena Ortiz (President, Health Benefits)",
+      "canonical_question": "What is your outlook for the Medicaid business?",
+      "approved_answer": [
+        "Medicaid rates for 2027 are improving and are better aligned with the acuity of our membership following redeterminations.",
+        "We expect Medicaid margins to improve modestly in 2027.",
+        "We continue to pursue selected state procurements."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-019-KP1",
+          "text": "Rates improving and better aligned with acuity",
+          "figures": [],
+          "required": true
+        },
+        {
+          "id": "FQ-019-KP2",
+          "text": "Modest Medicaid margin improvement in 2027",
+          "figures": [],
+          "required": true
+        },
+        {
+          "id": "FQ-019-KP3",
+          "text": "Pursuing selected state procurements",
+          "figures": [],
+          "required": false
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-019-P1",
+          "trigger": "rate adequacy",
+          "answer": [
+            "About 70% of our Medicaid revenue has received 2027 rates, with a weighted average increase of approximately 5%."
+          ],
+          "pages": [
+            25
+          ]
+        }
+      ],
+      "internal_notes": [
+        "Two state rate filings are still pending; do not name states."
+      ],
+      "placemat_ref": "PM-HB",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-020",
+      "type": "standard",
+      "topic": "Individual exchange business",
+      "section": "Health Benefits",
+      "pages": [
+        26
+      ],
+      "executive_id": "EX-HB",
+      "speaker": "Elena Ortiz (President, Health Benefits)",
+      "canonical_question": "How is the individual exchange business performing?",
+      "approved_answer": [
+        "Our individual exchange business grew membership in the 2027 open enrollment period.",
+        "The business is priced for the expected risk pool following changes to enhanced subsidies.",
+        "We expect the business to remain profitable in 2027."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-020-KP1",
+          "text": "Membership grew in 2027 open enrollment",
+          "figures": [],
+          "required": true
+        },
+        {
+          "id": "FQ-020-KP2",
+          "text": "Priced for the risk pool after subsidy changes",
+          "figures": [],
+          "required": true
+        },
+        {
+          "id": "FQ-020-KP3",
+          "text": "Profitable in 2027",
+          "figures": [],
+          "required": true
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-020-P1",
+          "trigger": "risk pool morbidity",
+          "answer": [
+            "Early risk-adjustment data is consistent with our pricing assumptions; we will know more after first-quarter claims run-out."
+          ],
+          "pages": [
+            26
+          ]
+        }
+      ],
+      "internal_notes": [],
+      "placemat_ref": "PM-HB",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-007",
+      "type": "standard",
+      "topic": "Pharmacy Services selling season",
+      "section": "Pharmacy Services",
+      "pages": [
+        27
+      ],
+      "executive_id": "EX-PS",
+      "speaker": "Priya Raman (President, Pharmacy Services)",
+      "canonical_question": "How was your PBM selling season and client retention?",
+      "approved_answer": [
+        "Our 2027 selling season was strong, with a client retention rate of approximately 98%.",
+        "Net new business adds roughly 3 million members on January 1.",
+        "We now serve about 92 million pharmacy benefit members.",
+        "We do not comment on individual client contracts."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-007-KP1",
+          "text": "Client retention of about 98%",
+          "figures": [
+            {
+              "text": "98%",
+              "number": "98",
+              "value": 98.0,
+              "unit": "percent"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-007-KP2",
+          "text": "About 3 million net new members on January 1",
+          "figures": [
+            {
+              "text": "3 million",
+              "number": "3",
+              "value": 3.0,
+              "unit": "million"
+            },
+            {
+              "text": "1",
+              "number": "1",
+              "value": 1.0,
+              "unit": "count"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-007-KP3",
+          "text": "About 92 million pharmacy benefit members",
+          "figures": [
+            {
+              "text": "92 million",
+              "number": "92",
+              "value": 92.0,
+              "unit": "million"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-007-KP4",
+          "text": "No comment on individual client contracts",
+          "figures": [],
+          "required": false
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-007-P1",
+          "trigger": "renewals for the next selling season",
+          "answer": [
+            "About 40% of next year's renewals are already complete, with retention consistent with this year."
+          ],
+          "pages": [
+            27
+          ]
+        }
+      ],
+      "internal_notes": [
+        "One mid-size regional client (1.1 million lives) is at risk; do not discuss."
+      ],
+      "placemat_ref": "PM-PS",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-008",
+      "type": "standard",
+      "topic": "PBM reform and drug pricing policy",
+      "section": "Pharmacy Services",
+      "pages": [
+        28,
+        29
+      ],
+      "executive_id": "EX-PS",
+      "speaker": "Priya Raman (President, Pharmacy Services)",
+      "canonical_question": "How are you positioned for PBM reform legislation and drug pricing policy changes?",
+      "approved_answer": [
+        "We support transparency, and the majority of our clients are already on pass-through or cost-plus pricing models.",
+        "Our 2027 guidance does not assume any legislative change.",
+        "If reforms are enacted, our model can adapt, because our value comes from lowering net drug cost for clients rather than from any single pricing mechanism."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-008-KP1",
+          "text": "Majority of clients on pass-through or cost-plus pricing",
+          "figures": [],
+          "required": true
+        },
+        {
+          "id": "FQ-008-KP2",
+          "text": "Guidance assumes no legislative change",
+          "figures": [],
+          "required": true
+        },
+        {
+          "id": "FQ-008-KP3",
+          "text": "Model can adapt; value comes from lowering net drug cost",
+          "figures": [],
+          "required": true
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-008-P1",
+          "trigger": "delinking",
+          "answer": [
+            "Delinking proposals would change how we are paid, not the value we deliver; we already offer delinked, fee-based arrangements to clients that want them.",
+            "About 25% of our commercial clients use a fee-based model today."
+          ],
+          "pages": [
+            29
+          ]
+        },
+        {
+          "id": "FQ-008-P2",
+          "trigger": "rebate pass-through",
+          "answer": [
+            "We pass through more than 99% of rebates to clients on average."
+          ],
+          "pages": [
+            29
+          ]
+        }
+      ],
+      "internal_notes": [
+        "Government affairs view: committee markup unlikely before Q3; do not speculate on timing."
+      ],
+      "placemat_ref": "PM-PS",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-009",
+      "type": "standard",
+      "topic": "GLP-1 and specialty drug trend",
+      "section": "Pharmacy Services",
+      "pages": [
+        30
+      ],
+      "executive_id": "EX-PS",
+      "speaker": "Priya Raman (President, Pharmacy Services)",
+      "canonical_question": "What are you seeing in GLP-1 and specialty pharmacy trend?",
+      "approved_answer": [
+        "GLP-1 utilization continues to grow.",
+        "Our weight management program now covers clients representing 30 million members, combining utilization management with lifestyle support.",
+        "In specialty pharmacy, biosimilar adoption reached 65% where we have made a preferred biosimilar available, which is lowering cost for clients."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-009-KP1",
+          "text": "GLP-1 utilization continues to grow",
+          "figures": [
+            {
+              "text": "1",
+              "number": "1",
+              "value": 1.0,
+              "unit": "count"
+            }
+          ],
+          "required": false
+        },
+        {
+          "id": "FQ-009-KP2",
+          "text": "Weight management program covers clients representing 30 million members",
+          "figures": [
+            {
+              "text": "30 million",
+              "number": "30",
+              "value": 30.0,
+              "unit": "million"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-009-KP3",
+          "text": "Biosimilar adoption of 65% where a preferred biosimilar is available",
+          "figures": [
+            {
+              "text": "65%",
+              "number": "65",
+              "value": 65.0,
+              "unit": "percent"
+            }
+          ],
+          "required": true
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-009-P1",
+          "trigger": "GLP-1 coverage for weight loss",
+          "answer": [
+            "Coverage of GLP-1s for weight loss is a client decision; about half of our commercial clients cover them with utilization management."
+          ],
+          "pages": [
+            30
+          ]
+        }
+      ],
+      "internal_notes": [],
+      "placemat_ref": "PM-PS",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-025",
+      "type": "standard",
+      "topic": "340B program exposure",
+      "section": "Pharmacy Services",
+      "pages": [
+        31
+      ],
+      "executive_id": "EX-PS",
+      "speaker": "Priya Raman (President, Pharmacy Services)",
+      "canonical_question": "What is your exposure to changes in the 340B drug pricing program?",
+      "approved_answer": [
+        "Our 340B exposure is limited: contract pharmacy services represent less than 2% of Pharmacy Services revenue.",
+        "We administer 340B programs for covered entities on a fee basis and do not take margin on drug price spreads.",
+        "Our 2027 guidance assumes no change to the program."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-025-KP1",
+          "text": "Contract pharmacy services are less than 2% of Pharmacy Services revenue",
+          "figures": [
+            {
+              "text": "2%",
+              "number": "2",
+              "value": 2.0,
+              "unit": "percent"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-025-KP2",
+          "text": "Fee-based administration with no margin on drug price spreads",
+          "figures": [],
+          "required": true
+        },
+        {
+          "id": "FQ-025-KP3",
+          "text": "Guidance assumes no change to the program",
+          "figures": [],
+          "required": true
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-025-P1",
+          "trigger": "manufacturer restrictions on contract pharmacy",
+          "answer": [
+            "Manufacturer restrictions on contract pharmacy are reflected in our 2027 run-rate and are not material to guidance."
+          ],
+          "pages": [
+            31
+          ]
+        }
+      ],
+      "internal_notes": [
+        "Legal matters involving 340B are handled by the General Counsel; redirect any legal question."
+      ],
+      "placemat_ref": "PM-PS",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-026",
+      "type": "standard",
+      "topic": "Medicare Part D redesign",
+      "section": "Pharmacy Services",
+      "pages": [
+        32
+      ],
+      "executive_id": "EX-PS",
+      "speaker": "Priya Raman (President, Pharmacy Services)",
+      "canonical_question": "How is the Medicare Part D redesign affecting your business?",
+      "approved_answer": [
+        "The Part D redesign shifted more catastrophic cost to plans and manufacturers, and our 2027 bids reflect that experience.",
+        "Our Part D membership is about 5.8 million, and we expect stand-alone Part D margins to improve modestly in 2027.",
+        "Pharmacy Services clients have broadly adopted our Part D cost-management programs."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-026-KP1",
+          "text": "2027 bids reflect redesign experience",
+          "figures": [],
+          "required": true
+        },
+        {
+          "id": "FQ-026-KP2",
+          "text": "About 5.8 million Part D members",
+          "figures": [
+            {
+              "text": "5.8 million",
+              "number": "5.8",
+              "value": 5.8,
+              "unit": "million"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-026-KP3",
+          "text": "Stand-alone Part D margins improve modestly in 2027",
+          "figures": [],
+          "required": true
+        },
+        {
+          "id": "FQ-026-KP4",
+          "text": "Clients adopting Part D cost-management programs",
+          "figures": [],
+          "required": false
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-026-P1",
+          "trigger": "the out-of-pocket cap",
+          "answer": [
+            "The annual out-of-pocket cap is fully reflected in our 2027 bids."
+          ],
+          "pages": [
+            32
+          ]
+        }
+      ],
+      "internal_notes": [],
+      "placemat_ref": "PM-PS",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-010",
+      "type": "standard",
+      "topic": "Care Delivery growth and value-based care",
+      "section": "Care Delivery",
+      "pages": [
+        33
+      ],
+      "executive_id": "EX-CD",
+      "speaker": "Dr. Nia Okafor (President, Care Delivery)",
+      "canonical_question": "How is Care Delivery performing and what is the value-based care outlook?",
+      "approved_answer": [
+        "Care Delivery grew revenue 14% in fiscal 2026.",
+        "We operate 260 clinics and manage about 1.1 million lives in value-based arrangements.",
+        "Clinics opened before 2024 are contributing positively, and we expect the segment to reach breakeven on an adjusted operating income basis in 2027."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-010-KP1",
+          "text": "Care Delivery revenue growth of 14% in fiscal 2026",
+          "figures": [
+            {
+              "text": "14%",
+              "number": "14",
+              "value": 14.0,
+              "unit": "percent"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-010-KP2",
+          "text": "260 clinics and about 1.1 million lives in value-based arrangements",
+          "figures": [
+            {
+              "text": "260",
+              "number": "260",
+              "value": 260.0,
+              "unit": "count"
+            },
+            {
+              "text": "1.1 million",
+              "number": "1.1",
+              "value": 1.1,
+              "unit": "million"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-010-KP3",
+          "text": "Breakeven on an adjusted operating income basis in 2027",
+          "figures": [],
+          "required": true
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-010-P1",
+          "trigger": "clinic cohort economics",
+          "answer": [
+            "Clinic cohorts opened before 2024 generated positive adjusted operating income in fiscal 2026.",
+            "Newer cohorts are tracking to our typical three-to-four-year maturation curve."
+          ],
+          "pages": [
+            33
+          ]
+        }
+      ],
+      "internal_notes": [
+        "Twelve underperforming clinics are under review for consolidation; not announced."
+      ],
+      "placemat_ref": "PM-CD",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-011",
+      "type": "standard",
+      "topic": "Store optimization",
+      "section": "Consumer Wellness",
+      "pages": [
+        34
+      ],
+      "executive_id": "EX-CEO",
+      "speaker": "Jordan Avery (CEO)",
+      "canonical_question": "What is the strategy for Consumer Wellness and the retail store footprint?",
+      "approved_answer": [
+        "Consumer Wellness delivered same-store sales growth of 3.2% in the fourth quarter.",
+        "We plan to close approximately 150 stores in 2027, primarily in markets with overlapping coverage.",
+        "We expect to retain the majority of those prescriptions in nearby locations."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-011-KP1",
+          "text": "Q4 same-store sales up 3.2%",
+          "figures": [
+            {
+              "text": "3.2%",
+              "number": "3.2",
+              "value": 3.2,
+              "unit": "percent"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-011-KP2",
+          "text": "About 150 store closures in 2027",
+          "figures": [
+            {
+              "text": "150",
+              "number": "150",
+              "value": 150.0,
+              "unit": "count"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-011-KP3",
+          "text": "Retain the majority of prescriptions in nearby locations",
+          "figures": [],
+          "required": true
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-011-P1",
+          "trigger": "prescription retention on closures",
+          "answer": [
+            "Historically we have retained about 75% of prescriptions from closed stores in nearby locations."
+          ],
+          "pages": [
+            34
+          ]
+        }
+      ],
+      "internal_notes": [
+        "Closure list is not final; do not confirm specific markets or states."
+      ],
+      "placemat_ref": "PM-CEO",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-012",
+      "type": "standard",
+      "topic": "Pharmacy reimbursement",
+      "section": "Consumer Wellness",
+      "pages": [
+        35
+      ],
+      "executive_id": "EX-CFO",
+      "speaker": "Morgan Lee (CFO)",
+      "canonical_question": "How are pharmacy reimbursement rates affecting margins?",
+      "approved_answer": [
+        "Reimbursement pressure was in line with our expectations in fiscal 2026.",
+        "Cost-based reimbursement models now cover about 40% of our retail prescriptions.",
+        "We expect that share to exceed 60% by the end of 2027, improving earnings visibility."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-012-KP1",
+          "text": "Reimbursement pressure in line with expectations",
+          "figures": [],
+          "required": false
+        },
+        {
+          "id": "FQ-012-KP2",
+          "text": "Cost-based models cover about 40% of retail prescriptions",
+          "figures": [
+            {
+              "text": "40%",
+              "number": "40",
+              "value": 40.0,
+              "unit": "percent"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-012-KP3",
+          "text": "Share to exceed 60% by the end of 2027",
+          "figures": [
+            {
+              "text": "60%",
+              "number": "60",
+              "value": 60.0,
+              "unit": "percent"
+            }
+          ],
+          "required": true
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-012-P1",
+          "trigger": "retail pharmacy margin impact",
+          "answer": [
+            "We expect retail pharmacy margins to be stable in 2027 as cost-based models offset reimbursement pressure."
+          ],
+          "pages": [
+            35
+          ]
+        }
+      ],
+      "internal_notes": [],
+      "placemat_ref": "PM-CFO",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-021",
+      "type": "standard",
+      "topic": "Digital engagement",
+      "section": "Consumer Wellness",
+      "pages": [
+        36
+      ],
+      "executive_id": "EX-CEO",
+      "speaker": "Jordan Avery (CEO)",
+      "canonical_question": "How is your digital engagement strategy progressing?",
+      "approved_answer": [
+        "We now have 52 million digital users across our app and web properties.",
+        "Digital engagement is improving adherence and lowering cost to serve.",
+        "In 2027 we are integrating pharmacy, benefits and care navigation into a single experience."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-021-KP1",
+          "text": "52 million digital users",
+          "figures": [
+            {
+              "text": "52 million",
+              "number": "52",
+              "value": 52.0,
+              "unit": "million"
+            }
+          ],
+          "required": true
+        },
+        {
+          "id": "FQ-021-KP2",
+          "text": "Improving adherence and lowering cost to serve",
+          "figures": [],
+          "required": false
+        },
+        {
+          "id": "FQ-021-KP3",
+          "text": "Single integrated experience in 2027",
+          "figures": [],
+          "required": true
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-021-P1",
+          "trigger": "digital monetization",
+          "answer": [
+            "Digital is a cost and engagement lever for us; we are not breaking out digital revenue."
+          ],
+          "pages": [
+            36
+          ]
+        }
+      ],
+      "internal_notes": [],
+      "placemat_ref": "PM-CEO",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-023",
+      "type": "standard",
+      "topic": "Workforce and pharmacist staffing",
+      "section": "Consumer Wellness",
+      "pages": [
+        37
+      ],
+      "executive_id": "EX-CEO",
+      "speaker": "Jordan Avery (CEO)",
+      "canonical_question": "How are you managing pharmacist staffing and workforce?",
+      "approved_answer": [
+        "Pharmacist staffing is stable, and we have reduced vacancy rates by more than half since 2024.",
+        "Central fill and automation now handle a growing share of prescription volume, which frees pharmacists to focus on patient care."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-023-KP1",
+          "text": "Vacancy rates reduced by more than half since 2024",
+          "figures": [],
+          "required": true
+        },
+        {
+          "id": "FQ-023-KP2",
+          "text": "Central fill and automation free pharmacists for patient care",
+          "figures": [],
+          "required": true
+        }
+      ],
+      "if_pressed": [],
+      "internal_notes": [],
+      "placemat_ref": "PM-CEO",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-R01",
+      "type": "redirect",
+      "topic": "Redirect: M&A and market rumors",
+      "section": "IR Redirects",
+      "pages": [
+        38
+      ],
+      "executive_id": "EX-CEO",
+      "speaker": "Jordan Avery (CEO)",
+      "canonical_question": "Are you pursuing acquisitions, divestitures or responding to market rumors?",
+      "approved_answer": [
+        "As a matter of policy, we do not comment on market rumors or speculation about potential transactions.",
+        "Our priorities remain executing on our plan and the capital deployment framework we outlined."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-R01-KP1",
+          "text": "Do not comment on rumors or potential transactions",
+          "figures": [],
+          "required": true
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-R01-P1",
+          "trigger": "repeated questions",
+          "answer": [
+            "We have nothing further to add on that topic today."
+          ],
+          "pages": [
+            38
+          ]
+        }
+      ],
+      "internal_notes": [],
+      "placemat_ref": "PM-CEO",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-R02",
+      "type": "redirect",
+      "topic": "Redirect: guidance beyond FY2027",
+      "section": "IR Redirects",
+      "pages": [
+        39
+      ],
+      "executive_id": "EX-CFO",
+      "speaker": "Morgan Lee (CFO)",
+      "canonical_question": "What is your outlook for 2028 and beyond?",
+      "approved_answer": [
+        "We are providing guidance for fiscal 2027 today.",
+        "We will update our longer-term financial framework at our investor day later this year."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-R02-KP1",
+          "text": "Guidance only for fiscal 2027",
+          "figures": [],
+          "required": true
+        },
+        {
+          "id": "FQ-R02-KP2",
+          "text": "Longer-term framework at investor day",
+          "figures": [],
+          "required": true
+        }
+      ],
+      "if_pressed": [
+        {
+          "id": "FQ-R02-P1",
+          "trigger": "investor day timing",
+          "answer": [
+            "We will share the investor day date when it is set."
+          ],
+          "pages": [
+            39
+          ]
+        }
+      ],
+      "internal_notes": [],
+      "placemat_ref": "PM-CFO",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-R03",
+      "type": "redirect",
+      "topic": "Redirect: litigation and investigations",
+      "section": "IR Redirects",
+      "pages": [
+        40
+      ],
+      "executive_id": "EX-CEO",
+      "speaker": "Jordan Avery (CEO)",
+      "canonical_question": "Can you comment on pending litigation or government investigations?",
+      "approved_answer": [
+        "We do not comment on pending litigation or ongoing regulatory matters beyond what is disclosed in our filings.",
+        "Please refer to the legal proceedings section of our annual report."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-R03-KP1",
+          "text": "Refer to filings; no further comment",
+          "figures": [],
+          "required": true
+        }
+      ],
+      "if_pressed": [],
+      "internal_notes": [],
+      "placemat_ref": "PM-CEO",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-R04",
+      "type": "redirect",
+      "topic": "Redirect: individual client contracts",
+      "section": "IR Redirects",
+      "pages": [
+        41
+      ],
+      "executive_id": "EX-PS",
+      "speaker": "Priya Raman (President, Pharmacy Services)",
+      "canonical_question": "Can you comment on a specific client contract or renewal?",
+      "approved_answer": [
+        "We do not comment on individual client relationships or contract terms.",
+        "What I can say is that our overall retention rate for 2027 was approximately 98%."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-R04-KP1",
+          "text": "No comment on individual clients",
+          "figures": [],
+          "required": true
+        },
+        {
+          "id": "FQ-R04-KP2",
+          "text": "Overall retention about 98%",
+          "figures": [
+            {
+              "text": "98%",
+              "number": "98",
+              "value": 98.0,
+              "unit": "percent"
+            }
+          ],
+          "required": true
+        }
+      ],
+      "if_pressed": [],
+      "internal_notes": [],
+      "placemat_ref": "PM-PS",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-R05",
+      "type": "redirect",
+      "topic": "Redirect: current-quarter trends",
+      "section": "IR Redirects",
+      "pages": [
+        42
+      ],
+      "executive_id": "EX-CFO",
+      "speaker": "Morgan Lee (CFO)",
+      "canonical_question": "What are you seeing so far in the first quarter?",
+      "approved_answer": [
+        "We are not going to comment on quarter-to-date results.",
+        "Our fiscal 2027 guidance reflects everything we know today, and we will report first-quarter results in the usual course."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-R05-KP1",
+          "text": "No quarter-to-date commentary",
+          "figures": [],
+          "required": true
+        },
+        {
+          "id": "FQ-R05-KP2",
+          "text": "Guidance reflects what we know today",
+          "figures": [],
+          "required": true
+        }
+      ],
+      "if_pressed": [],
+      "internal_notes": [],
+      "placemat_ref": "PM-CFO",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    },
+    {
+      "id": "FQ-R06",
+      "type": "redirect",
+      "topic": "Redirect: executive succession and personnel",
+      "section": "IR Redirects",
+      "pages": [
+        43
+      ],
+      "executive_id": "EX-CEO",
+      "speaker": "Jordan Avery (CEO)",
+      "canonical_question": "Can you comment on executive succession or leadership changes?",
+      "approved_answer": [
+        "Our board conducts robust succession planning as part of its normal governance.",
+        "We do not comment on individual personnel matters beyond our public announcements."
+      ],
+      "key_points": [
+        {
+          "id": "FQ-R06-KP1",
+          "text": "Board-led succession planning; no individual comment",
+          "figures": [],
+          "required": true
+        }
+      ],
+      "if_pressed": [],
+      "internal_notes": [],
+      "placemat_ref": "PM-CEO",
+      "disclosure_status": "approved",
+      "version": 1,
+      "approved_by": "EX-IR",
+      "approved_on": "2027-01-28"
+    }
+  ]
+}

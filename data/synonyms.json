@@ -1,0 +1,187 @@
+{
+  "_note": "Send 'name', 'format' and 'synonyms' as the Azure AI Search synonym map body. 'groups' is the readable form, also used for query expansion by the pgvector retriever and the offline mock search.",
+  "name": "podium-synonyms",
+  "format": "solr",
+  "synonyms": "MLR, MBR, MCR, medical loss ratio, medical benefit ratio, medical benefits ratio, medical cost ratio, medical care ratio, loss ratio, benefit ratio\nAOI, adjusted operating income\nPBM, pharmacy benefit manager, pharmacy benefits manager, pharmacy benefit management\nMA, Medicare Advantage\nstars, star ratings, star rating, star scores, quality ratings\nGLP-1, GLP1, GLP-1s, weight-loss drugs, weight loss drugs, obesity drugs, anti-obesity medications\n340B, 340B program, 340B drug pricing program\nDCP, days claims payable, days in claims payable\nEPS, earnings per share\nOCF, operating cash flow, cash from operations, cash flow from operations\nPDP, prescription drug plan, stand-alone Part D, standalone Part D\nACA, individual exchange, exchange business, marketplace\nbuyback, buybacks, share repurchase, share repurchases, repurchases, stock buyback\nsame-store sales, comparable sales, comps, SSS\nprior auth, prior authorization, prior authorizations\nleverage, net leverage, debt to EBITDA\nscripts, prescriptions, Rx\nutilization, utilisation",
+  "groups": [
+    {
+      "terms": [
+        "MLR",
+        "MBR",
+        "MCR",
+        "medical loss ratio",
+        "medical benefit ratio",
+        "medical benefits ratio",
+        "medical cost ratio",
+        "medical care ratio",
+        "loss ratio",
+        "benefit ratio"
+      ],
+      "type": "equivalent",
+      "note": "Medical cost ratio family; the collateral uses 'medical benefit ratio (MBR)'."
+    },
+    {
+      "terms": [
+        "AOI",
+        "adjusted operating income"
+      ],
+      "type": "equivalent",
+      "note": "Profit measure used for segment breakeven."
+    },
+    {
+      "terms": [
+        "PBM",
+        "pharmacy benefit manager",
+        "pharmacy benefits manager",
+        "pharmacy benefit management"
+      ],
+      "type": "equivalent",
+      "note": "The Pharmacy Services segment's core business."
+    },
+    {
+      "terms": [
+        "MA",
+        "Medicare Advantage"
+      ],
+      "type": "equivalent",
+      "note": "Short token 'MA' is noisy; keep the rule but watch precision in evaluation."
+    },
+    {
+      "terms": [
+        "stars",
+        "star ratings",
+        "star rating",
+        "star scores",
+        "quality ratings"
+      ],
+      "type": "equivalent",
+      "note": "Medicare Advantage quality ratings."
+    },
+    {
+      "terms": [
+        "GLP-1",
+        "GLP1",
+        "GLP-1s",
+        "weight-loss drugs",
+        "weight loss drugs",
+        "obesity drugs",
+        "anti-obesity medications"
+      ],
+      "type": "equivalent",
+      "note": "Drug class."
+    },
+    {
+      "terms": [
+        "340B",
+        "340B program",
+        "340B drug pricing program"
+      ],
+      "type": "equivalent",
+      "note": "Federal drug discount program."
+    },
+    {
+      "terms": [
+        "DCP",
+        "days claims payable",
+        "days in claims payable"
+      ],
+      "type": "equivalent",
+      "note": "Reserve adequacy measure."
+    },
+    {
+      "terms": [
+        "EPS",
+        "earnings per share"
+      ],
+      "type": "equivalent",
+      "note": "Includes 'adjusted EPS'."
+    },
+    {
+      "terms": [
+        "OCF",
+        "operating cash flow",
+        "cash from operations",
+        "cash flow from operations"
+      ],
+      "type": "equivalent",
+      "note": "Cash measure."
+    },
+    {
+      "terms": [
+        "PDP",
+        "prescription drug plan",
+        "stand-alone Part D",
+        "standalone Part D"
+      ],
+      "type": "equivalent",
+      "note": "Medicare Part D product."
+    },
+    {
+      "terms": [
+        "ACA",
+        "individual exchange",
+        "exchange business",
+        "marketplace"
+      ],
+      "type": "equivalent",
+      "note": "Individual market product."
+    },
+    {
+      "terms": [
+        "buyback",
+        "buybacks",
+        "share repurchase",
+        "share repurchases",
+        "repurchases",
+        "stock buyback"
+      ],
+      "type": "equivalent",
+      "note": "Capital return."
+    },
+    {
+      "terms": [
+        "same-store sales",
+        "comparable sales",
+        "comps",
+        "SSS"
+      ],
+      "type": "equivalent",
+      "note": "Retail growth measure."
+    },
+    {
+      "terms": [
+        "prior auth",
+        "prior authorization",
+        "prior authorizations"
+      ],
+      "type": "equivalent",
+      "note": "Utilization management process."
+    },
+    {
+      "terms": [
+        "leverage",
+        "net leverage",
+        "debt to EBITDA"
+      ],
+      "type": "equivalent",
+      "note": "Balance sheet measure."
+    },
+    {
+      "terms": [
+        "scripts",
+        "prescriptions",
+        "Rx"
+      ],
+      "type": "equivalent",
+      "note": "Pharmacy volume."
+    },
+    {
+      "terms": [
+        "utilization",
+        "utilisation"
+      ],
+      "type": "equivalent",
+      "note": "Spelling variants."
+    }
+  ]
+}

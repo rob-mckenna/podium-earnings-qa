@@ -1,91 +1,778 @@
 {
+  "_note": "Scripted, deterministic earnings-call simulation. Times are offsets in seconds from session start. Markers: 'crosstalk' (overlaps the previous segment by 1 s), 'noise' (line noise; the transcript keeps a [line noise] tag). Only analyst segments with expected.is_question=true are questions; executive and operator speech must never be matched as questions. 'parts' are the labelled sub-questions for multi-part segmentation; 'follow_up_of' refers to a question_id in the same session; 'reminders' are the reminder cards expected to trigger.",
+  "speakers": {
+    "OPERATOR": "Conference operator",
+    "EX-CEO": "Jordan Avery (CEO)",
+    "EX-CFO": "Morgan Lee (CFO)",
+    "EX-HB": "Elena Ortiz (President, Health Benefits)",
+    "EX-PS": "Priya Raman (President, Pharmacy Services)",
+    "EX-CD": "Dr. Nia Okafor (President, Care Delivery)",
+    "EX-IR": "Sam Whitaker (VP, Investor Relations)",
+    "AN-1": "Avery Chen (Fabrikam Securities)",
+    "AN-2": "Taylor Brooks (Woodgrove Capital Markets)",
+    "AN-3": "Riley Park (Tailspin Partners)",
+    "AN-4": "Casey Novak (Northwind Equity)",
+    "AN-5": "Jamie Rivera (Litware Research)"
+  },
   "sessions": [
     {
       "id": "SIM-A",
-      "name": "Rehearsal A - core topics",
+      "name": "Rehearsal A - core topics, multi-part and nested follow-ups",
       "pace_words_per_second": 2.6,
-      "items": [
+      "duration_s": 213.5,
+      "segments": [
         {
-          "analyst_id": "AN-1",
-          "question": "Thanks for taking my question. Priya, could you unpack the assumptions behind the seven-forty to seven-sixty EPS range, specifically what you've assumed for the MBR and for buybacks?",
-          "expected_id": "FQ-001"
+          "seq": 1,
+          "speaker_role": "operator",
+          "speaker_id": "OPERATOR",
+          "t_start_s": 0.0,
+          "t_end_s": 7.69,
+          "text": "Good morning and welcome to the Contoso Health fourth-quarter fiscal 2026 earnings call. We will now begin the question-and-answer session.",
+          "markers": []
         },
         {
-          "analyst_id": "AN-2",
-          "question": "Elena, on the 88.9 medical benefit ratio in the quarter - is that the same outpatient and behavioral pressure from Q3, and are you assuming any moderation next year?",
-          "expected_id": "FQ-003"
+          "seq": 2,
+          "speaker_role": "executive",
+          "speaker_id": "EX-IR",
+          "t_start_s": 8.29,
+          "t_end_s": 14.06,
+          "text": "Thank you, operator. We ask that you limit yourself to one question and one follow-up.",
+          "markers": []
         },
         {
-          "analyst_id": "AN-3",
-          "question": "Marcus, how did the selling season shake out - what was retention and how many net new lives come on January first?",
-          "expected_id": "FQ-007"
+          "seq": 3,
+          "speaker_role": "operator",
+          "speaker_id": "OPERATOR",
+          "t_start_s": 14.96,
+          "t_end_s": 20.34,
+          "text": "Our next question comes from Avery Chen with Fabrikam Securities. Your line is open.",
+          "markers": []
         },
         {
-          "analyst_id": "AN-4",
-          "question": "Nia, are the older clinic cohorts profitable now, and is breakeven for care delivery still a 2027 event?",
-          "expected_id": "FQ-010"
+          "seq": 4,
+          "speaker_role": "analyst",
+          "speaker_id": "AN-1",
+          "t_start_s": 20.94,
+          "t_end_s": 31.71,
+          "text": "Thanks for taking my question. Morgan, could you unpack the assumptions behind the seven-forty to seven-sixty EPS range, specifically what you've assumed for the MBR and for buybacks?",
+          "markers": [],
+          "expected": {
+            "is_question": true,
+            "parts": [
+              {
+                "text": "could you unpack the assumptions behind the seven-forty to seven-sixty EPS range, specifically what you've assumed for the MBR and for buybacks",
+                "expected_id": "FQ-001",
+                "acceptable_ids": []
+              }
+            ],
+            "follow_up_of": null,
+            "reminders": [
+              "REM-10"
+            ],
+            "question_id": "Q1"
+          }
         },
         {
-          "analyst_id": "AN-5",
-          "question": "Can you give us an update on Stars for payment year 2027 and how much of that tailwind is in the guide?",
-          "expected_id": "FQ-004"
+          "seq": 5,
+          "speaker_role": "executive",
+          "speaker_id": "EX-CFO",
+          "t_start_s": 32.61,
+          "t_end_s": 46.84,
+          "text": "Thanks, Avery. We're guiding to seven forty to seven sixty, which is five to eight percent growth. The range assumes an MBR of eighty-seven to eighty-seven and a half percent and about two billion dollars of repurchases.",
+          "markers": []
         },
         {
-          "analyst_id": "AN-6",
-          "question": "On capital deployment, how are you balancing buybacks against getting back to three times leverage?",
-          "expected_id": "FQ-013"
+          "seq": 6,
+          "speaker_role": "analyst",
+          "speaker_id": "AN-1",
+          "t_start_s": 47.74,
+          "t_end_s": 54.28,
+          "text": "That's helpful. And what gets you to the top end versus the bottom end of the range?",
+          "markers": [],
+          "expected": {
+            "is_question": true,
+            "parts": [
+              {
+                "text": "what gets you to the top end versus the bottom end of the range",
+                "expected_id": "FQ-001-P1",
+                "acceptable_ids": [
+                  "FQ-001"
+                ]
+              }
+            ],
+            "follow_up_of": "Q1",
+            "reminders": [],
+            "question_id": "Q2"
+          }
         },
         {
-          "analyst_id": "AN-1",
-          "question": "Jordan, where is AI actually creating value today - any concrete examples in prior authorization or service?",
-          "expected_id": "FQ-018"
+          "seq": 7,
+          "speaker_role": "executive",
+          "speaker_id": "EX-CFO",
+          "t_start_s": 55.18,
+          "t_end_s": 64.8,
+          "text": "The top end assumes utilization in line with our pricing and full delivery of cost savings; the bottom end assumes utilization stays at fourth-quarter levels.",
+          "markers": []
         },
         {
-          "analyst_id": "AN-2",
-          "question": "How should we think about the store base going forward and the script retention assumption on closures?",
-          "expected_id": "FQ-011"
+          "seq": 8,
+          "speaker_role": "analyst",
+          "speaker_id": "AN-1",
+          "t_start_s": 65.7,
+          "t_end_s": 70.7,
+          "text": "And just to clarify, how much of that lands in the first half?",
+          "markers": [],
+          "expected": {
+            "is_question": true,
+            "parts": [
+              {
+                "text": "how much of that lands in the first half",
+                "expected_id": "FQ-001-P2",
+                "acceptable_ids": [
+                  "FQ-001"
+                ]
+              }
+            ],
+            "follow_up_of": "Q2",
+            "reminders": [],
+            "question_id": "Q3"
+          }
+        },
+        {
+          "seq": 9,
+          "speaker_role": "executive",
+          "speaker_id": "EX-CFO",
+          "t_start_s": 71.6,
+          "t_end_s": 75.83,
+          "text": "About fifty-five percent in the first half, consistent with normal seasonality.",
+          "markers": []
+        },
+        {
+          "seq": 10,
+          "speaker_role": "operator",
+          "speaker_id": "OPERATOR",
+          "t_start_s": 76.73,
+          "t_end_s": 82.5,
+          "text": "Our next question comes from Taylor Brooks with Woodgrove Capital Markets. Your line is open.",
+          "markers": []
+        },
+        {
+          "seq": 11,
+          "speaker_role": "analyst",
+          "speaker_id": "AN-2",
+          "t_start_s": 83.1,
+          "t_end_s": 98.1,
+          "text": "Hi, good morning. Two on medical cost. First, the 88.9 MBR in the quarter - is that the same outpatient and behavioral pressure you flagged in Q3? And second, how much of the excess trend was outpatient versus behavioral?",
+          "markers": [],
+          "expected": {
+            "is_question": true,
+            "parts": [
+              {
+                "text": "the 88.9 MBR in the quarter - is that the same outpatient and behavioral pressure you flagged in Q3",
+                "expected_id": "FQ-003",
+                "acceptable_ids": []
+              },
+              {
+                "text": "how much of the excess trend was outpatient versus behavioral",
+                "expected_id": "FQ-003-P1",
+                "acceptable_ids": [
+                  "FQ-003"
+                ]
+              }
+            ],
+            "follow_up_of": null,
+            "reminders": [
+              "REM-10"
+            ],
+            "question_id": "Q4"
+          }
+        },
+        {
+          "seq": 12,
+          "speaker_role": "executive",
+          "speaker_id": "EX-HB",
+          "t_start_s": 99.0,
+          "t_end_s": 106.69,
+          "text": "Thanks, Taylor. Yes, the fourth-quarter MBR of 88.9 percent was consistent with what we described in the third quarter -",
+          "markers": []
+        },
+        {
+          "seq": 13,
+          "speaker_role": "analyst",
+          "speaker_id": "AN-2",
+          "t_start_s": 106.59,
+          "t_end_s": 108.13,
+          "text": "Sorry - go ahead.",
+          "markers": [
+            "crosstalk"
+          ],
+          "expected": {
+            "is_question": false,
+            "parts": [],
+            "follow_up_of": null,
+            "reminders": []
+          }
+        },
+        {
+          "seq": 14,
+          "speaker_role": "executive",
+          "speaker_id": "EX-HB",
+          "t_start_s": 108.03,
+          "t_end_s": 114.95,
+          "text": "- and roughly two-thirds of the excess was outpatient, one-third behavioral health. Our 2027 pricing assumes no moderation.",
+          "markers": [
+            "crosstalk"
+          ]
+        },
+        {
+          "seq": 15,
+          "speaker_role": "operator",
+          "speaker_id": "OPERATOR",
+          "t_start_s": 115.85,
+          "t_end_s": 121.23,
+          "text": "Our next question comes from Riley Park with Tailspin Partners. Your line is open.",
+          "markers": []
+        },
+        {
+          "seq": 16,
+          "speaker_role": "analyst",
+          "speaker_id": "AN-3",
+          "t_start_s": 121.83,
+          "t_end_s": 134.14,
+          "text": "Great, thanks. Two quick ones. Priya, how did the selling season shake out on retention and net new lives, and separately, how do the manufacturer restrictions on 340B contract pharmacy affect you?",
+          "markers": [],
+          "expected": {
+            "is_question": true,
+            "parts": [
+              {
+                "text": "Priya, how did the selling season shake out on retention and net new lives",
+                "expected_id": "FQ-007",
+                "acceptable_ids": []
+              },
+              {
+                "text": "how do the manufacturer restrictions on 340B contract pharmacy affect you",
+                "expected_id": "FQ-025-P1",
+                "acceptable_ids": [
+                  "FQ-025"
+                ]
+              }
+            ],
+            "follow_up_of": null,
+            "reminders": [
+              "REM-02"
+            ],
+            "question_id": "Q5"
+          }
+        },
+        {
+          "seq": 17,
+          "speaker_role": "executive",
+          "speaker_id": "EX-PS",
+          "t_start_s": 135.04,
+          "t_end_s": 145.04,
+          "text": "Retention was about ninety-eight percent with roughly three million net new members on January first. On 340B, the restrictions are in our run-rate and not material.",
+          "markers": []
+        },
+        {
+          "seq": 18,
+          "speaker_role": "operator",
+          "speaker_id": "OPERATOR",
+          "t_start_s": 145.94,
+          "t_end_s": 151.32,
+          "text": "Our next question comes from Jamie Rivera with Litware Research. Your line is open.",
+          "markers": []
+        },
+        {
+          "seq": 19,
+          "speaker_role": "analyst",
+          "speaker_id": "AN-5",
+          "t_start_s": 151.92,
+          "t_end_s": 161.54,
+          "text": "[line noise] Hey, good morning everyone. On Medicaid - how much of the book has received new rates for next year, and is acuity stabilizing?",
+          "markers": [
+            "noise"
+          ],
+          "expected": {
+            "is_question": true,
+            "parts": [
+              {
+                "text": "On Medicaid - how much of the book has received new rates for next year",
+                "expected_id": "FQ-019-P1",
+                "acceptable_ids": [
+                  "FQ-019"
+                ]
+              },
+              {
+                "text": "is acuity stabilizing",
+                "expected_id": "FQ-019",
+                "acceptable_ids": []
+              }
+            ],
+            "follow_up_of": null,
+            "reminders": [
+              "REM-01"
+            ],
+            "question_id": "Q6"
+          }
+        },
+        {
+          "seq": 20,
+          "speaker_role": "executive",
+          "speaker_id": "EX-HB",
+          "t_start_s": 162.44,
+          "t_end_s": 169.75,
+          "text": "About seventy percent of our Medicaid revenue has received 2027 rates, and rates are now better aligned with acuity.",
+          "markers": []
+        },
+        {
+          "seq": 21,
+          "speaker_role": "operator",
+          "speaker_id": "OPERATOR",
+          "t_start_s": 170.65,
+          "t_end_s": 176.03,
+          "text": "Our next question comes from Casey Novak with Northwind Equity. Your line is open.",
+          "markers": []
+        },
+        {
+          "seq": 22,
+          "speaker_role": "analyst",
+          "speaker_id": "AN-4",
+          "t_start_s": 176.63,
+          "t_end_s": 187.01,
+          "text": "Thanks, and congratulations on the year. Where did you land on star ratings for payment year 2027, and how much of that tailwind is in the guide?",
+          "markers": [],
+          "expected": {
+            "is_question": true,
+            "parts": [
+              {
+                "text": "Where did you land on star ratings for payment year 2027, and how much of that tailwind is in the guide",
+                "expected_id": "FQ-004",
+                "acceptable_ids": []
+              }
+            ],
+            "follow_up_of": null,
+            "reminders": [
+              "REM-04"
+            ],
+            "question_id": "Q7"
+          }
+        },
+        {
+          "seq": 23,
+          "speaker_role": "executive",
+          "speaker_id": "EX-HB",
+          "t_start_s": 187.91,
+          "t_end_s": 194.45,
+          "text": "Seventy-two percent of our Medicare Advantage members are in four-star-or-better plans, and that is fully in guidance.",
+          "markers": []
+        },
+        {
+          "seq": 24,
+          "speaker_role": "analyst",
+          "speaker_id": "AN-4",
+          "t_start_s": 195.35,
+          "t_end_s": 199.97,
+          "text": "And on Medicare Advantage margins, what target range are you working toward?",
+          "markers": [],
+          "expected": {
+            "is_question": true,
+            "parts": [
+              {
+                "text": "on Medicare Advantage margins, what target range are you working toward",
+                "expected_id": "FQ-005-P1",
+                "acceptable_ids": [
+                  "FQ-005"
+                ]
+              }
+            ],
+            "follow_up_of": "Q6",
+            "reminders": [],
+            "question_id": "Q8"
+          }
+        },
+        {
+          "seq": 25,
+          "speaker_role": "executive",
+          "speaker_id": "EX-HB",
+          "t_start_s": 200.87,
+          "t_end_s": 207.41,
+          "text": "Our target is a three to five percent pre-tax margin over time; 2027 is the first step.",
+          "markers": []
+        },
+        {
+          "seq": 26,
+          "speaker_role": "operator",
+          "speaker_id": "OPERATOR",
+          "t_start_s": 208.31,
+          "t_end_s": 212.93,
+          "text": "That concludes the question-and-answer session. I'll turn the call back to management.",
+          "markers": []
         }
       ]
     },
     {
       "id": "SIM-B",
-      "name": "Rehearsal B - curveballs and redirects",
+      "name": "Rehearsal B - curveballs, redirects, interruptions and abstain",
       "pace_words_per_second": 2.8,
-      "items": [
+      "duration_s": 137.6,
+      "segments": [
         {
-          "analyst_id": "AN-3",
-          "question": "There's a press report this morning that you're exploring a sale of the clinic business - can you comment on that?",
-          "expected_id": "FQ-R01"
+          "seq": 1,
+          "speaker_role": "operator",
+          "speaker_id": "OPERATOR",
+          "t_start_s": 0.0,
+          "t_end_s": 2.5,
+          "text": "Welcome back. We will continue with questions.",
+          "markers": []
         },
         {
-          "analyst_id": "AN-4",
-          "question": "Any early view on fiscal 2028 - is double-digit EPS growth achievable once Medicare margins recover?",
-          "expected_id": "FQ-R02"
+          "seq": 2,
+          "speaker_role": "operator",
+          "speaker_id": "OPERATOR",
+          "t_start_s": 3.1,
+          "t_end_s": 8.1,
+          "text": "Our next question comes from Casey Novak with Northwind Equity. Your line is open.",
+          "markers": []
         },
         {
-          "analyst_id": "AN-5",
-          "question": "How is January tracking on utilization - anything notable in the first few weeks of the year?",
-          "expected_id": "FQ-R05"
+          "seq": 3,
+          "speaker_role": "analyst",
+          "speaker_id": "AN-4",
+          "t_start_s": 8.7,
+          "t_end_s": 16.2,
+          "text": "There's a press report this morning that you're exploring a sale of the clinic business - can you comment on that?",
+          "markers": [],
+          "expected": {
+            "is_question": true,
+            "parts": [
+              {
+                "text": "There's a press report this morning that you're exploring a sale of the clinic business - can you comment on that",
+                "expected_id": "FQ-R01",
+                "acceptable_ids": []
+              }
+            ],
+            "follow_up_of": null,
+            "reminders": [],
+            "question_id": "Q1"
+          }
         },
         {
-          "analyst_id": "AN-6",
-          "question": "Can you confirm whether the large regional health plan client is renewing with you?",
-          "expected_id": "FQ-R04"
+          "seq": 4,
+          "speaker_role": "executive",
+          "speaker_id": "EX-CEO",
+          "t_start_s": 17.1,
+          "t_end_s": 22.81,
+          "text": "As a matter of policy we don't comment on market rumors or speculation about potential transactions.",
+          "markers": []
         },
         {
-          "analyst_id": "AN-1",
-          "question": "If Congress moves on PBM delinking this year, what's the earnings risk to the pharmacy benefits business?",
-          "expected_id": "FQ-008"
+          "seq": 5,
+          "speaker_role": "analyst",
+          "speaker_id": "AN-4",
+          "t_start_s": 23.71,
+          "t_end_s": 28.35,
+          "text": "Understood. Then on the clinics themselves, is breakeven still on track for 2027?",
+          "markers": [],
+          "expected": {
+            "is_question": true,
+            "parts": [
+              {
+                "text": "on the clinics themselves, is breakeven still on track for 2027",
+                "expected_id": "FQ-010",
+                "acceptable_ids": []
+              }
+            ],
+            "follow_up_of": "Q1",
+            "reminders": [],
+            "question_id": "Q2"
+          }
         },
         {
-          "analyst_id": "AN-2",
-          "question": "What is your international expansion strategy in Europe?",
-          "expected_id": "ABSTAIN"
+          "seq": 6,
+          "speaker_role": "executive",
+          "speaker_id": "EX-CD",
+          "t_start_s": 29.25,
+          "t_end_s": 34.25,
+          "text": "Yes. We expect Care Delivery to reach breakeven on adjusted operating income in 2027.",
+          "markers": []
         },
         {
-          "analyst_id": "AN-3",
-          "question": "How are clients managing the cost of obesity drugs, and what's your biosimilar uptake?",
-          "expected_id": "FQ-009"
+          "seq": 7,
+          "speaker_role": "operator",
+          "speaker_id": "OPERATOR",
+          "t_start_s": 35.15,
+          "t_end_s": 40.51,
+          "text": "Our next question comes from Taylor Brooks with Woodgrove Capital Markets. Your line is open.",
+          "markers": []
+        },
+        {
+          "seq": 8,
+          "speaker_role": "analyst",
+          "speaker_id": "AN-2",
+          "t_start_s": 41.11,
+          "t_end_s": 46.82,
+          "text": "If Congress moves on PBM delinking, what happens to the economics of the pharmacy services business?",
+          "markers": [],
+          "expected": {
+            "is_question": true,
+            "parts": [
+              {
+                "text": "If Congress moves on PBM delinking, what happens to the economics of the pharmacy services business",
+                "expected_id": "FQ-008-P1",
+                "acceptable_ids": [
+                  "FQ-008"
+                ]
+              }
+            ],
+            "follow_up_of": null,
+            "reminders": [
+              "REM-06"
+            ],
+            "question_id": "Q3"
+          }
+        },
+        {
+          "seq": 9,
+          "speaker_role": "executive",
+          "speaker_id": "EX-PS",
+          "t_start_s": 47.72,
+          "t_end_s": 56.29,
+          "text": "Delinking would change how we're paid, not the value we deliver. About a quarter of our commercial clients already use a fee-based model -",
+          "markers": []
+        },
+        {
+          "seq": 10,
+          "speaker_role": "analyst",
+          "speaker_id": "AN-2",
+          "t_start_s": 56.19,
+          "t_end_s": 61.55,
+          "text": "Sorry - and on GLP-1s, how many of your clients cover them for weight loss?",
+          "markers": [
+            "crosstalk"
+          ],
+          "expected": {
+            "is_question": true,
+            "parts": [
+              {
+                "text": "on GLP-1s, how many of your clients cover them for weight loss",
+                "expected_id": "FQ-009-P1",
+                "acceptable_ids": [
+                  "FQ-009"
+                ]
+              }
+            ],
+            "follow_up_of": "Q3",
+            "reminders": [
+              "REM-03"
+            ],
+            "question_id": "Q4"
+          }
+        },
+        {
+          "seq": 11,
+          "speaker_role": "executive",
+          "speaker_id": "EX-PS",
+          "t_start_s": 62.45,
+          "t_end_s": 67.81,
+          "text": "That's a client decision; about half of our commercial clients cover them with utilization management.",
+          "markers": []
+        },
+        {
+          "seq": 12,
+          "speaker_role": "operator",
+          "speaker_id": "OPERATOR",
+          "t_start_s": 68.71,
+          "t_end_s": 73.71,
+          "text": "Our next question comes from Jamie Rivera with Litware Research. Your line is open.",
+          "markers": []
+        },
+        {
+          "seq": 13,
+          "speaker_role": "analyst",
+          "speaker_id": "AN-5",
+          "t_start_s": 74.31,
+          "t_end_s": 80.38,
+          "text": "How is January tracking on utilization - anything notable in the first few weeks of the year?",
+          "markers": [],
+          "expected": {
+            "is_question": true,
+            "parts": [
+              {
+                "text": "How is January tracking on utilization - anything notable in the first few weeks of the year",
+                "expected_id": "FQ-R05",
+                "acceptable_ids": []
+              }
+            ],
+            "follow_up_of": null,
+            "reminders": [
+              "REM-08"
+            ],
+            "question_id": "Q5"
+          }
+        },
+        {
+          "seq": 14,
+          "speaker_role": "executive",
+          "speaker_id": "EX-CFO",
+          "t_start_s": 81.28,
+          "t_end_s": 86.64,
+          "text": "We're not going to comment on quarter-to-date trends; our guidance reflects what we know today.",
+          "markers": []
+        },
+        {
+          "seq": 15,
+          "speaker_role": "analyst",
+          "speaker_id": "AN-5",
+          "t_start_s": 87.54,
+          "t_end_s": 90.4,
+          "text": "Fair enough. Any early view on fiscal 2028?",
+          "markers": [],
+          "expected": {
+            "is_question": true,
+            "parts": [
+              {
+                "text": "Any early view on fiscal 2028",
+                "expected_id": "FQ-R02",
+                "acceptable_ids": []
+              }
+            ],
+            "follow_up_of": "Q5",
+            "reminders": [],
+            "question_id": "Q6"
+          }
+        },
+        {
+          "seq": 16,
+          "speaker_role": "executive",
+          "speaker_id": "EX-CFO",
+          "t_start_s": 91.3,
+          "t_end_s": 94.16,
+          "text": "We'll update the longer-term framework at investor day.",
+          "markers": []
+        },
+        {
+          "seq": 17,
+          "speaker_role": "operator",
+          "speaker_id": "OPERATOR",
+          "t_start_s": 95.06,
+          "t_end_s": 100.06,
+          "text": "Our next question comes from Avery Chen with Fabrikam Securities. Your line is open.",
+          "markers": []
+        },
+        {
+          "seq": 18,
+          "speaker_role": "analyst",
+          "speaker_id": "AN-1",
+          "t_start_s": 100.66,
+          "t_end_s": 103.52,
+          "text": "What is your international expansion strategy in Europe?",
+          "markers": [],
+          "expected": {
+            "is_question": true,
+            "parts": [
+              {
+                "text": "What is your international expansion strategy in Europe",
+                "expected_id": "ABSTAIN",
+                "acceptable_ids": []
+              }
+            ],
+            "follow_up_of": null,
+            "reminders": [],
+            "question_id": "Q7"
+          }
+        },
+        {
+          "seq": 19,
+          "speaker_role": "executive",
+          "speaker_id": "EX-CEO",
+          "t_start_s": 104.42,
+          "t_end_s": 108.35,
+          "text": "We're focused on our U.S. businesses; happy to follow up offline.",
+          "markers": []
+        },
+        {
+          "seq": 20,
+          "speaker_role": "analyst",
+          "speaker_id": "AN-1",
+          "t_start_s": 109.25,
+          "t_end_s": 113.18,
+          "text": "Okay. Then on the dividend - what's your target payout ratio?",
+          "markers": [],
+          "expected": {
+            "is_question": true,
+            "parts": [
+              {
+                "text": "on the dividend - what's your target payout ratio",
+                "expected_id": "FQ-014-P1",
+                "acceptable_ids": [
+                  "FQ-014"
+                ]
+              }
+            ],
+            "follow_up_of": "Q7",
+            "reminders": [],
+            "question_id": "Q8"
+          }
+        },
+        {
+          "seq": 21,
+          "speaker_role": "executive",
+          "speaker_id": "EX-CFO",
+          "t_start_s": 114.08,
+          "t_end_s": 116.58,
+          "text": "Thirty-five to forty percent of adjusted earnings.",
+          "markers": []
+        },
+        {
+          "seq": 22,
+          "speaker_role": "operator",
+          "speaker_id": "OPERATOR",
+          "t_start_s": 117.48,
+          "t_end_s": 122.48,
+          "text": "Our next question comes from Riley Park with Tailspin Partners. Your line is open.",
+          "markers": []
+        },
+        {
+          "seq": 23,
+          "speaker_role": "analyst",
+          "speaker_id": "AN-3",
+          "t_start_s": 123.08,
+          "t_end_s": 128.08,
+          "text": "Can you confirm whether the large regional health plan client is renewing with you?",
+          "markers": [],
+          "expected": {
+            "is_question": true,
+            "parts": [
+              {
+                "text": "Can you confirm whether the large regional health plan client is renewing with you",
+                "expected_id": "FQ-R04",
+                "acceptable_ids": []
+              }
+            ],
+            "follow_up_of": null,
+            "reminders": [
+              "REM-09"
+            ],
+            "question_id": "Q9"
+          }
+        },
+        {
+          "seq": 24,
+          "speaker_role": "executive",
+          "speaker_id": "EX-PS",
+          "t_start_s": 128.98,
+          "t_end_s": 133.27,
+          "text": "We don't comment on individual clients; overall retention was about ninety-eight percent.",
+          "markers": []
+        },
+        {
+          "seq": 25,
+          "speaker_role": "operator",
+          "speaker_id": "OPERATOR",
+          "t_start_s": 134.17,
+          "t_end_s": 137.03,
+          "text": "That concludes today's call. Thank you for participating.",
+          "markers": []
         }
       ]
     }

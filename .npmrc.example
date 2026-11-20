@@ -1,0 +1,7 @@
+# Developer tooling only (GitHub Copilot CLI, Squad CLI). The Podium app has no package.json and never uses npm.
+# Copy to ~/.npmrc (user level) and replace the placeholders with values from your platform team.
+registry=<approved-npm-registry-url>
+always-auth=true
+ignore-scripts=true
+# Authentication for the approved feed, as your platform team specifies, e.g.:
+# //<approved-npm-registry-host>/:_authToken=${NPM_TOKEN}

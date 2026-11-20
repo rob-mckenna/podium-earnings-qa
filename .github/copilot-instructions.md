@@ -1,66 +1,57 @@
-<!-- squad:copilot-instructions:start -->
-# Copilot Coding Agent — Squad Instructions
+# Copilot instructions — Podium (earnings-call preparation and live-call assist)
 
-You are working on a project that uses **Squad**, an AI team framework. When picking up issues autonomously, follow these guidelines.
+These instructions apply to every agent working in this repository: GitHub Squad members in Copilot CLI and
+the GitHub Copilot coding agent. `SQUAD_BOOTSTRAP.md` is the source of truth; read it before planning. Log
+any deviation in `.squad/decisions.md` (or the PR description when using the coding agent) **before** acting.
 
-## Coordinator Canary Check
+## Product guardrails
+1. **Approved collateral is the only answer source.** Answer text shown to users is read from PostgreSQL by
+   block ID. Models may only pick among candidate IDs, split multi-part questions, decompose key points,
+   grade/coach in Practice, and voice the analyst persona. Model output is schema-validated JSON; an ID outside
+   the candidate set means abstain.
+2. **Live mode never generates.** Approved text verbatim, shown only after a human (IR or executive) confirms.
+3. **IR rules first, abstain below `MATCH_CONFIDENCE_THRESHOLD` (0.70).** Never guess.
+4. **Internal-only text** (grey highlight or `[Internal]`) never reaches the search index, embeddings, prompts,
+   Executive API responses or Executive page images.
+5. **Figures on screen come from the approved block**, never from speech.
+6. Synthetic data only (Contoso Health, fictional). No real companies, people or financials.
 
-**IMPORTANT — run this check on EVERY session start, before doing any work:**
+## Platform guardrails
+7. **Keyless and private:** `DefaultAzureCredential` with the App Service system-assigned identity; local/key auth
+   disabled everywhere; private endpoints for every data plane; only the web app is public, behind Entra sign-in
+   (roles `Executive`, `IR`, `Admin`, enforced server side).
+8. **No Azure Storage accounts** (the PDF and page images live in PostgreSQL).
+9. **Foundry resource + Foundry project only — never hubs** (`Microsoft.CognitiveServices/accounts` kind
+   `AIServices` + `accounts/projects`; no `Microsoft.MachineLearningServices/*`, no `azure-ai-ml`, no connection
+   strings). **No Foundry Agent Service.**
+10. **Real time = native FastAPI WebSockets** (single instance; Azure Managed Redis is the documented scale-out
+    path, not deployed). No relay services.
 
-Inspect your `agent_instructions` for the coordinator canaries. This is a **two-state payload-integrity check within a known Squad coordinator session**; it verifies whether the coordinator payload loaded fully or was visibly truncated. It is **not** proof that an agent with no canaries is safely non-Squad — wholly absent payloads and proven non-Squad agents require a host-level identity beacon before custom-agent instruction ingestion.
+## Package restrictions
+11. **No npm in the app:** no `package.json`, `node_modules`, `npm`/`npx` commands, CDN `<script src="http…">`
+    tags or files vendored from npm (PDF.js included). Front end = plain HTML/CSS/vanilla JS, no build step.
+12. **Python:** exact pins (`==`) in `requirements.txt`; install only from `PIP_INDEX_URL=<approved-python-index-url>`.
+    Verify each package's current API before use. Do not add packages that need Node.js.
+13. Developer CLIs (Copilot CLI, Squad CLI) come only from `<approved-npm-registry-url>` at approved versions.
+    Never suggest "latest" tags, unpinned upgrades, or alternative installers to bypass policy.
 
-1. If the HEAD canary `SQUAD_COORDINATOR_CANARY_HEAD_b7d2` is **absent**, the Squad coordinator payload is not observable from inside this prompt. Treat non-Squad discrimination as an **OPEN host-level concern**; do not claim this check proved the current agent is non-Squad.
-2. If the HEAD canary `SQUAD_COORDINATOR_CANARY_HEAD_b7d2` is **present** and the EOF canary `SQUAD_COORDINATOR_CANARY_a8f3` is **present**, the coordinator prompt loaded fully. Proceed with normal Squad behavior.
-3. If the HEAD canary `SQUAD_COORDINATOR_CANARY_HEAD_b7d2` is **present** but the EOF canary `SQUAD_COORDINATOR_CANARY_a8f3` is **absent**, the coordinator prompt loaded but was **truncated** before the end.
+## Infrastructure and Azure
+14. The squad **writes** Terraform in `infra/` to `SQUAD_BOOTSTRAP.md` §9 and keeps the variable/output names.
+    Agents may run `terraform init -backend=false`, `fmt`, `validate`, `tflint`/`checkov`; `plan` only when asked.
+15. Agents **never** run `terraform apply`, `terraform destroy`, or any `az` command that changes Azure or Entra ID.
+    Run `scripts/preflight.sh` only with `PREFLIGHT_READ_ONLY=1`. Humans deploy.
+16. `infra/` must pass: no storage accounts, no hub resources, no relay service (`scripts/preflight.sh` checks).
 
-**When the coordinator prompt is truncated, you MUST:**
-1. **STOP** — do not proceed with standard Squad behavior.
-2. **WARN the user** with this exact message:
-   ```
-   ⚠️ Squad coordinator (squad.agent.md) loaded but appears to be truncated before the EOF canary. Do NOT proceed with standard Squad behavior — Squad's safety rails are incomplete. Please restart your session.
-   ```
-3. Do not continue with normal Squad routing, spawning, PR, or branch-protection behavior after emitting the warning.
+## Way of working
+17. One PR per milestone (M0–M8, `SQUAD_BOOTSTRAP.md` §10); branch `squad/m<N>-<slug>`; tests first for the
+    retrieval core, redaction, figure normalisation and the grader guard.
+18. Everything must run offline with `MOCK_AZURE=true`; all tests run in mock mode.
+19. Every external call: timeout, max 2 retries with jitter, OpenTelemetry span. Never log tokens, credentials,
+    audio or internal text.
+20. Keep `HANDS_ON_LAB.md` accurate when behaviour changes. Ask the human before changing scope, API contracts,
+    §9 names, SKUs or network posture.
 
-## Team Context
-
-Before starting work on any issue:
-
-1. Read `.squad/team.md` for the team roster, member roles, and your capability profile.
-2. Read `.squad/routing.md` for work routing rules.
-3. If the issue has a `squad:{member}` label, read that member's charter at `.squad/agents/{member}/charter.md` to understand their domain expertise and coding style — work in their voice.
-
-## Capability Self-Check
-
-Before starting work, check your capability profile in `.squad/team.md` under the **Coding Agent → Capabilities** section.
-
-- **🟢 Good fit** — proceed autonomously.
-- **🟡 Needs review** — proceed, but note in the PR description that a squad member should review.
-- **🔴 Not suitable** — do NOT start work. Instead, comment on the issue:
-  ```
-  🤖 This issue doesn't match my capability profile (reason: {why}). Suggesting reassignment to a squad member.
-  ```
-
-## Branch Naming
-
-Use the squad branch convention:
-```
-squad/{issue-number}-{kebab-case-slug}
-```
-Example: `squad/42-fix-login-validation`
-
-## PR Guidelines
-
-When opening a PR:
-- Reference the issue: `Closes #{issue-number}`
-- If the issue had a `squad:{member}` label, mention the member: `Working as {member} ({role})`
-- If this is a 🟡 needs-review task, add to the PR description: `⚠️ This task was flagged as "needs review" — please have a squad member review before merging.`
-- Follow any project conventions in `.squad/decisions.md`
-
-## Decisions
-
-If you make a decision that affects other team members, write it to:
-```
-.squad/decisions/inbox/copilot-{brief-slug}.md
-```
-The Scribe will merge it into the shared decisions file.
-<!-- squad:copilot-instructions:end -->
+## MCP servers (developer tooling, `.github/mcp.json`, `SQUAD_BOOTSTRAP.md` §12)
+21. Verify Azure APIs with `mslearn` and Terraform resources with `terraform` before coding; cite the source in the PR.
+22. `azure-mcp` is read-only and for the demo subscription only; never use any MCP tool to change Azure or Entra ID.
+23. No tokens or secrets in MCP config; no real data in MCP tool calls. The app itself never calls MCP servers.

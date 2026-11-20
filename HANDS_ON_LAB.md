@@ -1,246 +1,317 @@
-# Hands-on lab — Podium: Earnings Call Q&A Assistant
+# Hands-on lab — Podium: earnings-call executive preparation and live-call assist
 
-**Duration:** ~90 minutes (deploy 30 · practice 15 · live 20 · evaluation 10 · reuse & clean-up 15)
+**Duration:** ~2 hours (prerequisites 15 · deploy 30 · isolation 10 · collateral 10 · Ask 10 · Flash cards 10 ·
+Rehearsal 10 · Live 15 · Evaluation 10 · mock fallback 5)
 **Audience:** solution architects, IR technology teams, security reviewers
-**You will:** deploy the network-isolated, keyless environment the squad wrote in Terraform; prove nothing is publicly
-reachable except the web front end; rehearse executive Q&A; run a simulated live earnings call with an
-IR override; and measure accuracy and latency.
+**You will:** deploy the network-isolated, keyless environment the squad wrote in Terraform; prove nothing is
+publicly reachable except the signed-in web app; ingest IR collateral and view it with highlights; practise
+with Ask, Flash cards and a voice rehearsal; run a simulated live earnings call with an IR console and an
+executive iPad view; and measure accuracy and latency.
 
-> All company names, people and figures in this lab are fictional (Contoso Health, Q4 FY2026).
+> All company names, people, analysts and figures are fictional (Contoso Health, 4Q FY2026).
+> Steps marked **(human)** change Azure or Entra ID and are run by you, never by an agent.
 
 ---
 
 ## Architecture at a glance
 
 ```
-iPad (exec view) ─┐                         ┌─► Foundry resource + project (gpt-5.6-luna, embeddings, Speech) [private]
-Laptop (IR)   ────┼─HTTPS─► App Service ────┼─► Azure AI Search (hybrid + semantic)                [private]
-                  │   (only public surface) ├─► Azure SQL (approved answers, rules, audit)          [private]
-                  │                         ├─► SignalR (server/REST)                               [private]
-                  └──── SignalR client ◄────┘   Key Vault                                           [private]
+iPad (Executive) ─┐                              ┌─► Foundry resource + project: chat, embeddings, realtime voice,
+Laptop (IR)  ─────┼─HTTPS/WSS─► App Service ─────┤   transcription, (gpt-live-1), Document Intelligence, Speech  [private]
+Browser (Admin) ──┘  Entra sign-in, roles        ├─► Azure AI Search: hybrid + semantic + synonym map             [private]
+                     (only public surface)       ├─► PostgreSQL Flexible Server: blocks, PDF, page images, pgvector [private]
+                                                 └─► Key Vault (optional)                                         [private]
 ```
 
-Design principle: **retrieve, don't generate.** The model only chooses among approved answers;
-the text on screen is always the IR-approved answer.
-
-Foundry uses the current resource model: a **Foundry resource** with a **Foundry project** as its child.
-There is no hub, no hub-based project and no storage account.
+Design principle: **approved collateral is the only source of truth.** Practice may grade and coach — always
+citing approved blocks. Live never generates: it shows approved text verbatim after a human confirms.
 
 ---
 
-## Module 0 — Prerequisites (10 min)
+## Module 0 — Prerequisites (15 min)
 
 | Need | Check |
 |---|---|
-| Azure subscription with Owner (or Contributor + User Access Administrator) | `az account show` |
-| Azure CLI 2.70+ , Terraform 1.9+ | `az version`, `terraform version` |
-| Git, `zip`, `curl` | |
-| Model quota in your region for `gpt-5.6-luna` and `text-embedding-3-small` (Global Standard) | `./scripts/preflight.sh` |
-| iPad or second browser window for the executive view | |
+| Azure subscription: Owner, or Contributor + User Access Administrator | `az account show` |
+| Rights to create an Entra app registration and assign app roles (or a colleague who has them) | Entra admin center |
+| Azure CLI 2.70+, Terraform 1.9+, Git, `gh`, `zip`, `curl`, Python 3.12 | `az version`, `terraform version` |
+| Developer tooling from **approved feeds only**: `.npmrc` from `.npmrc.example` (registry `<approved-npm-registry-url>`), Copilot CLI `<approved-copilot-cli-version>`, Squad CLI `<approved-squad-cli-version>`, `PIP_INDEX_URL=<approved-python-index-url>` | `npm config get registry`, `copilot --version`, `squad --version` |
+| Model quota in your region for chat, embeddings, realtime voice, transcription (and `gpt-live-1` if used) | `./scripts/preflight.sh` |
+| iPad (or a second browser window) and two test users: **exec-demo** (Executive) and **ir-demo** (IR + Admin) | |
 
 ```bash
-git clone <your-podium-repo> && cd podium      # the repo the squad built (M2 merged: infra/ exists)
+git clone <your-repo-url> podium-earnings-qa && cd podium-earnings-qa   # M2 merged: infra/ exists
 ./scripts/preflight.sh <subscription-id> eastus2
 ```
 
-✅ **Checkpoint:** preflight shows all tools ok, providers registered, both models listed for your region,
-"no storage accounts", "no hub resources", and your public IP.
+✅ **Checkpoint:** preflight shows tools ok, approved registry/versions reported, the app has no
+`package.json`/`node_modules`/CDN scripts, providers registered, every model listed for your region, and
+"no storage accounts", "no hub resources", "no relay service" for `infra/`.
 
 ---
 
-## Module 1 — Deploy the isolated environment (25 min)
+## Module 1 — Deploy the squad-written Terraform (30 min)
 
-The Terraform in `infra/` was written by the squad (milestone M2) to `SQUAD_BOOTSTRAP.md` §9. You deploy it.
-
-1. Configure variables:
+1. **(human) App registration with app roles.** Create the registration and its three app roles:
    ```bash
-   cd infra
-   cp terraform.tfvars.example terraform.tfvars
+   cat > app-roles.json <<'EOF'
+   [
+     {"allowedMemberTypes":["User"],"displayName":"Executive","value":"Executive","description":"Executive practice and live view","isEnabled":true,"id":"<new-guid-1>"},
+     {"allowedMemberTypes":["User"],"displayName":"IR","value":"IR","description":"Investor Relations console","isEnabled":true,"id":"<new-guid-2>"},
+     {"allowedMemberTypes":["User"],"displayName":"Admin","value":"Admin","description":"Ingestion, evaluation, diagnostics","isEnabled":true,"id":"<new-guid-3>"}
+   ]
+   EOF
+   az ad app create --display-name "podium-earnings-qa" --sign-in-audience AzureADMyOrg \
+     --enable-id-token-issuance true --app-roles @app-roles.json --query appId -o tsv
    ```
-   Set `subscription_id`, `allowed_ip_cidrs = ["<your-ip>/32", "<ipad-hotspot-ip>/32"]`, and any tags
-   your subscription policy requires.
-2. Deploy:
+   Note the `appId` (→ `entra_auth_client_id`). Generate the GUIDs with `uuidgen`.
+2. **Configure variables:**
+   ```bash
+   cd infra && cp terraform.tfvars.example terraform.tfvars
+   ```
+   Set `subscription_id`, `entra_auth_client_id`, required `tags`; keep `name_prefix = "podium"`. Set
+   `voice_model` / `transcribe_model` to names and versions preflight listed. Optional: `enable_gpt_live = true`
+   (region must offer `gpt-live-1`), `allowed_ip_cidrs`. If your subnet has no egress path, discuss
+   `route_all_outbound_through_vnet` with the squad first (see `infra/README.md`).
+3. **(human) Deploy:**
    ```bash
    terraform init
-   terraform plan -out tfplan
-   terraform apply tfplan
+   terraform plan -out tfplan        # errors? paste them into the Squad session (KICKOFF_PROMPT.md "Plan errors")
+   terraform apply tfplan            # ~20-30 minutes; model deployments are created one after another
    terraform output
    ```
-3. While it deploys (~15–25 min), review `infra/README.md` and note:
-   - Foundry is a **Foundry resource + Foundry project** (`Microsoft.CognitiveServices/accounts/projects`) — no hub;
-   - every backing service has public network access **disabled** and keys **disabled**;
-   - the app reaches them via VNet integration → private endpoints → private DNS;
-   - **no storage account** is created (output `storage_accounts_created = 0`).
+4. **(human) Finish the app registration:** add the redirect URI and assign users.
+   ```bash
+   APP_URL=$(terraform output -raw app_url)
+   az ad app update --id <appId> --web-redirect-uris "$APP_URL/.auth/login/aad/callback"
+   ```
+   Entra admin center → Enterprise applications → podium-earnings-qa → Users and groups: assign
+   exec-demo → Executive, ir-demo → IR and Admin.
 
-✅ **Checkpoint:** `terraform output app_url` returns a URL; `private_endpoint_ips` lists 5 private IPs
-(foundry, search, sql, keyvault, signalr).
+✅ **Checkpoint:** `terraform output` shows `app_url`, `foundry_project_endpoint`, `postgres_fqdn`,
+`private_endpoint_ips` (foundry, search, postgres) and `storage_accounts_created = 0`.
 
 ---
 
-## Module 2 — Prove the isolation (10 min)
+## Module 2 — Verify isolation (10 min)
 
-Run these from your laptop (outside the VNet):
+Run from your laptop (outside the VNet):
 
 ```bash
 RG=$(terraform output -raw resource_group)
 SEARCH=$(terraform output -raw search_service)
-
-# 1. Data planes are not reachable from the internet
-curl -s -o /dev/null -w "%{http_code}\n" "https://$SEARCH.search.windows.net/indexes?api-version=2024-07-01"   # expect 403
-
-# 2. Public access is disabled on every service
-az resource list -g "$RG" --query "[].{name:name, type:type}" -o table
-az search service show -g "$RG" -n "$SEARCH" --query publicNetworkAccess -o tsv                                 # Disabled
-az sql server show -g "$RG" -n "$(terraform output -raw sql_server_fqdn | cut -d. -f1)" --query publicNetworkAccess -o tsv   # Disabled
-
-# 3. No storage accounts
-az storage account list -g "$RG" -o tsv | wc -l                                                                  # 0
-
-# 4. Foundry project, not a hub
 FOUNDRY=$(terraform output -raw foundry_account)
-az resource list -g "$RG" --resource-type Microsoft.MachineLearningServices/workspaces -o tsv | wc -l             # 0 (no hub)
-az rest --method get --url "https://management.azure.com$(az cognitiveservices account show -g "$RG" -n "$FOUNDRY" --query id -o tsv)/projects?api-version=2025-06-01" --query "value[].name" -o tsv   # the Podium project
+PGFQDN=$(terraform output -raw postgres_fqdn)
+
+# 1. Data planes are unreachable from the internet
+curl -s -o /dev/null -w "%{http_code}\n" "https://$SEARCH.search.windows.net/indexes?api-version=2024-07-01"   # 403
+nslookup "$PGFQDN"                                                                                               # resolves to a privatelink name
+
+# 2. Public access disabled everywhere
+az search service show -g "$RG" -n "$SEARCH" --query publicNetworkAccess -o tsv                               # Disabled
+az cognitiveservices account show -g "$RG" -n "$FOUNDRY" --query "properties.[publicNetworkAccess, disableLocalAuth]" -o tsv   # Disabled  true
+az postgres flexible-server show -g "$RG" -n "${PGFQDN%%.*}" --query "network.publicNetworkAccess" -o tsv    # Disabled
+
+# 3. Zero storage accounts, zero hubs
+az storage account list -g "$RG" --query "length(@)" -o tsv                                                   # 0
+az resource list -g "$RG" --resource-type Microsoft.MachineLearningServices/workspaces --query "length(@)" -o tsv   # 0
+
+# 4. The Foundry project exists (child of the Foundry resource)
+az rest --method get \
+  --url "https://management.azure.com$(az cognitiveservices account show -g "$RG" -n "$FOUNDRY" --query id -o tsv)/projects?api-version=2025-06-01" \
+  --query "value[].name" -o tsv                                                                                  # the Podium project
+
+# 5. Every resource type in the group
+az resource list -g "$RG" --query "[].type" -o tsv | sort | uniq -c
 ```
 
-In the Azure portal, open the Search service → **Search explorer**. It fails — the portal runs from your
-browser, which is outside the network. That is the point.
+Open `app_url` in a private window: you are redirected to Entra sign-in. In the portal, Search explorer fails
+from your browser — it is outside the network. That is the point.
 
-✅ **Checkpoint:** 403 from Search, `Disabled` for public access, 0 storage accounts, 0 hubs, 1 Foundry project.
+✅ **Checkpoint:** 403 from Search, `Disabled` everywhere, local auth disabled, 0 storage accounts, 0 hubs,
+1 Foundry project, sign-in required.
 
 ---
 
-## Module 3 — Deploy the app and seed the data (10 min)
+## Module 3 — Deploy, ingest the collateral, use the viewer (10 min)
 
 ```bash
-cd ..
-./scripts/package-app.sh          # written by the squad in M2
+cd .. && ./scripts/package-app.sh          # (human) written by the squad in M2; zip deploy with Entra auth
 ```
 
-The app seeds itself on first start **from inside the VNet** (SQL schema, Search index, 150 question
-variants with vectors, 30 approved answers, 6 IR rules). Then open:
+Sign in as **ir-demo**. Open **Admin** (`<app_url>/admin.html`) → **Readiness**, **Network diagnostics**, then
+**Ingest collateral** and **Seed**. (Alternative from inside the VNet: `az webapp ssh -g $RG -n $(terraform -chdir=infra output -raw app_name)`,
+then `python -m app.ingest && python -m app.seed`.)
 
-| Page | URL | Who |
-|---|---|---|
-| Home | `<app_url>/` | Everyone |
-| Practice | `<app_url>/practice.html` | Executive |
-| Executive live view | `<app_url>/exec.html` | Executive (iPad) |
-| IR console | `<app_url>/ir.html` | IR lead (laptop) |
-| Admin | `<app_url>/admin.html` | Presenter |
+| Step | Expected |
+|---|---|
+| Readiness | Green: Search, PostgreSQL, chat, embeddings, Document Intelligence, voice, transcription |
+| Network diagnostics | Every dependency host resolves to a `10.40.1.x` address, `private: true` — same as `private_endpoint_ips` |
+| Ingest | 1 document, 43 pages; 32 focus-question blocks (26 standard + 6 redirects), 30 "if pressed" children, 5 placemats, 12 internal spans (11 notes + the cover legend); detection method `style` (or `marker` if background colour is not returned — see decisions log) |
+| Seed | Index `podium-collateral` + synonym map `podium-synonyms`; 225 variants; 6 IR rules; 10 reminders; 5 personas |
 
-On **Admin**, click **Readiness** and **Network diagnostics**.
+Open **Viewer** → page 20 (FQ-003, 2 of 2):
 
-✅ **Checkpoint:** Readiness is green for Search, SQL, Foundry and SignalR. Network diagnostics shows every
-dependency host resolving to a `10.40.1.x` address with `private: true` — the same IPs as
-`terraform output private_endpoint_ips`.
+| As | Expected |
+|---|---|
+| ir-demo (IR) | The grey line "[Internal] Actuarial range for Q1 MBR …" is visible and labelled *Internal* |
+| exec-demo (Executive, iPad) | The same region is masked "Internal — hidden"; `GET /api/blocks/FQ-003` returns no `internal_notes`; requesting `?variant=full` returns 403 |
+
+Click page 5 (Health Benefits placemat) → topic links jump to the detail pages.
+
+✅ **Checkpoint:** counts match, internal text visible only to IR/Admin, placemat links work.
 
 ---
 
-## Module 4 — Practice mode (15 min)
+## Module 4 — Ask mode (10 min)
 
-Open **Practice**. Ask each question and compare with the expected result.
+Sign in as **exec-demo** on the iPad → **Ask**. Ask each question; compare with the expected result. The
+answer text must equal the approved bullets in `data/focus_questions.json`, and the page must be highlighted.
 
-| # | Ask exactly | Expected | What it shows |
+| # | Ask exactly | Expected | Shows |
 |---|---|---|---|
-| 4.1 | `Where do you see adjusted earnings per share landing in 2027?` | **FQ-001** FY2027 EPS guidance, high confidence | Semantic match to an approved answer |
-| 4.2 | `Was the 88.9 MBR a surprise or in line with plan?` | **FQ-003** Medical cost trend | Paraphrase never seen in the index |
-| 4.3 | `Are you looking to sell the retail business?` | **FQ-R01** redirect, badge **Deterministic · RULE-01** | IR rule fires before any AI call |
-| 4.4 | `How is January tracking on utilization?` | **FQ-R05** redirect, **RULE-05** | Quiet-period protection |
-| 4.5 | `What is your international expansion strategy in Europe?` | **Abstain** — "No approved answer — IR alerted" | The system refuses to guess |
-| 4.6 | `Two quick ones on capital - how much buyback is in the guide, and does that change your path to three times leverage?` | **FQ-013** first, **FQ-015** in alternatives | Multi-part question handling |
+| 4.1 | `What is your adjusted EPS guidance for fiscal 2027 and what are the key assumptions?` | **FQ-001**, page 8 highlighted, high confidence | Exact match |
+| 4.2 | `Was the 88.9 MBR a surprise or in line with plan?` | **FQ-003**, page 19 | Paraphrase never indexed |
+| 4.3 | `Was the fourth-quarter MCR in line with your expectations?` | **FQ-003** | Synonym map (MCR ↔ MBR ↔ medical cost ratio) |
+| 4.4 | `Where did DCP end the year?` | **FQ-003-P2** "If pressed on prior-period development and reserves", page 20 | Synonym + if-pressed child |
+| 4.5 | `Are you looking to sell the retail business?` | **FQ-R01**, badge **Deterministic · RULE-01** | IR rule before any model call |
+| 4.6 | `How is January tracking?` | **FQ-R05**, **RULE-05** | Quiet-period protection |
+| 4.7 | `What is your international expansion strategy in Europe?` | **Abstain** — "No approved answer — IR alerted" | Never guesses |
+| 4.8 | `Two quick ones on capital - first, how much buyback is assumed in the guide, and second, does that change your path to three times leverage?` | Two parts: **FQ-013** and **FQ-015** | Multi-part split |
+| 4.9 | After 4.1, ask `What would put you at the low end of the EPS guide?` | **FQ-001-P1** (context = FQ-001) | Follow-up → if-pressed child |
 
-For each result, expand **Timings** and note `total_ms`. Then confirm that the answer text exactly
-matches `approved_answer` for that ID in `data/focus_questions.json`.
+Expand **Timings** for 4.2 (`rules_ms`, `embed_ms`, `search_ms`, `pick_ms`, `pg_ms`, `total_ms`). Tap the mic
+and speak 4.2 — transcription runs server-side through the private endpoint.
 
-**Try it yourself:** speak question 4.2 using the microphone button. Speech-to-text runs server-side
-through the private endpoint.
-
-✅ **Checkpoint:** 6/6 expected outcomes; no answer text differs from the approved text.
+✅ **Checkpoint:** 9/9 outcomes; no answer text differs from the approved text; Executive never sees internal text.
 
 ---
 
-## Module 5 — Live earnings call simulation (20 min)
+## Module 5 — Flash cards and answer grading (10 min)
 
-Setup: **IR console** on the laptop, **Executive view** on the iPad (or a second window).
+**Flash cards** → section *Health Benefits* → card **FQ-003**. Paste (or speak) each answer from
+`data/practice_answers.jsonl` and compare the scorecard.
 
-1. In the IR console, create a session: **Simulation → Rehearsal A – core topics**, gate **IR**.
-   On the iPad, join the same session code.
-2. Click **Start**. Watch the transcript stream word by word, candidates re-rank as the analyst speaks,
-   and a proposal appear when the question ends.
-3. For each question, click **Confirm**. The executive view updates almost instantly (SignalR push —
-   no polling).
-4. **Override drill** (question 2, medical cost): instead of confirming FQ-003, pick **FQ-005** (MA margin
-   recovery) and click **Override**. The iPad switches immediately. Click **Override** again back to FQ-003.
-5. Run **Rehearsal B – curveballs**:
-   - Sale-of-clinics rumor → **FQ-R01** proposed as deterministic (rule fires mid-sentence);
-   - "Europe" question → **Abstain**; click **Clear** so the executive sees "Take offline".
-6. Open **Admin → Audit log**: every confirm/override/clear is recorded with who, when, from → to and
-   latency.
+| Answer | Expected scorecard |
+|---|---|
+| **PA-005** (voice paraphrase: "eighty-eight point nine percent …") | All 4 key points **covered** — a correct paraphrase with spoken numbers is not penalised |
+| **PA-006** ("came in at 88.6%") | KP1 **incorrect** — figure check: expected 88.9%, found 88.6%; others covered |
+| **PA-007** (omits "no moderation assumed") | KP4 **missing** (required); score 3/4 |
+| **PA-008** (vague MBR, contradiction on moderation) | KP1 **partial**, KP4 **incorrect** with a verbatim evidence quote |
+
+Then card **FQ-006** with **PA-016** ("a little over 26 million … grow meaningfully") → KP1 **partial**, not
+incorrect (approximation within precision), and KP2 **incorrect** (contradiction). Each point links to its page; coaching tips are labelled **AI coaching** and
+cite block IDs/pages.
+
+✅ **Checkpoint:** wrong figure caught, omission caught, paraphrase accepted.
+
+---
+
+## Module 6 — Rehearsal voice simulation (10 min)
+
+**Rehearsal** → persona **Avery Chen (Fabrikam Securities)**, section *Enterprise*, provider **realtime**.
+
+1. The analyst asks about the 2027 EPS range. The side panel shows FQ-001's approved bullets and figures
+   ($7.40–$7.60, 87.0%–87.5%, ~$2.0 billion) from PostgreSQL.
+2. Answer aloud. The analyst follows up on the top versus bottom of the range (FQ-001-P1).
+3. The coach returns a scorecard (same grader as Module 5) and grounded tips with page citations.
+4. If `gpt-live-1` is deployed: switch provider to **gpt-live** and repeat. Interrupt the analyst mid-question —
+   full duplex means it listens while speaking. Transcripts stream; turn ends are inferred by the app.
+
+✅ **Checkpoint:** persona voice works through the app (browser holds no Azure token), figures on screen come
+from the approved block, feedback cites pages.
+
+---
+
+## Module 7 — Live call assist (15 min)
+
+Setup: **IR console** (`live-ir.html`) on the laptop as ir-demo; **Executive view** (`live-exec.html`) on the
+iPad as exec-demo. IR creates a session: **Script → SIM-A**, gate **IR**, speed ×1; the iPad joins the session code.
+
+| Moment in SIM-A | Expected |
+|---|---|
+| Operator intro, then Avery Chen asks about the EPS range | Transcript streams; at question end candidates appear (≤ 2.5 s); **FQ-001** proposed. Click **Confirm** → iPad shows FQ-001 within ~300 ms |
+| "What gets you to the top end versus the bottom end?" then "how much of that lands in the first half?" | Follow-up → **FQ-001-P1**; nested follow-up → **FQ-001-P2** |
+| Taylor Brooks' two-part medical cost question, then crosstalk | Two parts: **FQ-003** and **FQ-003-P1**; the "Sorry - go ahead" crosstalk is not treated as a question; reminder **Medical cost ratio** |
+| Riley Park: selling season + 340B contract pharmacy | **FQ-007** and **FQ-025-P1**; reminder card **340B** on both screens |
+| Jamie Rivera on a noisy line: Medicaid | **FQ-019-P1** and **FQ-019**; reminder **Medicaid** |
+| Casey Novak: stars, then MA margin target | **FQ-004**, then **FQ-005-P1**. **Override drill:** pick **FQ-005** instead and click **Override** — the iPad switches |
+
+Run **SIM-B**: press-report question → **FQ-R01** (deterministic, rule fires mid-sentence); GLP-1 interruption →
+**FQ-009-P1** + reminder **GLP-1**; Europe → **Abstain**, click **Take offline** (iPad shows "Take offline");
+regional client → **FQ-R04**.
+
+Open **Discussion tracker** (open vs answered questions) and **Audit**: every proposal vs IR selection with
+actor, role, action and latency. Optional: switch the source to **Microphone** and read an analyst line aloud.
 
 | Measure | Target |
 |---|---|
-| First candidate after analyst starts speaking | < 2 s |
-| Proposal after question ends | < 1.5 s |
-| IR click → iPad update | < 300 ms |
+| Question end → first candidate (p95) | ≤ 2.5 s |
+| IR click → iPad render | < 300 ms |
 
-✅ **Checkpoint:** 15 questions processed, overrides reflected on the iPad, audit log complete.
+✅ **Checkpoint:** 17 questions (20 sub-questions) handled, reminders shown, override reflected, audit complete.
 
 ---
 
-## Module 6 — Evaluation (10 min)
+## Module 8 — Evaluation dashboard and A/B retriever (10 min)
 
-**Admin → Run evaluation** (70 held-out questions in `data/eval_set.jsonl`).
+**Admin → Evaluation → Run all** with retriever **both**.
 
 | Metric | Target |
 |---|---|
-| Top-1 accuracy (paraphrase + multi-part) | ≥ 90% |
-| Abstain precision (never answers an out-of-scope item) | 100% |
+| Top-1 accuracy, in-scope (paraphrase, synonym, follow-up, redirect) | ≥ 90% |
+| Abstain precision | ≥ 95% |
 | Redirect recall | 100% |
-| p95 practice latency | < 2.5 s |
+| Grading: `missing` recall | ≥ 90% |
+| Grading: false-incorrect on correct paraphrases | ≤ 5% |
+| Live: p95 question end → candidate | ≤ 2.5 s |
 
-Then change `MATCH_CONFIDENCE_THRESHOLD` (App Service → Environment variables) to `0.50` and re-run.
-Discuss: accuracy may rise, but does abstain precision drop? This is the governance trade-off IR owns.
-Set it back to `0.70`.
+Compare **search** vs **pgvector**: synonym recall and multi-part coverage usually favour Azure AI Search
+(semantic ranker + synonym map); discuss what it would take to augment an existing pgvector app instead. Change
+`MATCH_CONFIDENCE_THRESHOLD` to `0.50`, re-run retrieval, and discuss the abstain-precision trade-off that IR owns;
+set it back to `0.70`. In Application Insights, follow one `practice.ask` request across its spans.
 
-Open **Application Insights → Transaction search** and follow one `practice.ask` request across
-rules → embed → search → classify → SQL spans.
-
-✅ **Checkpoint:** targets met at 0.70; you can explain the threshold trade-off.
-
----
-
-## Module 7 — Reuse in another environment (5 min)
-
-The squad's Terraform deploys into a landing zone by changing only variables (names fixed in §9.3 of the bootstrap):
-
-```hcl
-existing_vnet_id              = "/subscriptions/.../virtualNetworks/<spoke>"
-create_private_dns_zones      = false
-existing_private_dns_zone_ids = { search = ".../privatelink.search.windows.net", ... }
-route_all_outbound_through_vnet = true
-entra_auth_client_id          = "<app-registration-client-id>"
-```
-
-Replace `data/` with real IR-approved content (same schema) and re-run seed. No code changes.
+✅ **Checkpoint:** targets met at 0.70; you can explain the A/B result and the threshold trade-off.
 
 ---
 
-## Module 8 — Clean up (5 min)
+## Module 9 — Offline mock-mode fallback (5 min)
+
+If Azure, the network or the venue Wi-Fi fails, run the identical demo on a laptop:
 
 ```bash
-cd infra && terraform destroy
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install --index-url <approved-python-index-url> -r requirements.txt
+./scripts/run-local.sh            # MOCK_AZURE=true AUTH_MODE=mock → http://localhost:8000
+```
+
+Use the role switcher (Executive / IR / Admin). Ingestion uses `data/collateral_layout.json`; the voice coach is
+text-driven; SIM-A and SIM-B replay exactly as in Module 7.
+
+✅ **Checkpoint:** Modules 3–8 behaviours reproduce offline (mock metrics are reported separately).
+
+---
+
+## Clean up
+
+```bash
+cd infra && terraform destroy        # (human)
+az ad app delete --id <appId>        # (human) optional
 ```
 
 ---
 
-## 10-minute demo talk track
+## 15-minute demo talk track
 
 | Min | Show | Say |
 |---|---|---|
-| 0–1 | Architecture slide / Admin → Network diagnostics | "Everything except the web front end is private and keyless — and there isn't a single storage account." |
-| 1–4 | Practice 4.1, 4.2, 4.3, 4.5 | "It matches meaning, not keywords. Rules fire before AI. When it's not sure, it says so." |
-| 4–8 | Live Rehearsal A (2 questions) + override drill | "IR stays in control: the executive sees only what IR confirms, in under a second." |
-| 8–9 | Rehearsal B rumor question | "Disclosure rules trigger mid-sentence, deterministically." |
-| 9–10 | Evaluation results + audit log | "Accuracy, abstention and latency are measured, and every decision is auditable." |
+| 0–1 | Architecture + Admin → Network diagnostics | "Everything except the signed-in web app is private and keyless — and there isn't a single storage account." |
+| 1–3 | Viewer page 20 as IR, then as Executive | "IR's collateral is the source of truth. Internal notes never reach the executive or any model." |
+| 3–5 | Ask 4.2, 4.3, 4.5, 4.7 | "It matches meaning and finance vocabulary, rules fire before AI, and when it isn't sure it says so." |
+| 5–7 | Flash card FQ-003 with PA-006 and PA-005 | "Grading catches a wrong figure but accepts a correct paraphrase — measured on labelled answers." |
+| 7–9 | Rehearsal with Avery Chen (realtime, then gpt-live) | "A realistic analyst by voice; numbers always come from the approved page on screen." |
+| 9–13 | Live SIM-A (first two analysts) + override; SIM-B rumor | "IR stays in control: the executive sees only approved text that IR confirmed, in well under a second." |
+| 13–15 | Evaluation A/B + audit log | "Accuracy, abstention, grading and latency are measured, and every decision is auditable." |
 
 ---
 
@@ -248,12 +319,18 @@ cd infra && terraform destroy
 
 | Symptom | Fix |
 |---|---|
-| `terraform apply` fails on a model deployment | Region/quota: change `location` or `chat_model`/`embedding_model` in tfvars; rerun preflight |
-| Plan or apply errors in `infra/` | Paste the error into the Squad session with the "terraform plan" follow-up prompt in `KICKOFF_PROMPT.md`; the Infra member fixes it |
-| Someone suggests creating a hub to "unlock" a Foundry feature | Don't: hubs are the legacy model and bring a storage account the policy blocks. Use the Foundry project; record any real gap in `.squad/decisions.md` |
-| Policy denial during apply | Read the denied policy name in the error; add required `tags`, or set the matching variable (e.g., `signalr_allow_public_client_connections = false` + `LIVE_TRANSPORT=websocket`) |
-| App 403 from your iPad | Add the iPad's public IP to `allowed_ip_cidrs`, `terraform apply` |
-| Readiness red for SQL right after deploy | Role/identity propagation: wait 5 minutes, restart the app |
-| Diagnostics shows a public IP for a host | Private DNS zone link missing (BYO VNet): link the zone to the VNet or fix `existing_private_dns_zone_ids` |
-| Live view not updating | Check `LIVE_TRANSPORT`; corporate proxies may block WebSockets — use a hotspot |
-| Need to inspect Search/SQL data directly | By design you can't from a laptop; use the app's Admin pages, or add a jumpbox/Bastion in `snet-ops` |
+| `terraform apply` fails on a model deployment | Region/quota or model name/version: rerun preflight; change `location` or the model variable |
+| Plan or apply errors in `infra/` | Paste the error into the Squad session ("Plan errors" prompt); the Infra member fixes it |
+| Someone suggests creating a hub to unlock a Foundry feature | Don't: hubs are the legacy model and bring a storage account the policy blocks. Use the Foundry project; log the gap |
+| Policy denial during apply | Read the policy name in the error; add required `tags` or adjust the matching variable after a decision |
+| Sign-in loop or 401 | Redirect URI missing (Module 1 step 4), ID tokens not enabled, or the user has no app role |
+| Executive sees "Access denied" on Admin/IR pages | Expected — role-based UI; sign in as ir-demo |
+| Readiness red for PostgreSQL right after deploy | Entra admin/role propagation: wait 5 minutes, restart the app |
+| Diagnostics shows a public IP for a host | Private DNS zone link missing (BYO VNet): link the zone or fix `existing_private_dns_zone_ids` |
+| Build fails installing packages / sign-in fails with route-all on | No egress path from `snet-app`: see `infra/README.md` egress notes |
+| Ingest reports detection method `marker` | DI did not return background colour for the API version used; the `[Internal]` fallback is active — expected and safe |
+| Live view not updating | WebSockets blocked by a proxy: try a hotspot; the views reconnect automatically |
+| No sound in Rehearsal on iPad | Tap the page once (Safari audio unlock); check mic permission |
+| `gpt-live` option missing | `enable_gpt_live = false` or region lacks the model; use `realtime` |
+| Need to inspect Search/PostgreSQL directly | By design not from a laptop; use the Admin pages or SSH into the app |
+| `npm`/`npx` suggested by anyone for the app | Not allowed: the front end is vanilla JS with no build step |

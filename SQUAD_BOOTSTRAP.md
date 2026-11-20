@@ -1,4 +1,4 @@
-# SQUAD_BOOTSTRAP.md — Podium: Earnings Call Q&A Assistant (POC)
+# SQUAD_BOOTSTRAP.md — Podium: Earnings-Call Executive Preparation and Live-Call Assist
 
 > Read this file completely before proposing a plan. It is the source of truth for scope,
 > architecture, contracts and guardrails. Record any deviation in `.squad/decisions.md`
@@ -8,55 +8,82 @@
 
 ## 1. Mission
 
-Build **Podium**, a lightweight, easily demoable proof of concept that helps executives prepare for
-and run the Q&A portion of a quarterly earnings call.
+Build **Podium**, a full, demo-ready application that helps executives prepare for the Q&A portion of a
+quarterly earnings call and assists Investor Relations (IR) during the live call.
 
-Podium does **not** write answers. It **recognises** which IR-approved answer an analyst's question
-maps to and shows that approved text verbatim — or deterministically redirects, or abstains.
+**Design philosophy: approved collateral is the only source of truth.**
 
-Two modes share one retrieval core:
+- **Practice** may *generate* coaching and grading, but every judgement is grounded in, and cites, an
+  approved block (ID + page).
+- **Live** mode *never* generates answers. It shows approved text verbatim, and a human (IR or the
+  executive) confirms what is shown.
 
-| Mode | User | What happens |
+| Capability | User | What happens |
 |---|---|---|
-| **Practice** | Executive (iPad or browser) | Type or speak a question → top match + alternatives + confidence, approved answer shown verbatim |
-| **Live** | IR lead (laptop console) + Executive (iPad view) | Streaming transcript of the analyst's question → progressively ranked candidates → IR confirms/overrides → executive view updates in real time |
+| **Collateral ingestion + viewer** | Admin, IR | The IR focus-questions PDF is parsed into approved blocks (focus question, "If pressed on …" follow-ups, placemats); internal-only text is detected and redacted; the viewer opens the page and highlights the block |
+| **Ask** (practice) | Executive | Type or speak a question → matched approved answer, alternatives, confidence, supporting page highlighted |
+| **Flash cards + grading** (practice) | Executive | App shows a focus question → executive answers by voice or text → point-by-point scorecard (covered / partial / missing / incorrect) with page links |
+| **Rehearsal simulation** (practice, voice) | Executive | An AI analyst persona asks questions and "if pressed" follow-ups by voice; a coach gives grounded feedback; figures always shown on screen from the approved block |
+| **Live call assist** (prototype) | IR (laptop) + Executive (iPad) | Scripted simulation or microphone → transcription → question segmentation → candidate approved blocks → IR confirms/overrides → executive view updates over WebSocket; reminder cards; discussion tracker; full audit |
+| **Evaluation** | Admin | Retrieval, grading and latency metrics; A/B of two retrievers; results stored |
 
-The demo company, people and numbers are **fictional** (Contoso Health, Q4 FY2026). Data lives in `data/`.
+The demo company, people and numbers are **fictional** (Contoso Health, 4Q FY2026). Data lives in `data/`
+(see `data/README.md`).
 
 ---
 
 ## 2. Non-negotiables (guardrails)
 
-1. **Retrieve, don't generate.** The LLM may only classify/re-rank among candidate IDs returned by
-   search and must return structured JSON (`focus_question_id | null`, `confidence`, `rationale`).
-   The answer text shown to a user ALWAYS comes from SQL by ID. Never display model-written prose as an answer.
-2. **Deterministic IR rules run first.** `ir_rules.json` keyword rules are evaluated before retrieval.
-   A rule hit returns its redirect focus question with `rule_id` and `deterministic: true`. No LLM call.
-3. **Abstain explicitly.** Below `MATCH_CONFIDENCE_THRESHOLD` (default 0.70), or when the model returns
+1. **Approved collateral is the only answer source.** Any answer text shown to a user is read from
+   PostgreSQL by block ID — never model-written. Models may only (a) choose among candidate IDs returned
+   by retrieval, (b) split a multi-part question into sub-questions, (c) grade and coach in Practice,
+   (d) voice an analyst persona in Rehearsal. Model output is always structured JSON validated against
+   a schema; an ID outside the candidate set is treated as "abstain".
+2. **Live never generates.** No generated prose, grading or coaching appears in live mode. The executive
+   view shows only approved text that IR (or the executive) has confirmed.
+3. **Deterministic IR rules run first.** `ir_rules.json` keyword rules are evaluated before retrieval. A
+   hit returns its redirect block with `rule_id` and `deterministic: true`, with no model call.
+4. **Abstain explicitly.** Below `MATCH_CONFIDENCE_THRESHOLD` (default `0.70`), or when the model returns
    `null`, the response is `abstained: true` — "No approved answer — IR alerted". Never guess.
-4. **Keyless and private.** Use `DefaultAzureCredential` (user-assigned identity via `AZURE_CLIENT_ID`).
-   No API keys, connection strings with secrets, or SAS tokens anywhere. All backing services are reached
-   over private endpoints.
-5. **No storage accounts.** Do not add any feature that needs an Azure Storage account
-   (blob indexers, Functions, Agent Service standard setup, Bicep/ARM deployment scripts,
-   a blob Terraform backend). Subscription policy disables public access on storage.
-6. **Foundry projects only — never hubs.** Use the current Microsoft Foundry resource model: one
+5. **Internal-only text never leaks.** Text detected as internal (grey highlight, or the `[Internal]`
+   marker fallback) is excluded from the search index, embeddings and every model prompt, and is never
+   returned to the Executive role (API responses *and* page images). IR/Admin may see it, clearly marked.
+6. **Figures come from the screen, not from speech.** In Rehearsal and Live, any number the executive
+   needs is displayed from the approved block. Never trust a figure spoken by a voice model.
+7. **Keyless and private.** `DefaultAzureCredential` with the App Service **system-assigned managed
+   identity**. Local/key auth is disabled on every service. No API keys, SAS tokens, passwords or
+   connection strings with secrets anywhere (App Insights connection string is not a secret and is allowed).
+   All data planes are reached over private endpoints; the only public surface is the web app, behind
+   Entra ID sign-in.
+8. **No Azure Storage accounts.** Subscription policy disables public network access on storage by default,
+   and the design avoids storage entirely: no blob indexers, no Functions, no Agent Service, no ARM/Bicep
+   deployment scripts, no blob Terraform backend, no Foundry features that require a storage connection.
+   The source PDF ships in the repo and, after ingestion, is stored in PostgreSQL (`bytea`).
+9. **Foundry projects only — never hubs.** Use the current Microsoft Foundry resource model: one
    **Foundry resource** (`Microsoft.CognitiveServices/accounts`, kind `AIServices`, project management
    enabled) with a **Foundry project** as its child (`Microsoft.CognitiveServices/accounts/projects`).
    Do **not** create or reference hub-based projects: no `Microsoft.MachineLearningServices/workspaces`
-   (kind `Hub` or `Project`), no `azurerm_ai_foundry` / `azurerm_ai_foundry_project`, no
-   `azurerm_machine_learning_workspace`, no `azure-ai-ml` SDK, no project connection strings. See §3.
-7. **No Foundry Agent Service, no multi-agent runtime** in the app. This is a fixed, testable pipeline.
-8. **Synthetic data only.** Never add real company names, real people, or real financials. Keep all
-   copy generic ("the company", "Contoso Health").
-9. **The squad writes the Terraform; humans deploy it.** Agents author everything in `infra/` (§9) and
-   may run `terraform init -backend=false`, `terraform fmt`, `terraform validate` and (if installed)
-   `tflint`/`checkov`. `terraform plan` only when the human asks. Agents **never** run `terraform apply`,
-   `terraform destroy`, or any `az` command that changes Azure.
-10. **Offline-first developer loop.** `MOCK_AZURE=true` must run the whole app locally with no Azure
-   access (in-memory store, lexical search, rule-based classifier, text-only live simulation) so tests
-   and rehearsals never depend on the cloud.
-11. **Human approval gates.** Open a PR per milestone; the human reviews and merges. Log decisions.
+   (kind `Hub` or `Project`), no `azurerm_machine_learning_workspace` or the azurerm Foundry hub/project
+   resources, no `azure-ai-ml` SDK, no project connection strings. See §3.1.
+10. **No Foundry Agent Service, no multi-agent runtime** in the app. Podium is a fixed, testable pipeline
+    with explicit function calls.
+11. **Organizational package restrictions.**
+    - **No npm in the app:** no `package.json`, no `node_modules`, no `npm`/`npx` commands, no CDN
+      `<script src="http…">` tags, nothing vendored from npm. Front end = plain HTML/CSS/vanilla JS with
+      **no build step**. (PDF.js is an npm package — not allowed; see §3.3.)
+    - **Python:** every package pinned to an exact version in `requirements.txt`, installed only from the
+      approved index (`PIP_INDEX_URL=<approved-python-index-url>`).
+    - **Developer tooling:** Copilot CLI and Squad CLI come only from the org-approved npm feed at approved,
+      pinned versions. Upgrade only to approved versions.
+12. **The squad writes the Terraform; humans deploy it.** Agents author everything in `infra/` (§9) and may
+    run `terraform init -backend=false`, `terraform fmt`, `terraform validate` and (if installed)
+    `tflint`/`checkov`. `terraform plan` only when the human asks. Agents **never** run `terraform apply`,
+    `terraform destroy`, or any `az` command that changes Azure. Agents run preflight only as
+    `PREFLIGHT_READ_ONLY=1 ./scripts/preflight.sh <subscription-id> [region]`.
+13. **Offline-first.** `MOCK_AZURE=true` runs the whole app locally with no Azure access and canned model
+    behaviour (§3.9). All tests run in mock mode.
+14. **Synthetic data only.** Never add real company names, real people or real financials.
+15. **Human approval gates.** One PR per milestone; the human reviews and merges. Log decisions.
 
 ---
 
@@ -65,89 +92,254 @@ The demo company, people and numbers are **fictional** (Contoso Health, Q4 FY202
 ```mermaid
 flowchart LR
   subgraph Clients
-    EX[Executive view<br/>iPad Safari]
-    IR[IR console<br/>laptop]
+    EX[Executive<br/>iPad Safari]
+    IRC[IR console<br/>laptop]
+    ADM[Admin<br/>browser]
   end
   subgraph Public[Only public surface]
-    APP[App Service<br/>FastAPI + static UI<br/>IP allow-list / Entra]
+    APP[App Service Linux<br/>FastAPI + static UI + WebSockets<br/>Easy Auth: Entra ID, roles Executive/IR/Admin]
   end
-  subgraph VNet[VNet - private endpoints]
-    FDY[Foundry resource + Foundry project<br/>gpt-5.6-luna, text-embedding-3-small,<br/>Speech - no hub]
-    SRCH[Azure AI Search<br/>hybrid + semantic]
-    SQL[(Azure SQL<br/>approved answers, rules,<br/>audit log)]
-    SIG[SignalR<br/>server/REST private]
-    KV[Key Vault]
+  subgraph VNet[VNet - private endpoints only]
+    FDY[Foundry resource + Foundry project<br/>chat, embeddings, realtime voice,<br/>transcription, optional gpt-live-1,<br/>Document Intelligence, Speech]
+    SRCH[Azure AI Search<br/>hybrid + semantic + synonym map]
+    PG[(PostgreSQL Flexible Server<br/>blocks, PDF bytea, page images,<br/>pgvector, sessions, audit, eval)]
+    KV[Key Vault - optional]
   end
-  EX -- HTTPS --> APP
-  IR -- HTTPS --> APP
-  APP -- VNet integration --> FDY & SRCH & SQL & SIG
-  SIG -. client connections .-> EX & IR
+  EX -- HTTPS / WSS --> APP
+  IRC -- HTTPS / WSS --> APP
+  ADM -- HTTPS --> APP
+  APP -- VNet integration --> FDY & SRCH & PG & KV
 ```
 
-### Microsoft Foundry resource model (no hubs)
+Browsers talk only to the app (HTTPS + native WebSockets). The app proxies all audio to Foundry; browsers
+never connect to Azure AI services directly.
+
+### 3.1 Microsoft Foundry resource model (no hubs)
 
 | Layer | Use | Resource type |
 |---|---|---|
-| **Foundry resource** | Model deployments (`gpt-5.6-luna`, `text-embedding-3-small`), Speech, networking, RBAC, private endpoint | `Microsoft.CognitiveServices/accounts` — kind `AIServices`, `allowProjectManagement: true`, custom subdomain, managed identity, public access + local auth disabled |
-| **Foundry project** | Evaluations, tracing and project-scoped access for Podium | `Microsoft.CognitiveServices/accounts/projects` (child of the resource; needs no storage account or Key Vault) |
-| ~~Hub / hub-based project~~ | **Not used** — legacy model built on Azure Machine Learning workspaces that also provisions storage and Key Vault | ~~`Microsoft.MachineLearningServices/workspaces`~~ |
+| **Foundry resource** | Model deployments, Document Intelligence, Speech, networking, RBAC, private endpoint | `Microsoft.CognitiveServices/accounts` — kind `AIServices`, `allowProjectManagement: true`, custom subdomain, system-assigned identity, public network access + local auth disabled |
+| **Foundry project** | Evaluation runs and tracing for Podium | `Microsoft.CognitiveServices/accounts/projects` (child of the resource; needs no storage account or Key Vault) |
+| ~~Hub and its projects~~ | **Not used** — legacy model built on Azure Machine Learning workspaces that also provisions storage and Key Vault | ~~`Microsoft.MachineLearningServices/workspaces`~~ |
 
-Endpoints the app uses (all resolve to the resource's private endpoint):
+Endpoints the app uses (all resolve to the Foundry resource's private endpoint):
 
-- Models: `https://<resource>.openai.azure.com/openai/v1/` (OpenAI v1 API, Entra token, scope
-  `https://cognitiveservices.azure.com/.default`) — `AZURE_OPENAI_ENDPOINT`.
-- Project: `https://<resource>.services.ai.azure.com/api/projects/<project>` — `FOUNDRY_PROJECT_ENDPOINT`,
-  used with the current Foundry SDK (`azure-ai-projects` 2.x, `AIProjectClient(endpoint=..., credential=...)`)
-  for evaluations/tracing only. Never use the hub-era `from_connection_string` pattern.
-- Speech: the resource's custom-domain endpoint — `FOUNDRY_ACCOUNT_ENDPOINT` (below).
+| Purpose | Endpoint | Env var |
+|---|---|---|
+| Models (OpenAI v1 API) | `https://<resource>.openai.azure.com/openai/v1/` — Entra token, scope `https://cognitiveservices.azure.com/.default` | `AZURE_OPENAI_ENDPOINT` |
+| Realtime voice / transcription | `wss://<resource>.openai.azure.com/openai/v1/realtime?...` (verify query parameters at build time) | derived from `AZURE_OPENAI_ENDPOINT` |
+| gpt-live (optional) | `wss://<resource>.openai.azure.com/openai/v1/live/sessions` | derived from `AZURE_OPENAI_ENDPOINT` |
+| Document Intelligence, Speech | `https://<resource>.cognitiveservices.azure.com/` (custom subdomain) | `FOUNDRY_ACCOUNT_ENDPOINT` |
+| Project | `https://<resource>.services.ai.azure.com/api/projects/<project>` — `azure-ai-projects` 2.x `AIProjectClient(endpoint=..., credential=...)` | `FOUNDRY_PROJECT_ENDPOINT` |
 
-Use the **new Foundry portal** (not "Foundry (classic)") when browsing the project; with public access
-disabled the portal works only from a network path into the VNet, which is expected.
+Never use the hub-era `from_connection_string` pattern. Use the **new Foundry portal** (not "Foundry
+(classic)") when browsing the project; with public access disabled the portal works only from a network
+path into the VNet, which is expected. If a Foundry project feature would require a storage connection,
+do not use it — keep the local implementation and log a decision.
 
-### Matching pipeline (shared by both modes)
+### 3.2 Collateral ingestion
 
 ```
-question text
-  └─► normalise (lowercase, strip filler: "thanks for taking the question", "good morning", ...)
-       └─► IR rules (keywords, lowest priority number wins) ──hit──► redirect FQ-Rxx  (deterministic)
-            └─miss─► embed (text-embedding-3-small)
-                 └─► Azure AI Search hybrid (BM25 + vector) + semantic ranker, top 10 variants
-                      └─► aggregate by focus_question_id (max score), keep top 5 candidates
-                           └─► LLM classify/re-rank (gpt-5.6-luna, JSON schema, candidates only)
-                                └─► confidence >= threshold ? answer from SQL by ID : abstain
+data/focus_questions.pdf
+  └─► sha256 → already ingested? (idempotent; new hash = new document version)
+       └─► store PDF bytes in PostgreSQL (document.pdf_bytes, bytea)
+            └─► Document Intelligence prebuilt-layout (Foundry resource endpoint, keyless, bytes in request body)
+                 └─► structure-aware chunker
+                      ├─ one block per focus question  (id, topic, section, pages, speaker, question, answer bullets)
+                      ├─ one child block per "If pressed on …:" section (parent_id, trigger, bullets)
+                      ├─ placemat blocks (executive summary pages) with links to detail pages
+                      └─ internal-only spans (grey background, or "[Internal]" fallback) → block_internal, redacted elsewhere
+                 └─► page images: render every page with pypdfium2 → PNG (full) + PNG (internal regions masked)
+                 └─► key-point decomposition per block (chat model, JSON; stored; IR-reviewable) — see §3.5
+                 └─► embeddings → Azure AI Search index + pgvector table (redacted text only)
 ```
 
-Return per-stage timings (`rules_ms`, `embed_ms`, `search_ms`, `llm_ms`, `sql_ms`, `total_ms`).
+**Chunker rules (the synthetic PDF follows these conventions; see `data/collateral_layout.json`):**
 
-### Live mode
+- A block starts at a `sectionHeading` paragraph of the form `FQ-xxx · Topic` and continues across pages
+  labelled `(1 of 2)` / `(2 of 2)`. Page header "Return to Index" and footers are dropped.
+- `Speaker: <name> (<title>)` → speaker attribution; `Q: …` → canonical question; bullets after
+  "Approved answer" → `answer_bullets`.
+- `If pressed on <trigger>:` starts a child block `<parent>-P<n>`; following bullets belong to it.
+- **Internal-only detection:** primary — a DI style with a grey `backgroundColor` covering the span (request
+  the style/font add-on feature; **validate at build time** that the API version in use returns background
+  colour — record the result in decisions); fallback — paragraphs starting with `[Internal]` (the synthetic PDF
+  has both). Internal paragraphs are stored only in `block_internal`.
+- Placemat pages (`Executive placemat — …`) become `placemat` blocks with `links[]` to detail pages; they are
+  shown in the viewer and the Ask results ("see placemat") but are not answer candidates.
+- Bounding regions (DI polygons, inches, top-left origin) are kept per paragraph for highlighting.
+- Acceptance: on the synthetic PDF the chunker reproduces `focus_questions.json` exactly (block IDs, pages,
+  answer bullets, if-pressed children, internal notes) — compare against `podium_ground_truth` in tests.
 
-- **Audio paths:** (a) browser microphone → AudioWorklet 16 kHz mono PCM → WebSocket `/ws/audio` →
-  Speech SDK `PushAudioInputStream` (server side, via the Foundry resource's private endpoint);
-  (b) **simulation** → `live_simulation_script.json` replayed as progressive partial transcripts at the
-  script's words-per-second (no audio; the reliable demo path).
-- **Progressive matching:** on partial transcripts (debounce ~600 ms or every 6 new words) run rules +
-  search only and emit `candidates.updated`; on the final utterance run the full pipeline and emit
-  `answer.proposed`.
-- **IR gate (default):** the executive view shows a proposal only after IR clicks **Confirm** or
-  **Override** (`answer.pinned`). An `auto` session flag may push high-confidence proposals directly.
-- **Transport abstraction:** `LIVE_TRANSPORT=signalr | websocket | memory`.
-  - `signalr`: Azure SignalR **Serverless** via REST with Entra (scope `https://signalr.azure.com/.default`).
-    `POST {endpoint}/api/hubs/{hub}/:generateToken?userId=...` (api-version `2022-11-01`) mints the client
-    token returned by `GET /api/live/negotiate`; broadcast with `POST /api/hubs/{hub}/groups/{session}/:send`.
-    Browsers use the `@microsoft/signalr` client (vendor the minified file under `app/static/vendor/`).
-  - `websocket`: App Service native WebSockets fallback (single instance).
-  - `memory`: tests / `MOCK_AZURE`.
-- **Events:** `transcript.partial`, `transcript.final`, `candidates.updated`, `answer.proposed`,
-  `answer.pinned`, `session.state`. Every event carries `session_id`, `seq`, `ts`.
-- **Audit:** every confirm/override is written to SQL `override_log` (who, when, from_id, to_id, latency).
+### 3.3 Document viewer (no PDF.js)
 
-### Speech with Entra auth on a private, custom-domain resource
+PDF.js is an npm package and is not allowed. Page images are rendered **server-side at ingestion** with a
+pinned Python library (`pypdfium2` + `Pillow`) at `PAGE_IMAGE_DPI` (default 110) and stored in PostgreSQL:
 
-Use the Foundry resource's custom-domain endpoint (`FOUNDRY_ACCOUNT_ENDPOINT`). Prefer the Speech SDK's
-token-credential constructor if the installed SDK supports it; otherwise use the documented
-Entra token format `aad#{SPEECH_RESOURCE_ID}#{access_token}` (scope
-`https://cognitiveservices.azure.com/.default`) with the custom-domain endpoint. Refresh before expiry.
-Never use region-only endpoints (they bypass the private endpoint).
+- `variant = full` (IR/Admin) and `variant = redacted` (internal regions painted over with a solid box
+  labelled "Internal — hidden"). The API chooses the variant from the caller's role; the Executive role can
+  never request `full`. The original PDF download is IR/Admin only.
+- The viewer is an `<img>` with absolutely positioned highlight `<div>`s computed from the block's polygons
+  (`left = x / page_width_in * 100%`, etc.). Thumbnails strip, page navigation, "jump to placemat",
+  internal-text toggle (IR/Admin only).
+
+### 3.4 Retrieval core (shared by Ask, Flash cards, Rehearsal tools and Live)
+
+```
+question text (+ optional context_block_id from the previous question)
+  └─► normalise (lowercase, strip filler: "thanks for taking the question", "good morning", line-noise tags)
+       └─► split into sub-questions (heuristics; chat model JSON splitter when ambiguous — spans must be substrings)
+            └─► for each sub-question:
+                 └─► IR rules (keywords, lowest priority number wins) ──hit──► redirect block (deterministic)
+                      └─miss─► embed (text-embedding-3-small)
+                           └─► RETRIEVER=search : Azure AI Search hybrid (BM25 + vector), semantic ranker, synonym map
+                               RETRIEVER=pgvector: PostgreSQL tsvector + pgvector (cosine), RRF, synonyms.json expansion
+                                └─► aggregate by block_id (max), add children of context_block_id, keep top CANDIDATE_TOP_K (5)
+                                     └─► chat model picks among candidate IDs only (JSON: block_id|null, confidence, rationale)
+                                          └─► confidence ≥ MATCH_CONFIDENCE_THRESHOLD ?
+                                                approved block verbatim from PostgreSQL by ID (+ pages, regions) : abstain
+```
+
+- Both retrievers implement the same `Retriever` Protocol (`search(query, k, context) -> list[Candidate]`)
+  and index the same documents; this mirrors "augment an existing pgvector app" versus "move retrieval to
+  Azure AI Search", and the evaluation compares them (§3.8).
+- Return per-stage timings: `rules_ms`, `split_ms`, `embed_ms`, `search_ms`, `pick_ms`, `pg_ms`, `total_ms`.
+- The `rationale` is logged, never shown as an answer.
+
+### 3.5 Practice — Ask, Flash cards and grading
+
+- **Ask:** `POST /api/practice/ask` → `AskResult` (§7) with the matched approved block, alternatives,
+  confidence, sub-question results, and highlight regions; the UI shows the page image with the block
+  highlighted. Voice input: browser records a clip → `POST /api/practice/transcribe` → text → Ask.
+- **Flash cards:** the app presents a focus question (filters: section, executive, "weakest first").
+  The executive answers by voice (transcribed) or text.
+- **Grading** (`POST /api/flashcards/{block_id}/grade`):
+  1. Key points and figures were decomposed **at ingestion** (chat model, JSON, stored in `key_point`;
+     `data/focus_questions.json` holds the labelled reference used to check the decomposition and used
+     directly in mock mode).
+  2. The chat model judges each key point: `covered | partial | missing | incorrect`, with an
+     `evidence_quote` that must be a verbatim substring of the executive's answer.
+  3. A deterministic figure check runs on every key point with figures: normalise spoken numbers
+     ("eighty-eight point nine percent" → `88.9%`), units (`$`, billion, million, %, times, days); a
+     contradicting figure in the evidence makes the point `incorrect`; an approximation within the stated
+     precision ("a little over 26 million" for 26.4 million) is `partial`, not `incorrect`.
+  4. Guard against false "incorrect": an `incorrect` verdict needs either a figure conflict or a verbatim
+     contradicting quote; otherwise it is downgraded to `partial`. A correct paraphrase must never be marked
+     wrong (measured by `data/practice_answers.jsonl`).
+  5. Scorecard: per point verdict, required flag, evidence, page link; overall score = covered required
+     points / required points. Coaching tips (generated) are labelled **AI coaching**, cite block IDs/pages,
+     and are visually distinct from approved text.
+
+### 3.6 Rehearsal simulation (voice)
+
+An AI analyst persona (`data/analyst_personas.json`) asks focus questions and "if pressed" follow-ups; after
+each answer a coach gives grounded feedback. Audio path: browser `AudioWorklet` (mic → PCM16 mono 24 kHz,
+base64 frames) → app WebSocket `/ws/rehearsal/{session_id}` → server-side adapter → Foundry (keyless) and
+back. The browser never receives an Azure token.
+
+`VOICE_PROVIDER=realtime|gpt-live` selects the adapter behind one `VoiceSession` Protocol:
+
+| | `realtime` (default) | `gpt-live` (optional, `enable_gpt_live`) |
+|---|---|---|
+| Model | realtime voice deployment (`VOICE_DEPLOYMENT`; Terraform `voice_model` — **verify current gpt-realtime name/version at build time**) | `gpt-live-1`, version `2026-09-10`, GA (`GPT_LIVE_DEPLOYMENT`) |
+| Interaction | Turn-based with server VAD | Full-duplex: listens and speaks at the same time |
+| Endpoint | `wss://<resource>.openai.azure.com/openai/v1/realtime?model=<deployment>` (verify) | `wss://<resource>.openai.azure.com/openai/v1/live/sessions` |
+| Session setup | `session.update` with instructions, voice, tools, server VAD | `session.start` with `model`, `instructions`, `audio.output.voice`, `delegation: {type: "client"}` |
+| Audio | PCM16 24 kHz mono, base64 | raw mono PCM16 24 kHz, base64 via `session.input_audio.append` |
+| Transcripts | input/output transcript events | `session.input_transcript.delta` / `session.output_transcript.delta`; **no authoritative turn-completed event** — the adapter infers turn end (silence + debounce) |
+| Tools / context | function tools `doc_search`, `grade_answer` | client delegation: the app runs `doc_search`/`grade_answer` and feeds results via `session.thinking.append` / `session.commentary.append` (≤ 500 tokens each; commentary may be paraphrased by the model, so never put figures only in commentary) |
+| Regions | per model availability | includes East US 2, Sweden Central, Central US |
+
+Backend tools (the voice model never sees internal text):
+
+- `doc_search(query)` → retrieval core; returns block IDs, topics and redacted approved bullets.
+- `grade_answer(block_id, transcript)` → §3.5 grading; returns verdicts and coaching (Practice only).
+
+The UI shows the persona, live transcript, the current block's approved bullets and figures (from
+PostgreSQL), and the scorecard after each answer. Rehearsal transcripts and scorecards are stored.
+
+### 3.7 Live call assist (prototype)
+
+```
+input: scripted simulation (default, deterministic) | microphone
+  └─► transcription: Foundry transcription model, server-side VAD (segments close on silence, not a fixed cap),
+      auto-reconnect with backoff; optional Azure AI Speech (same Foundry resource) for diarization + phrase list
+       └─► speaker/turn state machine (operator cue "next question comes from …" → analyst turn; script speaker roles;
+           diarization labels; IR "follow-up" button) — executive and operator speech are never matched as questions
+            └─► question segmentation: question-end detection (silence ≥ 700 ms + interrogative cues), multi-part split,
+                nested follow-ups (context = previous question's block), crosstalk/noise markers
+                 └─► retrieval core per sub-question → candidates with confidence (no generated text)
+                      └─► IR console: confirm / override (search any block) / clear / "take offline"
+                           └─► executive iPad view updates over WebSocket (approved text + page highlight)
+  in parallel: keyword-triggered reminder cards (data/reminders.json, cooldown) · discussion tracker of open
+  questions · every Podium proposal vs IR selection audited · stage latency measured end to end
+```
+
+- **Real-time transport:** native WebSockets from FastAPI (`/ws/live/{session_id}?role=ir|exec`). Single
+  instance for the demo (session state in memory, persisted to PostgreSQL). Scale-out path (not deployed):
+  Azure Managed Redis pub/sub for multi-instance fan-out (§14).
+- **Events** (JSON, each with `session_id`, `seq`, `ts`): `session.state`, `transcript.partial`,
+  `transcript.final` (speaker, t_start, t_end, markers), `question.detected` (question_id, text, parts[],
+  follow_up_of), `candidates.updated` (per part), `selection.made` (actor, role, action, block_id, source
+  `podium|ir`), `exec.display` (block_id — the exec view then fetches the approved block), `reminder.triggered`,
+  `tracker.updated`, `latency.sample`.
+- **Gate:** default `ir` — the executive view shows a block only after IR confirms or overrides. Optional
+  `exec` gate lets the executive accept a proposal on the iPad. There is no automatic push of unconfirmed text.
+- **Latency stages:** `asr_final_ms` (speech end → final transcript), `question_end_ms`, retrieval stages
+  (§3.4), `candidates_emit_ms`, `ir_action_ms` (human, reported separately), `exec_render_ms` (client ack).
+  Target: p95 question-end → first candidate ≤ 2.5 s.
+- **Scripted mode** replays `data/live_simulation_script.json` with its timing offsets (speed ×1/×2), emitting
+  partial and final transcripts per segment, so demos and tests are deterministic.
+
+### 3.8 Evaluation
+
+Admin page + CLI (`python -m app.eval --suite retrieval|grading|live|all --retriever search|pgvector|both`):
+
+| Suite | Data | Metrics |
+|---|---|---|
+| Retrieval | `eval_set.jsonl` | top-1 / top-3 (in-scope), abstain precision, redirect recall, synonym recall, follow-up accuracy, multi-part coverage (all parts matched), per-stage p50/p95 |
+| Grading | `practice_answers.jsonl` | precision/recall for `missing` and `incorrect`, false-incorrect rate on correct paraphrases, wrong-figure detection |
+| Live | `live_simulation_script.json` | question detection precision/recall, sub-question match, reminder trigger recall, p50/p95 question-end → candidate |
+| A/B | retrieval suite on both retrievers | side-by-side table and per-item diffs |
+
+Results are stored (`eval_run`, `eval_result`). Where useful, use the Foundry project (`azure-ai-projects`
+2.x, `FOUNDRY_PROJECT_ENDPOINT`) for tracing and evaluation runs; local results remain the source of truth.
+
+### 3.9 Offline mock mode (`MOCK_AZURE=true`)
+
+Every adapter is a Protocol with a mock: DI (reads `data/collateral_layout.json`), embeddings (deterministic
+hashed bag-of-words vectors), search (lexical BM25 + `synonyms.json` expansion), store (in-memory, or a local
+PostgreSQL if `PGHOST` is set), picker (top candidate, calibrated score), splitter (heuristics), grader
+(keyword/synonym overlap + the same deterministic figure check), transcription (script text / typed text),
+**fake voice coach** (text-driven persona that asks questions from the bank and returns grader output;
+optional browser `speechSynthesis` for audio), and the **scripted live session**. Page images are rendered
+locally with pypdfium2. Identity: `AUTH_MODE=mock` with a role switcher (`MOCK_ROLE`), disabled when
+`MOCK_AZURE=false`.
+
+### 3.10 Identity and roles
+
+- App Service **Easy Auth** with Entra ID (`entra_auth_client_id`); unauthenticated requests redirect to sign-in.
+- App roles on the app registration: `Executive`, `IR`, `Admin` (created by a human; see `HANDS_ON_LAB.md`).
+- The app reads `X-MS-CLIENT-PRINCIPAL` (base64 JSON), extracts `roles`, and enforces authorization **server
+  side** on every route and WebSocket; the UI only hides what the API already forbids.
+
+| Capability | Executive | IR | Admin |
+|---|---|---|---|
+| Ask, Flash cards, Rehearsal | ✓ | ✓ | ✓ |
+| Viewer (redacted pages) | ✓ | ✓ | ✓ |
+| Internal-only text, full page images, PDF download | — | ✓ | ✓ |
+| Live: executive view | ✓ | ✓ | ✓ |
+| Live: IR console (confirm/override), audit | — | ✓ | ✓ |
+| Ingest, seed, evaluation, diagnostics | — | — | ✓ |
+
+### 3.11 Speech with Entra auth on a private, custom-domain resource (optional diarization)
+
+When `SPEECH_DIARIZATION_ENABLED=true`, use the Speech SDK's conversation transcription with the Foundry
+resource's custom-domain endpoint (`FOUNDRY_ACCOUNT_ENDPOINT`). Prefer the SDK's token-credential
+constructor if supported; otherwise use the documented Entra token format
+`aad#{SPEECH_RESOURCE_ID}#{access_token}` (scope `https://cognitiveservices.azure.com/.default`) and refresh
+before expiry. Never use region-only endpoints (they bypass the private endpoint). Phrase list: executive and
+analyst names, section names, synonym terms.
 
 ---
 
@@ -155,117 +347,175 @@ Never use region-only endpoints (they bypass the private endpoint).
 
 ```
 .
-├── SQUAD_BOOTSTRAP.md          # this file
-├── KICKOFF_PROMPT.md
-├── HANDS_ON_LAB.md             # demo lab (keep in sync with the app)
-├── README.md
+├── SQUAD_BOOTSTRAP.md  KICKOFF_PROMPT.md  HANDS_ON_LAB.md  README.md
+├── .github/copilot-instructions.md   # guardrails summary (Squad and Copilot coding agent)
+├── .github/mcp.json                 # shared MCP servers for the squad (§12)
+├── .gitignore  .npmrc.example
 ├── data/                       # synthetic data (read-only for agents unless asked)
-├── infra/                      # Terraform — written by the squad (see §9)
-├── scripts/                    # preflight.sh (provided); package-app.sh, run-local.sh, run-eval.sh (squad)
+├── infra/                      # Terraform — written by the squad (§9)
+├── scripts/                    # preflight.sh, generate_synthetic_data.py (provided);
+│                               # run-local.sh, run-eval.sh, package-app.sh (squad)
 ├── app/
-│   ├── main.py                 # FastAPI app object `app` (startup cmd: uvicorn app.main:app)
-│   ├── config.py               # pydantic-settings; reads env vars in §8
-│   ├── pipeline/               # normalise.py, rules.py, retrieve.py, classify.py, matcher.py
-│   ├── adapters/               # azure + mock implementations behind Protocols
-│   │   ├── search_azure.py / search_mock.py
-│   │   ├── store_sql.py / store_memory.py
-│   │   ├── llm_foundry.py / llm_mock.py
-│   │   ├── speech_azure.py
-│   │   └── transport_signalr.py / transport_ws.py / transport_memory.py
-│   ├── seed.py                 # idempotent: create SQL schema + Search index, load data/
-│   ├── eval.py                 # runs eval_set.jsonl, returns metrics
-│   ├── diag.py                 # /api/diag/network: DNS -> private IP proof
-│   └── static/                 # index.html, practice.html, exec.html, ir.html, admin.html, css, js, vendor/
+│   ├── main.py                 # FastAPI `app` (startup: uvicorn app.main:app)
+│   ├── config.py               # pydantic-settings; env vars in §8
+│   ├── auth.py                 # Easy Auth principal parsing, role checks, mock auth
+│   ├── ingest/                 # pdf_store.py, layout.py, chunker.py, redact.py, render.py, keypoints.py
+│   ├── retrieval/              # normalise.py, rules.py, split.py, retriever_search.py, retriever_pgvector.py, picker.py, core.py
+│   ├── practice/               # ask.py, flashcards.py, grader.py, figures.py, coach.py
+│   ├── rehearsal/              # session.py, voice_realtime.py, voice_gptlive.py, voice_mock.py, tools.py
+│   ├── live/                   # session.py, script_player.py, transcribe.py, diarize.py, segmenter.py, reminders.py, tracker.py, ws.py
+│   ├── adapters/               # Protocols + azure and mock implementations (llm, embed, di, search, store, speech)
+│   ├── eval/                   # retrieval.py, grading.py, live.py, ab.py, __main__.py
+│   ├── diag.py                 # /api/diag/network: DNS → private IP proof
+│   └── static/                 # *.html, css/, js/ (vanilla), audio-worklet.js — no vendor/ from npm
 ├── tests/                      # pytest; all run with MOCK_AZURE=true
-└── requirements.txt
+├── Dockerfile                  # containerisable (production path), not used by the App Service demo deploy
+├── requirements.txt            # exact pins; requirements-dev.txt (pytest, ruff)
+└── .env.example
 ```
 
 ---
 
 ## 5. Tech stack
 
-- Python 3.12, FastAPI, Uvicorn (single process — live session state is in memory for the POC).
-- `azure-identity`, `openai` (OpenAI v1 client against the Foundry resource's `/openai/v1/` endpoint with an
-  Entra bearer-token provider), `azure-ai-projects` 2.x (project endpoint; evaluations/tracing only),
-  `azure-search-documents`,
-  `mssql-python` (Entra `ActiveDirectoryDefault`/MSI; fall back to `pyodbc` + ODBC Driver 18 if needed),
-  `azure-cognitiveservices-speech`, `httpx`, `azure-monitor-opentelemetry`, `pydantic-settings`.
-- Front end: plain HTML/CSS/vanilla JS, **no build step**. iPad-first: large type, high contrast,
-  44 px touch targets, landscape layout, works in Safari. Dark navy + Microsoft-blue palette
-  (`#0B1F3A`, `#0078D4`, accent `#50E6FF`).
-- Tests: `pytest`, `httpx` test client. Lint: `ruff`.
-- Pin exact versions in `requirements.txt`; verify each package's current API before coding.
+- Python 3.12, FastAPI, Uvicorn with `websockets` (single process).
+- `azure-identity`, `openai` (v1 client against the Foundry resource's `/openai/v1/` endpoint with an Entra
+  bearer-token provider; realtime via the SDK's realtime client or `websockets` — verify current API),
+  `azure-ai-projects` 2.x (project endpoint; evaluation/tracing), `azure-ai-documentintelligence`,
+  `azure-search-documents`, `psycopg` 3 + `psycopg-pool` + `pgvector`, `pypdfium2`, `Pillow`,
+  `azure-cognitiveservices-speech` (optional diarization), `httpx`, `python-multipart`,
+  `azure-monitor-opentelemetry`, `pydantic-settings`. Dev: `pytest`, `ruff`.
+- **Pin exact versions** (`==`) in `requirements.txt`, resolvable from `<approved-python-index-url>`;
+  verify each package's current API before coding. No package that requires Node.js at build or runtime.
+- Front end: plain HTML/CSS/vanilla JS, ES modules served as static files, **no build step, no npm, no CDN**.
+  iPad-first: large type, high contrast, 44 px touch targets, landscape, Safari. Palette: navy `#0B1F3A`,
+  Microsoft blue `#0078D4`, accent `#50E6FF`. Audio capture via `AudioWorklet` (hand-written).
+  Charts on the evaluation page with inline SVG.
+- Container: `Dockerfile` based on `<approved-container-registry>/python:3.12-slim` (placeholder),
+  `PIP_INDEX_URL` build arg, non-root user, `uvicorn app.main:app --host 0.0.0.0 --port 8000`.
 
 ---
 
 ## 6. Data model
 
-**Azure SQL (authoritative)**
+**PostgreSQL (authoritative)** — Azure Database for PostgreSQL Flexible Server, `CREATE EXTENSION vector`.
 
 | Table | Key columns |
 |---|---|
-| `executive` | `id`, `name`, `title` |
-| `focus_question` | `id`, `type` (standard/redirect), `topic`, `segment`, `owner_executive_id`, `canonical_question`, `approved_answer`, `key_points_json`, `disclosure_status`, `version`, `approved_by`, `approved_on` |
-| `question_variant` | `variant_id`, `focus_question_id`, `text`, `source` |
-| `ir_rule` | `id`, `name`, `action`, `redirect_to`, `priority`, `keywords_json` |
-| `match_log` | `id`, `ts`, `mode`, `session_id`, `question`, `result_id`, `abstained`, `rule_id`, `confidence`, `timings_json` |
-| `override_log` | `id`, `ts`, `session_id`, `actor`, `from_id`, `to_id`, `action` (confirm/override/clear) |
+| `document` | `id`, `title`, `filename`, `sha256`, `page_count`, `pdf_bytes` (bytea), `version`, `ingested_at`, `di_model`, `internal_detection` (`style`/`marker`) |
+| `page_image` | `document_id`, `page_number`, `variant` (`full`/`redacted`), `width_in`, `height_in`, `dpi`, `png` (bytea) |
+| `block` | `id` (e.g. `FQ-003`, `FQ-003-P1`, `PM-CFO`), `document_id`, `parent_id`, `kind` (`focus_question`/`if_pressed`/`redirect`/`placemat`), `section`, `topic`, `executive_id`, `speaker`, `question`, `trigger`, `answer_bullets` (jsonb), `pages` (int[]), `regions` (jsonb: page + polygon), `placemat_ref`, `links` (jsonb), `content_hash`, `version`, `approved_by`, `approved_on` |
+| `block_internal` | `id`, `block_id`, `text`, `page`, `polygon` — IR/Admin only; never indexed, embedded or prompted |
+| `key_point` | `id` (`FQ-003-KP1`), `block_id`, `text`, `figures` (jsonb), `required`, `source` (`model`/`reference`), `reviewed_by` |
+| `question_variant` | `variant_id`, `focus_question_id`, `block_id`, `text`, `source` |
+| `retrieval_doc` | `id`, `doc_type` (`block`/`variant`), `block_id`, `text`, `tsv` (tsvector), `embedding` vector(`EMBEDDING_DIMENSIONS`) with HNSW cosine index — the pgvector retriever |
+| `ir_rule`, `reminder`, `executive`, `analyst_persona`, `synonym_group` | loaded from `data/` |
+| `match_log` | `id`, `ts`, `mode` (`ask`/`flashcard`/`rehearsal`/`live`/`eval`), `session_id`, `question`, `sub_index`, `retriever`, `result_block_id`, `abstained`, `rule_id`, `confidence`, `candidates` (jsonb), `timings` (jsonb) |
+| `practice_attempt` | `id`, `ts`, `user_oid`, `block_id`, `input_mode`, `answer_text`, `verdicts` (jsonb), `score`, `coaching` (jsonb) |
+| `rehearsal_session` / `rehearsal_turn` | persona, provider, transcript, block_id, scorecard |
+| `live_session` / `live_event` | session metadata; every emitted event (for replay and latency analysis) |
+| `selection_audit` | `id`, `ts`, `session_id`, `question_id`, `part`, `proposed_block_id`, `proposed_confidence`, `selected_block_id`, `action` (`confirm`/`override`/`clear`/`offline`), `actor_oid`, `actor_role`, `latency_ms` |
+| `eval_run` / `eval_result` | suite, retriever, config snapshot, metrics (jsonb); per-item results |
 
-**Azure AI Search index `focus-questions`** (one document per variant)
+**Azure AI Search index `podium-collateral`** (`SEARCH_INDEX`) — one document per block and per variant.
 
 | Field | Type | Notes |
 |---|---|---|
-| `id` | string key | variant_id |
-| `focus_question_id` | string, filterable, facetable | |
-| `text` | string, searchable (en.microsoft) | variant phrasing |
-| `topic`, `segment` | string, searchable, filterable | |
-| `type` | string, filterable | standard / redirect |
-| `text_vector` | Collection(Single), dims = `EMBEDDING_DIMENSIONS`, HNSW | pushed by the app |
+| `id` | string key | block ID or variant ID |
+| `doc_type` | string, filterable | `block` / `variant` |
+| `block_id`, `parent_id` | string, filterable | aggregation key; children carry the parent |
+| `kind`, `section`, `executive_id` | string, filterable, facetable | placemats are not indexed |
+| `topic` | string, searchable | |
+| `text` | string, searchable (`en.microsoft`), **synonym map `podium-synonyms`** | question/variant phrasing, trigger, redacted answer bullets |
+| `pages` | Collection(Int32) | |
+| `text_vector` | Collection(Single), dims = `EMBEDDING_DIMENSIONS` (1536), HNSW | pushed by the app (no integrated vectorizer, no indexer) |
 
-Semantic configuration: title = `topic`, content = `text`. **Never** store `approved_answer` in Search.
+Semantic configuration `podium-semantic`: title = `topic`, content = `text`, keywords = `section`. Synonym map
+from `data/synonyms.json` (Solr format). Internal text is never sent to Search. Display text always comes from
+PostgreSQL.
 
 ---
 
 ## 7. API contract
 
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/healthz` | Liveness (no dependencies) |
-| GET | `/readyz` | Checks Search, SQL, Foundry, SignalR; returns per-dependency status + latency |
-| GET | `/api/diag/network` | For each dependency host: resolved IPs + `private: true/false` |
-| POST | `/api/admin/seed` | Idempotent schema + index + data load (also runs on startup if `SEED_ON_STARTUP=true` and index is empty) |
-| GET | `/api/focus-questions` | List (id, topic, owner, type) |
-| POST | `/api/practice/ask` | `{question, executive_id?}` → `MatchResult` |
-| GET | `/api/live/negotiate` | SignalR client URL + access token (or WS URL) for `session_id` + role |
-| POST | `/api/live/sessions` | Create session `{mode: "simulation"|"microphone", script_id?, gate: "ir"|"auto"}` |
-| POST | `/api/live/sessions/{id}/start` / `stop` | Control simulation |
-| POST | `/api/live/sessions/{id}/pin` | IR confirm/override `{focus_question_id, action}` |
-| WS | `/ws/audio?session_id=` | Microphone PCM stream |
-| WS | `/ws/live?session_id=&role=` | Fallback transport |
-| POST | `/api/eval/run` | Runs `eval_set.jsonl`; returns metrics + per-item results |
+| Method | Path | Role | Purpose |
+|---|---|---|---|
+| GET | `/healthz` | any | Liveness (no dependencies) |
+| GET | `/readyz` | any | Search, PostgreSQL, Foundry (chat, embeddings, DI), voice deployments; per-dependency status + latency |
+| GET | `/api/me` | any | Name, object ID, roles |
+| GET | `/api/diag/network` | Admin | For each dependency host: resolved IPs + `private: true/false` |
+| POST | `/api/admin/ingest` | Admin | Ingest `COLLATERAL_PDF` (idempotent by sha256); returns block counts, internal spans, detection method |
+| POST | `/api/admin/seed` | Admin | Load rules, reminders, personas, executives, variants, synonym map; build/refresh index and pgvector table (idempotent) |
+| GET | `/api/documents` · `/api/documents/{id}/pages/{n}.png` | any (variant by role) | Page images (`redacted` for Executive) |
+| GET | `/api/documents/{id}/pdf` | IR, Admin | Original PDF |
+| GET | `/api/blocks/{id}` | any | Approved block (+ `internal_notes` only for IR/Admin), regions, placemat link |
+| GET | `/api/blocks?section=&executive_id=&kind=` | any | List |
+| POST | `/api/practice/ask` | any | `{question, context_block_id?, retriever?}` → `AskResult` |
+| POST | `/api/practice/transcribe` | any | Audio clip (webm/mp4/wav) → `{text}` |
+| GET | `/api/flashcards/next?section=&executive_id=&strategy=` | any | Next card (block ID, question) |
+| POST | `/api/flashcards/{block_id}/grade` | any | `{answer_text, input_mode}` → `Scorecard` |
+| POST | `/api/rehearsal/sessions` | any | `{persona_id, sections[], provider?}` → session |
+| WS | `/ws/rehearsal/{session_id}` | owner | Audio frames + control ↔ transcripts, persona audio, `figures.panel`, `scorecard` |
+| POST | `/api/live/sessions` | IR, Admin | `{source: "script"|"microphone", script_id?, speed?, gate: "ir"|"exec"}` |
+| POST | `/api/live/sessions/{id}/start` · `/stop` | IR, Admin | Control |
+| POST | `/api/live/sessions/{id}/select` | IR, Admin (Executive when gate=`exec`) | `{question_id, part, block_id|null, action}` |
+| GET | `/api/live/sessions/{id}/tracker` · `/audit` | IR, Admin | Open questions; selection audit |
+| WS | `/ws/live/{session_id}?role=ir|exec` | IR/Admin; Executive for `exec` | Live events |
+| WS | `/ws/live/{session_id}/audio` | IR, Admin | Microphone PCM16 frames |
+| POST | `/api/eval/run` | Admin | `{suite, retriever}` → run ID; `GET /api/eval/runs`, `/api/eval/runs/{id}` |
 
-`MatchResult`:
+`AskResult`:
 ```json
 {
-  "question": "...",
-  "abstained": false,
-  "deterministic": false,
-  "rule_id": null,
-  "match": {"focus_question_id": "FQ-003", "topic": "...", "owner": "Elena Ortiz",
-            "approved_answer": "...", "key_points": ["..."], "confidence": 0.91,
-            "rationale": "short model rationale (never shown as an answer)"},
-  "alternatives": [{"focus_question_id": "FQ-005", "topic": "...", "score": 0.62}],
-  "timings": {"rules_ms": 1, "embed_ms": 80, "search_ms": 120, "llm_ms": 650, "sql_ms": 15, "total_ms": 880}
+  "question": "...", "retriever": "search", "abstained": false,
+  "parts": [{
+    "text": "...", "deterministic": false, "rule_id": null, "abstained": false,
+    "match": {"block_id": "FQ-003", "kind": "focus_question", "topic": "...", "speaker": "Elena Ortiz (President, Health Benefits)",
+              "question": "...", "approved_answer": ["..."], "if_pressed": [{"block_id": "FQ-003-P1", "trigger": "..."}],
+              "pages": [19, 20], "regions": [{"page": 19, "polygon": [0.92, 1.1, 10.1, 1.1, 10.1, 3.2, 0.92, 3.2]}],
+              "placemat_ref": "PM-HB", "confidence": 0.91},
+    "alternatives": [{"block_id": "FQ-005", "topic": "...", "score": 0.62}],
+    "timings": {"rules_ms": 1, "split_ms": 0, "embed_ms": 80, "search_ms": 120, "pick_ms": 650, "pg_ms": 15, "total_ms": 870}
+  }]
 }
 ```
 
+`Scorecard`:
+```json
+{"block_id": "FQ-003", "score": 0.75, "points": [
+  {"key_point_id": "FQ-003-KP1", "text": "...", "required": true, "verdict": "incorrect",
+   "evidence_quote": "came in at 88.6%", "figure_check": {"expected": ["88.9%"], "found": ["88.6%"], "result": "mismatch"},
+   "page": 19}],
+ "coaching": [{"tip": "...", "cites": [{"block_id": "FQ-003", "page": 19}], "generated": true}]}
+```
+
+---
+
 ## 8. Configuration (env vars — set on App Service by the squad's Terraform)
 
-`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `FOUNDRY_ACCOUNT_ENDPOINT`, `AZURE_OPENAI_ENDPOINT`,
-`FOUNDRY_PROJECT_ENDPOINT`, `CHAT_DEPLOYMENT`, `EMBEDDING_DEPLOYMENT`, `EMBEDDING_DIMENSIONS`,
-`SPEECH_REGION`, `SPEECH_RESOURCE_ID`, `SEARCH_ENDPOINT`, `SEARCH_INDEX`, `SQL_SERVER`, `SQL_DATABASE`,
-`LIVE_TRANSPORT`, `SIGNALR_ENDPOINT`, `SIGNALR_HUB`, `SEED_ON_STARTUP`, `MATCH_CONFIDENCE_THRESHOLD`,
-`MOCK_AZURE`, `APPLICATIONINSIGHTS_CONNECTION_STRING`, `OTEL_SERVICE_NAME`.
+| Variable | Default / example | Notes |
+|---|---|---|
+| `AZURE_TENANT_ID` | — | Managed identity uses the system-assigned identity (no `AZURE_CLIENT_ID`) |
+| `FOUNDRY_ACCOUNT_ENDPOINT` | `https://<resource>.cognitiveservices.azure.com/` | DI, Speech |
+| `AZURE_OPENAI_ENDPOINT` | `https://<resource>.openai.azure.com/openai/v1/` | Models, realtime, gpt-live |
+| `FOUNDRY_PROJECT_ENDPOINT` | `https://<resource>.services.ai.azure.com/api/projects/<project>` | Evaluation/tracing |
+| `CHAT_DEPLOYMENT` | `gpt-5.6-luna` | Picker, splitter, grader, coach, key points |
+| `EMBEDDING_DEPLOYMENT` / `EMBEDDING_DIMENSIONS` | `text-embedding-3-small` / `1536` | |
+| `VOICE_DEPLOYMENT` | from `voice_model` | Realtime voice (verify name at build time) |
+| `TRANSCRIBE_DEPLOYMENT` | from `transcribe_model` | Live + practice transcription (verify at build time) |
+| `GPT_LIVE_DEPLOYMENT` | `gpt-live-1` or empty | Set only when `enable_gpt_live = true` |
+| `VOICE_PROVIDER` | `realtime` | `realtime` \| `gpt-live` |
+| `SPEECH_DIARIZATION_ENABLED` / `SPEECH_RESOURCE_ID` | `false` / resource ID | Optional diarization (§3.11) |
+| `SEARCH_ENDPOINT` / `SEARCH_INDEX` / `SEARCH_SYNONYM_MAP` | — / `podium-collateral` / `podium-synonyms` | |
+| `PGHOST` / `PGDATABASE` / `PGUSER` / `PGPORT` / `PGSSLMODE` | `<server>.postgres.database.azure.com` / `podium` / app name / `5432` / `require` | Entra token as password (scope `https://ossrdbms-aad.database.windows.net/.default`), refreshed per new connection |
+| `RETRIEVER` | `search` | `search` \| `pgvector` |
+| `MATCH_CONFIDENCE_THRESHOLD` / `CANDIDATE_TOP_K` | `0.70` / `5` | |
+| `COLLATERAL_PDF` / `INGEST_ON_STARTUP` / `PAGE_IMAGE_DPI` | `data/focus_questions.pdf` / `false` / `110` | |
+| `AUTH_MODE` / `MOCK_ROLE` | `easyauth` / — | `mock` only with `MOCK_AZURE=true` |
+| `MOCK_AZURE` | `false` (App Service), `true` (`.env.example`) | |
+| `APPLICATIONINSIGHTS_CONNECTION_STRING` / `OTEL_SERVICE_NAME` | — / `podium` | |
+| `SCM_DO_BUILD_DURING_DEPLOYMENT` / `PIP_INDEX_URL` | `true` / `<approved-python-index-url>` | Build-time install from the approved index |
+
 Provide `.env.example` for local mock mode. Never commit `.env`.
 
 ---
@@ -280,14 +530,14 @@ variable and output names listed here, so keep them.
 
 - Terraform ≥ 1.9. `hashicorp/azurerm` at a current release that includes `azurerm_cognitive_account_project`
   (check the registry for the latest stable major before pinning); `Azure/azapi` only for settings azurerm
-  cannot express; `hashicorp/random` for a name suffix.
-- **Local state** by default (`.gitignore` state, `.terraform/`, `*.tfvars`). Document options that respect
-  the storage policy: a storage backend reached over a private endpoint from inside the network, or
-  HCP Terraform. Never create a storage account for state.
-- Files: `providers.tf`, `variables.tf`, `main.tf`, `network.tf`, `ai.tf`, `data.tf`, `app.tf`, `rbac.tf`,
-  `outputs.tf`, `terraform.tfvars.example`, `README.md`.
-- Names: `<name_prefix>-<environment>-<suffix>` (lowercase; respect each service's length rules). Every
-  resource gets `tags`.
+  cannot express; `hashicorp/random` for a name suffix. Providers come from the registry/mirror your org allows.
+- **Local state** by default (`.gitignore` covers state, `.terraform/`, `*.tfvars`). Document options that respect
+  the storage policy: a storage backend reached over a private endpoint from inside the network, or HCP
+  Terraform / the platform team's state service. Never create a storage account for state.
+- Files: `providers.tf`, `variables.tf`, `main.tf`, `network.tf`, `ai.tf`, `search.tf`, `postgres.tf`, `app.tf`,
+  `rbac.tf`, `monitoring.tf`, `outputs.tf`, `terraform.tfvars.example`, `README.md`.
+- Names: `<name_prefix>-<environment>-<suffix>` (lowercase; respect each service's length rules); default
+  `name_prefix = "podium"`. Every resource gets `tags`.
 
 ### 9.2 Resources and required posture
 
@@ -295,66 +545,113 @@ variable and output names listed here, so keep them.
 |---|---|
 | Resource group | One per deployment |
 | **Foundry resource** | `azurerm_cognitive_account`: kind `AIServices`, SKU `S0`, `project_management_enabled = true`, `custom_subdomain_name`, system-assigned identity, `public_network_access_enabled = false`, `local_auth_enabled = false`, network ACL default `Deny` |
-| **Foundry project** | `azurerm_cognitive_account_project` under the Foundry resource (display name "Podium earnings Q&A"). **No hub**, no `azurerm_ai_foundry*`, no `Microsoft.MachineLearningServices/*` |
-| Model deployments | `azurerm_cognitive_deployment` on the Foundry resource: chat `gpt-5.6-luna` (version `2026-07-09`) and embeddings `text-embedding-3-small` (version `1`), SKU `GlobalStandard`; model name/version/capacity are variables; create them **sequentially** (`depends_on`), the service rejects concurrent deployment writes |
-| Azure AI Search | Basic SKU, semantic ranker `free`, `public_network_access_enabled = false`, `local_authentication_enabled = false` (Entra only) |
-| Azure SQL | Logical server with **Entra-only** auth and public access disabled; the app's user-assigned identity is the Entra admin (so the app creates its own schema); database S0 |
-| Azure SignalR (`enable_live_mode`) | Standard_S1, **Serverless** mode, local auth disabled; network ACL: private endpoint allows server connections, REST and client; public endpoint allows **client connections only** when `signalr_allow_public_client_connections = true` (browser clients), otherwise deny all |
-| Key Vault (`enable_key_vault`) | RBAC authorization, purge protection, 7-day soft-delete, public access disabled (reserved for production; the POC is keyless) |
-| App Service | Linux plan (default B2), Python 3.12, startup `uvicorn app.main:app --host 0.0.0.0 --port 8000`, HTTPS only, WebSockets on, FTP/basic-auth publishing off, user-assigned identity, regional VNet integration, `vnet_route_all_enabled = var.route_all_outbound_through_vnet` (default `false` so the build can reach PyPI without a NAT gateway), inbound IP allow-list from `allowed_ip_cidrs`, optional Entra sign-in (Easy Auth) when `entra_auth_client_id` is set, all §8 env vars set |
-| Network | VNet with three subnets — `snet-app` (delegated to `Microsoft.Web/serverFarms`), `snet-private-endpoints`, `snet-ops` (reserved for an optional jumpbox) — plus an NSG; or bring your own via `existing_vnet_id` |
-| Private endpoints | Foundry resource (`account`), Search (`searchService`), SQL (`sqlServer`), Key Vault (`vault`), SignalR (`signalr`) |
-| Private DNS zones | `privatelink.cognitiveservices.azure.com`, `privatelink.openai.azure.com`, `privatelink.services.ai.azure.com` (all three on the Foundry endpoint), `privatelink.search.windows.net`, `privatelink.database.windows.net`, `privatelink.vaultcore.azure.net`, `privatelink.service.signalr.net` — created and linked unless `create_private_dns_zones = false`, then use `existing_private_dns_zone_ids` |
+| **Foundry project** | `azurerm_cognitive_account_project` under the Foundry resource (display name "Podium earnings Q&A"). **No hub**, no azurerm Foundry hub/project resources, no `Microsoft.MachineLearningServices/*` |
+| Model deployments | `azurerm_cognitive_deployment` on the Foundry resource, created **sequentially** (`depends_on` chain — the service rejects concurrent deployment writes): chat `gpt-5.6-luna` (`2026-07-09`); embeddings `text-embedding-3-small` (`1`); realtime voice (`voice_model`; verify current gpt-realtime name/version at build time); transcription (`transcribe_model`; verify at build time); optional `gpt-live-1` (`2026-09-10`) when `enable_gpt_live = true`. Name, version, SKU (default `GlobalStandard`) and capacity are variables |
+| Azure AI Search | Basic or Standard (`search_sku`), semantic ranker enabled, `public_network_access_enabled = false`, `local_authentication_enabled = false` (Entra only), system-assigned identity. No indexers, no shared private links needed (the app pushes documents and vectors) |
+| PostgreSQL Flexible Server | `postgres_version` (default `16`), `postgres_sku`; **Entra-only auth** (`active_directory_auth_enabled = true`, `password_auth_enabled = false`); `public_network_access_enabled = false` + private endpoint (`postgresqlServer`); server parameter `azure.extensions` allow-list includes `VECTOR`; database `podium`; the **app's system-assigned identity is an Entra administrator** (`principal_type = ServicePrincipal`, name = app name) so the app creates its own schema |
+| App Service | Linux plan (`app_service_sku`, default `B2`), Python `python_version` (3.12), startup `uvicorn app.main:app --host 0.0.0.0 --port 8000`, HTTPS only, **WebSockets on**, always-on, FTP/basic-auth publishing off, **system-assigned identity**, regional VNet integration, `vnet_route_all_enabled = var.route_all_outbound_through_vnet`, **Easy Auth** (auth v2) with Entra ID using `entra_auth_client_id` (require authentication, redirect to login; no client secret in Terraform — see 9.6), optional inbound IP allow-list from `allowed_ip_cidrs`, all §8 env vars set |
+| Key Vault (`enable_key_vault`) | RBAC authorization, purge protection, 7-day soft-delete, public access disabled, private endpoint. Off by default (the design is keyless) |
+| Network | VNet (`vnet_address_space`) with `snet-app` (delegated to `Microsoft.Web/serverFarms`) and `snet-private-endpoints` (`subnet_cidrs`), NSGs; or bring your own via `existing_vnet_id` |
+| Private endpoints | Foundry resource (`account`), Search (`searchService`), PostgreSQL (`postgresqlServer`), Key Vault (`vault`, when enabled) |
+| Private DNS zones | `privatelink.cognitiveservices.azure.com`, `privatelink.openai.azure.com`, `privatelink.services.ai.azure.com` (all three on the Foundry endpoint), `privatelink.search.windows.net`, `privatelink.postgres.database.azure.com`, `privatelink.vaultcore.azure.net` — created and linked unless `create_private_dns_zones = false`, then use `existing_private_dns_zone_ids` |
 | Monitoring | Log Analytics workspace + workspace-based Application Insights |
-| Identity + RBAC | One user-assigned identity for the app. App roles: Foundry resource → `Cognitive Services OpenAI User`, `Cognitive Services Speech User`, `Foundry User` (formerly `Azure AI User` — use the role definition ID if the new name has not reached your tenant); Search → `Search Index Data Contributor`, `Search Service Contributor`; SignalR → `SignalR REST API Owner`; Key Vault → `Key Vault Secrets User`. Deployer: `Foundry User` on the resource, `Key Vault Administrator` |
+| Optional diarization | `enable_speech_diarization` sets `SPEECH_DIARIZATION_ENABLED` and `SPEECH_RESOURCE_ID` (Speech runs on the same Foundry resource) |
 
-**Zero storage accounts.** Nothing in `infra/` may create or require one.
+**Zero storage accounts. Zero hub resources. No relay or messaging service** — real time is native
+WebSockets on App Service.
+
+**RBAC (app system-assigned identity):** Foundry resource → `Cognitive Services OpenAI User` (models,
+realtime, transcription, gpt-live), `Cognitive Services User` (Document Intelligence, Speech), `Foundry User`
+(project; may appear as the older name `Azure AI User` — use the role definition ID if the new name has not
+reached your tenant); Search → `Search Index Data Contributor`, `Search Service Contributor` (index and synonym
+map management); PostgreSQL → Entra administrator (above); Key Vault → `Key Vault Secrets User` (when
+enabled). **Deployer:** `Foundry User` on the project; `Key Vault Administrator` when Key Vault is enabled.
 
 ### 9.3 Variables (keep these names)
 
-`subscription_id`, `location` (default `eastus2`), `name_prefix` (default `podium`), `environment` (default
-`demo`), `tags`, `vnet_address_space`, `subnet_cidrs`, `existing_vnet_id`, `create_private_dns_zones`,
-`existing_private_dns_zone_ids`, `route_all_outbound_through_vnet`, `allowed_ip_cidrs`,
-`entra_auth_client_id`, `app_service_sku`, `python_version`, `search_sku`, `sql_database_sku`,
-`enable_live_mode`, `signalr_allow_public_client_connections`, `enable_key_vault`, `chat_model`,
-`embedding_model` (objects: name, version, sku, capacity; embedding also `dimensions` = 1536).
+| Variable | Default | Notes |
+|---|---|---|
+| `subscription_id` | — | |
+| `location` | `eastus2` | Must offer every selected model (preflight checks) |
+| `name_prefix` | `podium` | |
+| `environment` | `demo` | |
+| `tags` | `{}` | Add tags your policy requires |
+| `vnet_address_space` | `["10.40.0.0/16"]` | |
+| `subnet_cidrs` | `{ app = "10.40.0.0/24", private_endpoints = "10.40.1.0/24" }` | |
+| `existing_vnet_id` | `null` | Bring your own VNet (subnets named as above) |
+| `create_private_dns_zones` | `true` | |
+| `existing_private_dns_zone_ids` | `{}` | Keys: `cognitiveservices`, `openai`, `services_ai`, `search`, `postgres`, `vault` |
+| `route_all_outbound_through_vnet` | `true` | Requires an egress path from `snet-app` for Entra sign-in metadata and the approved Python index (see 9.6) |
+| `allowed_ip_cidrs` | `[]` | Optional inbound allow-list in addition to Entra sign-in |
+| `entra_auth_client_id` | — | App registration with app roles Executive, IR, Admin |
+| `app_service_sku` | `B2` | |
+| `python_version` | `3.12` | |
+| `search_sku` | `basic` | `basic` or `standard` |
+| `postgres_sku` | `B_Standard_B2s` | `GP_Standard_D2ds_v5` for heavier demos |
+| `postgres_version` | `16` | |
+| `enable_key_vault` | `false` | |
+| `chat_model` | `{ name = "gpt-5.6-luna", version = "2026-07-09", sku = "GlobalStandard", capacity = 50 }` | |
+| `embedding_model` | `{ name = "text-embedding-3-small", version = "1", sku = "GlobalStandard", capacity = 50, dimensions = 1536 }` | |
+| `voice_model` | `{ name = "<verify gpt-realtime name>", version = "<verify>", sku = "GlobalStandard", capacity = 1 }` | Verify at build time |
+| `transcribe_model` | `{ name = "<verify transcription model>", version = "<verify>", sku = "GlobalStandard", capacity = 1 }` | Verify at build time |
+| `enable_gpt_live` | `false` | Deploys `gpt-live-1` (`2026-09-10`) |
+| `enable_speech_diarization` | `false` | |
 
 ### 9.4 Outputs (keep these names — the lab uses them)
 
 `resource_group`, `app_name`, `app_url`, `foundry_account`, `foundry_project`, `foundry_project_endpoint`,
-`search_service`, `sql_server_fqdn`, `signalr_hostname`, `private_endpoint_ips` (map: foundry, search, sql,
-keyvault, signalr), `storage_accounts_created` (always `0`), `deploy_command`.
+`search_service`, `postgres_fqdn`, `private_endpoint_ips` (map: `foundry`, `search`, `postgres`, and `keyvault`
+when enabled), `storage_accounts_created` (always `0`), `deploy_command`.
 
 ### 9.5 Definition of done for `infra/`
 
 1. `terraform fmt -check` and `terraform validate` pass.
-2. Static checks pass (add them to `scripts/preflight.sh` and CI):
-   `grep -RE --include="*.tf" "azurerm_storage_account|Microsoft.Storage/storageAccounts" infra/` → no hits;
-   `grep -RE --include="*.tf" "azurerm_ai_foundry|machine_learning_workspace|MachineLearningServices" infra/` → no hits.
+2. Static checks pass (also in `scripts/preflight.sh` and CI) — no hits for:
+   - storage: `grep -RIiE --include="*.tf" "azurerm_storage_account|Microsoft.Storage/storageAccounts" infra/`
+   - hubs: `grep -RIiE --include="*.tf" "azurerm_ai_foundry|machine_learning_workspace|MachineLearningServices" infra/`
+   - relay: `grep -RIiE --include="*.tf" "signalr|web_pubsub" infra/`
 3. Every data-plane service has public access disabled and key/local auth disabled.
-4. `infra/README.md` covers deploy, outputs, bring-your-own VNet/DNS, remote-state options, policy notes
-   (if a policy denies public SignalR, set `signalr_allow_public_client_connections = false` and use
-   `LIVE_TRANSPORT=websocket`), and destroy (Key Vault purge protection keeps the name for 7 days).
+4. `infra/README.md` covers deploy, outputs, bring-your-own VNet/DNS, remote-state options, egress (9.6),
+   policy notes and destroy (Key Vault purge protection keeps the name for 7 days when enabled).
 5. `scripts/package-app.sh` zips `app/`, `data/`, `requirements.txt` and runs Entra-authenticated
    `az webapp deploy --type zip` using the Terraform outputs (no storage account, no publishing credentials).
+   It is run by the human.
 6. The human's `terraform plan` shows no policy denials; any change to names, SKUs or network posture has a
    decision entry and human approval.
+
+### 9.6 Notes the Infra member must handle
+
+- **Egress with route-all:** new subnets may not have default outbound internet access. With
+  `route_all_outbound_through_vnet = true`, Easy Auth (Entra metadata) and build-time `pip install` from the
+  approved index need an egress path (landing-zone firewall or NAT gateway). Detect this in the plan review,
+  record a decision, and ask the human before adding any resource (e.g. a NAT gateway) not listed here; for a
+  quick demo the human may set the variable to `false` (private endpoint traffic still flows through the VNet).
+- **Easy Auth without secrets:** prefer an ID-token sign-in flow or a federated credential if supported; if a
+  client secret is unavoidable, it lives in Key Vault (`enable_key_vault = true`) via a Key Vault reference and is
+  created by the human, never in tfvars or state.
+- **Seeding runs inside the VNet.** Data planes are private, so ingestion and seeding run in the app: Admin
+  page buttons (`/api/admin/ingest`, `/api/admin/seed`) or SSH/Kudu on App Service
+  (`python -m app.ingest && python -m app.seed`). Never open public access to seed.
 
 ---
 
 ## 10. Milestones and acceptance criteria
 
+One PR per milestone, branch `squad/m<N>-<slug>`. **M2 runs in parallel with M0/M1.**
+
 | # | Milestone | Done when |
 |---|---|---|
-| M0 | Scaffold + mock mode | Repo layout, config, adapters with Protocols, `MOCK_AZURE=true` app starts, `/healthz`, CI-style `pytest` + `ruff` pass |
-| M1 | Practice mode | `/api/practice/ask` + `practice.html`; all 4 behaviours in `data/README.md` demonstrable in mock mode |
-| M2 | Infrastructure (Terraform) — *can run in parallel with M0/M1* | `infra/` meets every requirement in §9; `fmt`/`validate` clean; static checks pass (no storage accounts, no hub resources); `infra/README.md` and `scripts/package-app.sh` written; human runs `plan` + `apply` successfully |
-| M3 | Azure adapters + seed | Search/SQL/Foundry adapters, `seed.py` idempotent, `/readyz`, `/api/diag/network` shows private IPs when deployed |
-| M4 | Evaluation | `/api/eval/run` + admin page: top-1 accuracy, abstain precision, redirect recall, p50/p95 latency; meets targets in `data/README.md` on Azure |
-| M5 | Live mode | Simulation path end-to-end (IR console + exec view, confirm/override, audit log) over `signalr` and `websocket`; microphone path working in Chrome and Safari |
-| M6 | Polish + lab | Visual polish for iPad, `HANDS_ON_LAB.md` steps verified against the running app and the deployed infra, `scripts/run-local.sh`, `scripts/run-eval.sh`, README updated |
+| M0 | Scaffold + mock mode | Layout (§4); config; all adapters as Protocols with mocks; `MOCK_AZURE=true` app starts; `/healthz`; mock auth with role switcher; `pytest` + `ruff` pass; `scripts/run-local.sh`; `Dockerfile`; `requirements.txt` exact pins; no `package.json`/`node_modules`/CDN scripts |
+| M1 | Collateral ingestion + viewer | Mock DI from `collateral_layout.json`; chunker reproduces `focus_questions.json` (blocks, children, pages, internal notes, placemats); internal text detected by style and by marker fallback, redacted from index/prompts; page images (full + redacted) rendered with pypdfium2; viewer with highlight overlay; Executive role cannot see internal text (API test + image test) |
+| M2 | Infrastructure (Terraform) | `infra/` meets every requirement in §9; `fmt`/`validate` clean; static checks pass (no storage, no hub, no relay service); `infra/README.md` and `scripts/package-app.sh` written; **Security reviewer approves**; human runs `plan` + `apply` successfully |
+| M3 | Azure adapters + seed + Ask mode | DI, embeddings, chat picker/splitter, Search (index + synonym map + semantic config), PostgreSQL (Entra token auth, pgvector) adapters; ingest + seed idempotent from inside the VNet; `/readyz`; `/api/diag/network` shows private IPs; Ask UI with page highlight; exact, synonym, redirect, abstain and multi-part behaviours work on Azure |
+| M4 | Flash cards + answer grading | Card selection; voice (transcribe) and text answers; key points from ingestion; grader + deterministic figure check + false-incorrect guard; scorecard with page links and labelled AI coaching; grading targets in `data/README.md` met on Azure |
+| M5 | Rehearsal voice simulation | `VoiceSession` Protocol; `realtime` adapter (default) and `gpt-live` adapter (when deployed); server audio proxy (keyless); personas; `doc_search` + `grade_answer` tools; figures panel from PostgreSQL; fake voice coach in mock mode |
+| M6 | Live call assist | Scripted + microphone input; transcription with server VAD + reconnect; optional diarization; segmentation (question end, multi-part, nested follow-ups, crosstalk); IR console (confirm/override/clear/offline); executive iPad view over WebSocket; reminder cards; discussion tracker; selection audit; latency per stage; behaviours in `data/README.md` pass on the scripted sessions |
+| M7 | Evaluation + A/B retriever | `/api/eval/run`, CLI, admin dashboard (SVG charts); retrieval, grading and live suites; `search` vs `pgvector` comparison; results stored; Foundry project tracing/evaluation where useful; targets met |
+| M8 | iPad polish + lab + README | iPad Safari polish (landscape, touch targets, reconnect banners); `HANDS_ON_LAB.md` walked step by step against the deployed app and fixed; `scripts/run-eval.sh`; README updated |
 
-Each milestone = one PR with: summary, screenshots/GIF of UI changes, test results, eval results (M3+),
+Each PR includes: summary, screenshots/GIF of UI changes, test results, eval results (M3+), security notes,
 and an updated decisions log.
 
 ---
@@ -363,28 +660,103 @@ and an updated decisions log.
 
 | Role | Focus | Model (GitHub Copilot CLI) |
 |---|---|---|
-| Lead / Architect | Plan, contracts, reviews, decisions | Claude Opus 5.5 |
-| Backend | FastAPI, pipeline, Azure adapters, seed | Claude Sonnet 5.5 |
-| Frontend | iPad-first UI, live views, microphone capture | Claude Sonnet 5.5 |
+| Lead / Architect | Plan, contracts, reviews, decisions, cross-cutting design | Claude Opus 5.5 |
+| Backend | FastAPI, ingestion, retrieval core, grading, Azure adapters, **voice/realtime adapters and audio proxy** | Claude Sonnet 5.5 |
+| Frontend | iPad-first vanilla JS UI, viewer overlay, AudioWorklet capture, live views | Claude Sonnet 5.5 |
 | Infra | Authors all Terraform (§9), `infra/README.md`, `package-app.sh`; keeps preflight in sync | Claude Sonnet 5.5 |
-| Tester / Eval | pytest, eval harness, latency checks | GPT-5.3-Codex (cross-family second opinion) |
-| Security reviewer | Keyless, private, no storage, no hubs — guardrails 1–9; reviews every infra PR | Claude Opus 5.5 |
-| Scribe | Logs, decisions | Claude Haiku 5.5 |
+| Tester / Eval | pytest, evaluation harness, latency checks, labelled-data analysis | GPT-5.3-Codex (cross-family second opinion) |
+| Security reviewer | Guardrails 1–12; reviews every infra PR and every change touching auth, redaction or audio | Claude Opus 5.5 |
+| Scribe | Logs, decisions, PR summaries | Claude Haiku 5.5 |
 
-Keep the team small (5–7). Do not use preview/evaluation models for this work.
+Alternative for hard debugging: **GPT-6.2 Sol**. Keep the team small (5–7). Do not use preview/evaluation
+models for this work. `squad-config/config.example.json` mirrors this table.
 
 ---
 
-## 12. Working agreements
+## 12. MCP servers for the squad (developer tooling)
 
-- Small PRs, one milestone each; branch `squad/m<N>-<slug>`.
-- Tests first for the pipeline (rules, aggregation, threshold/abstain, JSON-schema parsing).
-- Every external call has a timeout, a retry with jitter (max 2), and emits an OpenTelemetry span.
-- Log questions and results to `match_log`; never log tokens or credentials.
-- Prefer boring, well-documented SDK calls; verify current SDK signatures before use.
+MCP servers give squad members current documentation and read-only visibility of the demo environment. They are
+**developer tooling only**: the Podium app never calls an MCP server, and nothing here changes guardrails 10–12.
+The shared configuration is committed at **`.github/mcp.json`**; Copilot CLI loads it when started inside the repo.
+
+### 12.1 Servers
+
+| Server (name in `.github/mcp.json`) | Used by | Use it for | Runs as | npm? |
+|---|---|---|---|---|
+| GitHub (built in) | All | Issues, PRs, branches, reviews for M0–M8 | Built into Copilot CLI; nothing to configure | No |
+| `mslearn` — Microsoft Learn | All, especially Lead, Backend, Infra | Current docs and code samples: Foundry resource + project (never hubs), AI Search (semantic, synonym maps), Document Intelligence, realtime/transcription models, App Service, private endpoints, PostgreSQL Entra auth | Remote HTTP (`https://learn.microsoft.com/api/mcp`) | No |
+| `azure-mcp` — Azure MCP Server | Lead, Backend, Infra, Tester | Read-only inspection of the deployed demo: resource groups, private endpoints, AI Search indexes, PostgreSQL, Key Vault, App Service, Foundry deployments, logs | Local, `dotnet dnx Azure.Mcp server start --read-only` | No (.NET) |
+| `terraform` — Terraform MCP Server | Infra, Security reviewer | Provider/resource docs and current versions for `azurerm`/`azapi` (Foundry `accounts/projects`, private endpoints, App Service, Search, PostgreSQL); module lookups | Local container `hashicorp/terraform-mcp-server` (or the pre-compiled binary) | No |
+| `playwright` — Playwright MCP *(optional, not in `.github/mcp.json`)* | Tester, Frontend | Driving the web app at iPad viewports (1024×1366, 1366×1024) for the M8 lab walk-through | `npx @playwright/mcp@<approved-version>` | **Yes** — add only if approved on `<approved-npm-registry-url>`; otherwise use pytest + Python Playwright |
+
+Not added on purpose: separate PostgreSQL/Redis/AI Search MCP servers (Azure MCP covers them read-only) and
+third-party documentation servers (Microsoft Learn + the Terraform registry cover this stack).
+
+### 12.2 Rules for agents
+1. **Docs before code.** Before using an Azure SDK call, realtime event name, Terraform resource or API version,
+   check it with `mslearn` (Azure) or `terraform` (providers). Record the source URL in the PR description.
+2. **Azure MCP is read-only.** It runs with `--read-only` and uses the developer's `az login`. Agents never use it
+   (or any tool) to create, change or delete Azure or Entra ID resources; guardrail 11 and §9 still apply —
+   humans deploy. Point it only at the demo subscription.
+3. **No secrets in MCP config.** `.github/mcp.json` contains no tokens. The Terraform MCP server runs against the
+   public registry only; do not add an HCP Terraform/Terraform Enterprise token.
+4. **Synthetic data only.** Never paste real collateral, credentials or customer data into an MCP tool call.
+5. If an MCP server is unavailable (policy, network, not installed), continue without it, say so in the PR, and
+   verify against Microsoft Learn or the Terraform registry in the browser instead.
+
+### 12.3 Setup (human, once per machine)
+Prerequisites: .NET 10 SDK (for `dotnet dnx`) and Docker (or the Terraform MCP binary), from your software catalog.
+```bash
+az login                                   # demo subscription only; Azure MCP uses this sign-in
+docker pull hashicorp/terraform-mcp-server # or mirror it into <approved-container-registry> and update .github/mcp.json
+cd podium-earnings-qa && copilot           # confirm folder trust when asked: project MCP servers load only in trusted folders
+```
+In the session, run `/mcp list` (all servers and status) and `/mcp show azure-mcp` (tools). From a terminal,
+`copilot mcp list` shows servers from user, workspace and plugin sources. In prompt mode (`copilot -p`),
+project servers load only if the folder is already trusted.
+
+**Pin versions once approved:** replace `Azure.Mcp` with `Azure.Mcp@<approved-azure-mcp-version>` and the image
+with `<approved-container-registry>/hashicorp/terraform-mcp-server:<approved-tag>` in `.github/mcp.json`.
+
+**Org policy:** if your organization sets an MCP registry and allowlist, only allowed servers run. If a server does
+not start, check the policy before troubleshooting anything else.
+
+**Optional Playwright (only if approved):**
+```bash
+copilot mcp add playwright -- npx @playwright/mcp@<approved-playwright-mcp-version>
+```
+This adds it to your user configuration (`~/.copilot/mcp-config.json`), not to the repo.
+
+**Coding-agent fallback:** `.github/mcp.json` is read by Copilot CLI. If you use the GitHub Copilot coding agent
+instead, configure `mslearn` (and optionally `terraform`) in the repository's Copilot coding agent MCP settings;
+do not give the coding agent Azure credentials.
+
+---
+
+## 13. Working agreements
+
+- Small PRs, one milestone each; tests first for the retrieval core (rules, split, aggregation, threshold/abstain,
+  JSON-schema parsing), redaction, figure normalisation and the grader guard.
+- Every external call has a timeout, a retry with jitter (max 2) and an OpenTelemetry span; WebSockets and
+  transcription reconnect with backoff.
+- Log questions and results to `match_log`; never log tokens, credentials, audio or internal text.
+- Prefer boring, well-documented SDK calls; verify current SDK signatures and realtime event names before use.
 - If blocked by Azure access, continue in mock mode and record the blocker in `.squad/decisions.md`.
+- Keep `HANDS_ON_LAB.md` accurate whenever behaviour changes.
+- Verify SDK signatures, API versions and Terraform resources with the MCP servers in §12 before coding.
 
-## 13. Out of scope (POC)
+---
 
-Multi-tenant auth, Entra role-based authoring UI for IR content, Teams/Copilot integration, speaker
-diarization tuning, multi-instance scale-out, disaster recovery, production change control for answers.
+## 14. From demo to production (notes, not in scope)
+
+| Area | Demo | Production direction |
+|---|---|---|
+| Hosting | App Service Linux, single instance | Azure Container Apps or AKS using the `Dockerfile` (images from the approved registry) |
+| Real-time fan-out | Native WebSockets, in-memory session state | Azure Managed Redis pub/sub across instances; sticky sessions for audio sockets |
+| Document storage | PDF and page images in PostgreSQL `bytea` | Azure Blob Storage with a private endpoint, if the target environment's policy allows it |
+| Edge | App Service with Entra sign-in | Azure Front Door + WAF per the target's mobile/iPad access model (managed devices, Conditional Access) |
+| Content lifecycle | One synthetic PDF | IR authoring workflow, versioned approvals, change control, disclosure sign-off |
+| Resilience | Single region | Zone redundancy, backups, DR plan for PostgreSQL and Search |
+
+Out of scope for the demo: multi-tenant auth, IR authoring UI, Teams integration, diarization tuning,
+multi-instance scale-out, disaster recovery.

@@ -1,0 +1,186 @@
+[
+  {
+    "id": "REM-01",
+    "title": "Medicaid",
+    "keywords": [
+      "medicaid",
+      "redetermination",
+      "redeterminations",
+      "state rates"
+    ],
+    "severity": "info",
+    "approved_text": "2027 Medicaid rates improving and better aligned with acuity; modest margin improvement. Do not name individual states.",
+    "related_ids": [
+      "FQ-019"
+    ],
+    "cooldown_seconds": 120,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "REM-02",
+    "title": "340B",
+    "keywords": [
+      "340b",
+      "contract pharmacy",
+      "contract pharmacies"
+    ],
+    "severity": "caution",
+    "approved_text": "340B exposure is limited (< 2% of Pharmacy Services revenue), fee-based, and guidance assumes no program change. Legal questions: use the litigation redirect.",
+    "related_ids": [
+      "FQ-025"
+    ],
+    "cooldown_seconds": 120,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "REM-03",
+    "title": "GLP-1",
+    "keywords": [
+      "glp-1",
+      "glp1",
+      "glp-1s",
+      "weight loss",
+      "weight-loss",
+      "obesity"
+    ],
+    "severity": "info",
+    "approved_text": "Weight management program covers clients representing 30 million members; coverage for weight loss is a client decision.",
+    "related_ids": [
+      "FQ-009"
+    ],
+    "cooldown_seconds": 120,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "REM-04",
+    "title": "Star ratings",
+    "keywords": [
+      "stars",
+      "star ratings",
+      "star rating"
+    ],
+    "severity": "info",
+    "approved_text": "Payment year 2027: 72% of MA members in four-star-or-better plans (from 61%); fully in guidance.",
+    "related_ids": [
+      "FQ-004"
+    ],
+    "cooldown_seconds": 120,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "REM-05",
+    "title": "Guidance discipline",
+    "keywords": [
+      "guidance",
+      "guide",
+      "outlook"
+    ],
+    "severity": "caution",
+    "approved_text": "Reaffirm only the ranges in the release: adjusted EPS $7.40 to $7.60, revenue at least $196 billion, operating cash flow at least $9 billion.",
+    "related_ids": [
+      "FQ-001",
+      "FQ-002",
+      "FQ-016"
+    ],
+    "cooldown_seconds": 120,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "REM-06",
+    "title": "PBM reform",
+    "keywords": [
+      "delinking",
+      "pbm reform",
+      "rebate",
+      "rebates",
+      "transparency"
+    ],
+    "severity": "caution",
+    "approved_text": "Guidance assumes no legislative change; majority of clients on pass-through or cost-plus; do not speculate on legislative timing.",
+    "related_ids": [
+      "FQ-008"
+    ],
+    "cooldown_seconds": 120,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "REM-07",
+    "title": "Store closures",
+    "keywords": [
+      "store closures",
+      "closing stores",
+      "closures",
+      "store base"
+    ],
+    "severity": "caution",
+    "approved_text": "About 150 closures in 2027; do not confirm specific markets or states.",
+    "related_ids": [
+      "FQ-011"
+    ],
+    "cooldown_seconds": 120,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "REM-08",
+    "title": "Quiet period",
+    "keywords": [
+      "january",
+      "quarter-to-date",
+      "first few weeks"
+    ],
+    "severity": "caution",
+    "approved_text": "No quarter-to-date commentary; guidance reflects what we know today.",
+    "related_ids": [
+      "FQ-R05"
+    ],
+    "cooldown_seconds": 120,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "REM-09",
+    "title": "Client confidentiality",
+    "keywords": [
+      "client",
+      "clients",
+      "renewal",
+      "renewing"
+    ],
+    "severity": "caution",
+    "approved_text": "Never discuss individual clients or contract terms; overall retention about 98%.",
+    "related_ids": [
+      "FQ-007",
+      "FQ-R04"
+    ],
+    "cooldown_seconds": 120,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  },
+  {
+    "id": "REM-10",
+    "title": "Medical cost ratio",
+    "keywords": [
+      "mlr",
+      "mbr",
+      "mcr",
+      "medical cost ratio",
+      "loss ratio",
+      "medical benefit ratio"
+    ],
+    "severity": "info",
+    "approved_text": "Q4 MBR 88.9%; FY2027 outlook 87.0% to 87.5%; no moderation in utilization assumed.",
+    "related_ids": [
+      "FQ-003"
+    ],
+    "cooldown_seconds": 120,
+    "approved_by": "EX-IR",
+    "approved_on": "2027-01-28"
+  }
+]

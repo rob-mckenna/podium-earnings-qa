@@ -1,6 +1,7 @@
 {
   "version": 1,
   "modelProfile": "quality-first",
+  "_note": "Copy to .squad/config.json and replace <...-name> with the cast names. Mirrors SQUAD_BOOTSTRAP.md section 11. Voice/realtime work belongs to Backend. Alternative for hard debugging: gpt-6.2-sol.",
   "agentModelOverrides": {
     "<lead-name>": "claude-opus-5.5",
     "<security-reviewer-name>": "claude-opus-5.5",
