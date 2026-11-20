@@ -6,10 +6,12 @@ resource "azurerm_log_analytics_workspace" "main" {
   retention_in_days   = 30
   tags                = local.tags
 
-  # Keyless and private: Entra-only, ingestion and query only through the Azure Monitor Private Link Scope.
+  # Keyless and private ingestion: Entra-only, ingestion only through the Azure Monitor Private Link Scope.
   local_authentication_enabled   = false
   internet_ingestion_access_type = "Disabled"
-  internet_query_access_type     = "Disabled"
+  # Demo only: query from public networks so logs can be read in the portal (still needs Entra RBAC). Production
+  # should keep this "Disabled" and query via a private network path or jumpbox.
+  internet_query_access_type = "Enabled"
 }
 
 resource "azurerm_application_insights" "main" {
@@ -23,7 +25,9 @@ resource "azurerm_application_insights" "main" {
   # The app sends telemetry with its system-assigned identity (Monitoring Metrics Publisher, rbac.tf).
   local_authentication_enabled = false
   internet_ingestion_enabled   = false
-  internet_query_enabled       = false
+  # Demo only: query from public networks (still needs Entra RBAC). Production should keep this false and query
+  # via a private network path or jumpbox.
+  internet_query_enabled = true
 }
 
 # Azure Monitor Private Link Scope (AMPLS). AMPLS is a global resource (no location).
