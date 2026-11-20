@@ -103,6 +103,24 @@
 - Pins (verified with `pip index versions`, 2026-11-20): `openai==3.50.0` (major 3, not 1.x; the app targets the `/openai/v1/` endpoint — re-verify the client API in M3 before coding against it), `azure-ai-projects==2.11.0`, others latest stable. Transitive deps are not pinned (no lock file); Tester/Lead to decide on a constraints file.
 **Why:** Keeps guardrails 7/13 enforceable server side; pins must be confirmed resolvable on `<approved-python-index-url>`.
 
+### 2026-11-20: Rob's answers to open questions (deployment scope)
+**By:** Rob McKenna (via Squad Coordinator)
+**What:**
+- OQ-10: demo subscription `bcf6ee84-d4fe-4186-9f0f-24f7407da08d` (tenant `ecf423e6-…`), resource group `rg-podium-demo`, region **westus3**. Rob's account can create the Podium app registration and assign users.
+- OQ-07: egress for the demo = `route_all_outbound_through_vnet = false` (no NAT gateway, no firewall).
+- OQ-02: approved gpt-realtime-2.1 (voice) and gpt-realtime-whisper (transcription), subject to westus3 availability (Infra verifies before plan).
+- OQ-06 (partial): approved Python index `https://packagefeedproxy.microsoft.io/pypi/simple/`. npm registry, CLI versions and container registry still open.
+- PRs #12, #11, #10 reviewed and merged by Rob.
+**Why:** Unblocks M2 `terraform plan`; apply still requires Rob's approval of the posted plan summary (HR-11).
+
+### 2026-11-20: M2 plan review decisions
+**By:** Rob McKenna (via Squad Coordinator)
+**What:**
+- Resource group: accept the Terraform-generated `rg-podium-demo-<suffix>` (no naming change).
+- Monitoring: disable local auth on Log Analytics and Application Insights (Entra-only ingestion) **and** add Azure Monitor Private Link Scope (AMPLS) with private endpoint/DNS — approved network posture change.
+- Easy Auth client ID: Rob creates the Podium app registration; apply waits for its appId.
+**Why:** Aligns monitoring with guardrail 7 / HR-06 (keyless, private endpoints).
+
 ## Open Questions
 
 ### 2026-11-20: OQ-01 — Document Intelligence grey-highlight detection (internal-only text)
