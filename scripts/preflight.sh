@@ -14,7 +14,20 @@
 # Optional environment overrides (defaults are the kit placeholders / defaults):
 #   APPROVED_NPM_REGISTRY, APPROVED_COPILOT_CLI_VERSION, APPROVED_SQUAD_CLI_VERSION
 #   CHAT_MODEL, EMBEDDING_MODEL, VOICE_MODEL, TRANSCRIBE_MODEL, GPT_LIVE_MODEL
+#
+# On Windows, run it with Git Bash (not WSL bash) so it uses the same az login, Terraform and Python.
 set -euo pipefail
+# Git Bash: no script-wide MSYS_NO_PATHCONV. If an az call ever passes a /subscriptions/... resource ID
+# (--scope, --ids, az rest --url), prefix only that call: MSYS_NO_PATHCONV=1 az ...
+
+# Resolve Python once. `command -v python3` can find the Windows Store stub, which runs nothing, so require a
+# working `--version` and fall back to `python`.
+PY=""
+for c in python3 python; do
+  cand="$(command -v "$c" 2>/dev/null || true)"
+  if [ -n "$cand" ] && "$cand" --version >/dev/null 2>&1; then PY="$cand"; break; fi
+done
+
 SUB="${1:?subscription id required}"
 REGION="${2:-eastus2}"
 READ_ONLY="${PREFLIGHT_READ_ONLY:-0}"
@@ -34,9 +47,11 @@ ok()   { echo "  ok: $*"; }
 warn() { echo "  WARN: $*"; }
 
 echo "== Tooling"
-for t in az terraform git gh python3 node npm copilot squad dotnet docker; do
+for t in az terraform git gh node npm copilot squad dotnet docker; do
   if command -v "$t" >/dev/null 2>&1; then printf "  %-10s ok\n" "$t"; else printf "  %-10s MISSING\n" "$t"; fi
 done
+if [ -n "$PY" ]; then ok "Python: $("$PY" --version 2>&1 | head -n1) ($PY)"
+else fail "Python 3 not found (python3 or python on the PATH; package-app.sh needs it)"; fi
 
 echo "== Approved developer tooling (npm is for developer CLIs only, never for the app)"
 if command -v npm >/dev/null 2>&1; then
@@ -74,12 +89,15 @@ if [ -f .github/mcp.json ]; then
 else warn ".github/mcp.json not found"; fi
 
 echo "== App package rules (no npm in the app, pinned Python)"
-if [ -f package.json ] || [ -n "$(find . -path ./.git -prune -o \( -name package.json -o -name package-lock.json \) -print 2>/dev/null | head -n1)" ]; then
-  fail "package.json/package-lock.json found — the app must not use npm"
-else ok "no package.json"; fi
-if [ -n "$(find . -path ./.git -prune -o -type d -name node_modules -print 2>/dev/null | head -n1)" ]; then
-  fail "node_modules found — remove it; nothing may be vendored from npm"
-else ok "no node_modules"; fi
+# .squad/ is Squad developer tooling (its templates ship a package.json); everything else in the repo is checked.
+NPM_FILE="$(find . \( -path ./.git -o -path ./.squad \) -prune -o \( -name package.json -o -name package-lock.json \) -print 2>/dev/null | head -n1)"
+if [ -n "$NPM_FILE" ]; then
+  fail "$NPM_FILE found — the app must not use npm"
+else ok "no package.json (outside .squad/)"; fi
+NODE_MODULES="$(find . \( -path ./.git -o -path ./.squad \) -prune -o -type d -name node_modules -print 2>/dev/null | head -n1)"
+if [ -n "$NODE_MODULES" ]; then
+  fail "$NODE_MODULES found — remove it; nothing may be vendored from npm"
+else ok "no node_modules (outside .squad/)"; fi
 if [ -d app ]; then
   if grep -RIlE --include="*.html" --include="*.js" "<script[^>]+src=[\"']?(https?:)?//" app/ >/dev/null 2>&1; then
     fail "external <script src=\"http…\"> found in app/ (no CDN scripts)"

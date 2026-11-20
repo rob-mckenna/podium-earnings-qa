@@ -129,6 +129,19 @@
 - Redirect URI is added after apply (web app name has an apply-time suffix): `az ad app update --id <appId> --web-redirect-uris "<app_url>/.auth/login/aad/callback"`.
 - Lab test users (exec-demo, ir-demo) not yet assigned.
 **Why:** Completes OQ-07/OQ-10 inputs for the M2 apply.
+### 2026-11-20: Git Bash is the single Windows shell for this project
+**By:** Infra (requested by Rob McKenna)
+
+#### What
+- On Windows, `az`, `terraform`, `gh`, `git`, the `.sh` scripts and `copilot --agent squad` all run from Git Bash.
+- PowerShell is used only via `pwsh -File` run from Git Bash (for example `pwsh -File ./Reconcile-PodiumRepo.ps1 ...`). PowerShell 7 stays installed because Copilot CLI uses it internally on Windows.
+- One Git Bash window per tenant/project, each with its own `AZURE_CONFIG_DIR` as a drive-letter path (`C:/azconfig/<name>`, never `/c/...`).
+- `MSYS_NO_PATHCONV=1` is no longer exported script-wide in `preflight.sh`, `package-app.sh` or `run-local.sh`. It is applied as a per-command prefix only on `az` calls that pass `/subscriptions/...` IDs (none today).
+
+#### Why
+- Mixing PowerShell and Git Bash caused an Azure CLI profile mismatch: azure-mcp and Terraform read a different `AZURE_CONFIG_DIR` than the scripts.
+- A script-wide `MSYS_NO_PATHCONV` breaks MSYS-to-Windows path conversion for other arguments (for example `az webapp deploy --src-path`).
+
 ## Open Questions
 
 ### 2026-11-20: OQ-01 — Document Intelligence grey-highlight detection (internal-only text)

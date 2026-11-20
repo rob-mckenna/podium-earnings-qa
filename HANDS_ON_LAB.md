@@ -45,6 +45,44 @@ git clone <your-repo-url> podium-earnings-qa && cd podium-earnings-qa   # M2 mer
 ./scripts/preflight.sh <subscription-id> eastus2
 ```
 
+**Windows: run every step from Git Bash** (not WSL bash, not a separate PowerShell window): `az`, `terraform`,
+`gh`, `git`, the `./scripts/*.sh` scripts and `copilot --agent squad`. Keep PowerShell 7 installed, because
+Copilot CLI uses it internally on Windows. For a PowerShell script such as `Reconcile-PodiumRepo.ps1`, run `pwsh -File ./Reconcile-PodiumRepo.ps1 ...` from
+Git Bash. The scripts do not set `MSYS_NO_PATHCONV` script-wide; prefix it (`MSYS_NO_PATHCONV=1 az ...`) only on
+an `az` command that passes a `/subscriptions/...` resource ID.
+
+**Squad CLI on Windows:** `winget install --id bradygaster.Squad --exact` may not add `squad.exe` to `PATH`. If
+`command -v squad` finds nothing in Git Bash, locate it and add its folder to `PATH` in `~/.bashrc`:
+
+```bash
+find "$LOCALAPPDATA/Microsoft/WinGet/Packages" -maxdepth 3 -iname squad.exe
+echo 'export PATH="$PATH:$LOCALAPPDATA/Microsoft/WinGet/Packages/<package-folder>"' >> ~/.bashrc
+```
+
+Without it the `squad_state` MCP server fails to start (`squad.exe: program not found`). Verify with
+`squad --version` and `/mcp` showing `squad_state` connected.
+
+### Multiple tenants / subscriptions
+
+Use **one Git Bash window per tenant/project**, each with its own Azure CLI profile via `AZURE_CONFIG_DIR`, so the
+scripts, Terraform and azure-mcp all read the same sign-in. Add a function to `~/.bashrc`:
+
+```bash
+podium-az() {   # usage: podium-az [--login]
+  export AZURE_CONFIG_DIR="C:/azconfig/<name>"
+  [ "${1:-}" = "--login" ] && az login --tenant <tenant-id>
+}
+```
+
+- Use a drive-letter path (`C:/azconfig/<name>`), never `/c/...`: Windows programs (`az`, Copilot, azure-mcp)
+  cannot read MSYS paths when path conversion is off.
+- Switch the window first (`podium-az`), then `cd` to the repo and launch `copilot --agent squad --continue`, so
+  azure-mcp and Terraform inherit that window's profile.
+- Verify: `az account show --query id -o tsv` (expected `<subscription-id>`), and `/mcp show azure-mcp` in Copilot.
+- Do not set `AZURE_CONFIG_DIR` as a Windows user/system environment variable. Do not put `AZURE_TENANT_ID` or
+  `AZURE_SUBSCRIPTION_ID` in `~/.copilot/mcp-config.json`; keep only `AZURE_TOKEN_CREDENTIALS=AzureCliCredential`
+  there.
+
 ✅ **Checkpoint:** preflight shows tools ok, approved registry/versions reported, the app has no
 `package.json`/`node_modules`/CDN scripts, providers registered, every model listed for your region, and
 "no storage accounts", "no hub resources", "no relay service" for `infra/`.
@@ -139,6 +177,8 @@ from your browser — it is outside the network. That is the point.
 ```bash
 cd .. && ./scripts/package-app.sh          # (you or the squad) written by the squad in M2; zip deploy with Entra auth
 ```
+
+On Windows, run it from Git Bash (not WSL bash or PowerShell).
 
 Sign in as **ir-demo**. Open **Admin** (`<app_url>/admin.html`) → **Readiness**, **Network diagnostics**, then
 **Ingest collateral** and **Seed**. (Alternative from inside the VNet: `az webapp ssh -g $RG -n $(terraform -chdir=infra output -raw app_name)`,

@@ -30,6 +30,18 @@ project** — never a hub — zero storage accounts, and native WebSockets for r
 
 ### 1. Prerequisites
 - Git, GitHub CLI (`gh`), Azure CLI 2.70+, Terraform 1.9+, Python 3.12 — from your organization's software catalog.
+- **Windows: run everything from Git Bash** (not WSL bash, not a separate PowerShell window): `az`, `terraform`,
+  `gh`, `git`, the `.sh` scripts and `copilot --agent squad`. Keep PowerShell 7 installed, because Copilot CLI
+  uses it internally on Windows.   If a step needs a PowerShell script such as `Reconcile-PodiumRepo.ps1`, run it from Git Bash with
+    `pwsh -File ./Reconcile-PodiumRepo.ps1 ...`.
+- **Squad CLI on Windows:** `winget install --id bradygaster.Squad --exact` may not add `squad.exe` to `PATH`.
+  If `command -v squad` finds nothing in Git Bash, locate it and add its folder to `PATH` in `~/.bashrc`:
+  ```bash
+  find "$LOCALAPPDATA/Microsoft/WinGet/Packages" -maxdepth 3 -iname squad.exe
+  echo 'export PATH="$PATH:$LOCALAPPDATA/Microsoft/WinGet/Packages/<package-folder>"' >> ~/.bashrc
+  ```
+  Without it the `squad_state` MCP server fails to start (`squad.exe: program not found`). Verify with
+  `squad --version` and `/mcp` showing `squad_state` connected.
 - For the squad's MCP servers: .NET 10 SDK (Azure MCP via `dotnet dnx`) and Docker (Terraform MCP) — no npm needed.
 - Node.js and npm **only as developer tooling** for Copilot CLI and Squad CLI, at the versions your platform team
   approves. The Podium app never uses npm.
@@ -85,11 +97,12 @@ connected. Details, rules and the optional Playwright server: `SQUAD_BOOTSTRAP.m
 squad init            # guided setup so the team follows SQUAD_BOOTSTRAP.md
 squad doctor
 ```
-Start the session signed in to the **demo** subscription, with the destructive commands blocked (PowerShell
-shown; deny rules win over every allow rule, including `--yolo`):
-```powershell
+Start the session signed in to the **demo** subscription, with the destructive commands blocked (deny rules win
+over every allow rule, including `--yolo`). On Windows run this from Git Bash, after switching to the right
+window profile (see [Multiple tenants / subscriptions](#multiple-tenants--subscriptions)):
+```bash
 az account set --subscription "<demo-subscription-id>"
-copilot --agent squad `
+copilot --agent squad \
   --deny-tool='shell(terraform destroy)' --deny-tool='shell(az group delete)'
 ```
 - Type `/model` and choose **Claude Opus 5.5** for the planning/kickoff session; `/permissions assisted` reduces
@@ -110,6 +123,29 @@ The Infra member runs it before the first `apply` (M2); you can also run it your
 ```bash
 ./scripts/preflight.sh <subscription-id> eastus2
 ```
+
+---
+
+## Multiple tenants / subscriptions
+
+Use **one Git Bash window per tenant/project**, each with its own Azure CLI profile via `AZURE_CONFIG_DIR`, so the
+scripts, Terraform and azure-mcp all read the same sign-in. Add a function to `~/.bashrc`:
+
+```bash
+podium-az() {   # usage: podium-az [--login]
+  export AZURE_CONFIG_DIR="C:/azconfig/<name>"
+  [ "${1:-}" = "--login" ] && az login --tenant <tenant-id>
+}
+```
+
+- Use a drive-letter path (`C:/azconfig/<name>`), never `/c/...`: Windows programs (`az`, Copilot, azure-mcp)
+  cannot read MSYS paths when path conversion is off.
+- Switch the window first (`podium-az`), then `cd` to the repo and launch `copilot --agent squad --continue`, so
+  azure-mcp and Terraform inherit that window's profile.
+- Verify: `az account show --query id -o tsv` (expected `<subscription-id>`), and `/mcp show azure-mcp` in Copilot.
+- Do not set `AZURE_CONFIG_DIR` as a Windows user/system environment variable. Do not put `AZURE_TENANT_ID` or
+  `AZURE_SUBSCRIPTION_ID` in `~/.copilot/mcp-config.json`; keep only `AZURE_TOKEN_CREDENTIALS=AzureCliCredential`
+  there.
 
 ---
 

@@ -44,9 +44,21 @@ The resource group is `rg-<name_prefix>-<environment>-<suffix>`.
 
 ## Prerequisites
 
-- **Tools:** Terraform ≥ 1.9, Azure CLI, `bash` and `zip` (the scripts are bash), and optionally `tflint` and
+- **Tools:** Terraform ≥ 1.9, Azure CLI, `bash` (the scripts are bash), Python 3 (`python3` or `python`; the
+  scripts use it to build and check the zip), and optionally `tflint` and
   `checkov`. Providers come from the registry or mirror your organisation allows. `.terraform.lock.hcl` is
   committed, so `terraform init` installs exactly the pinned versions.
+- **Windows: run every step from Git Bash**: `az`, `terraform`, `gh`, `git`, the `.sh` scripts
+  (`scripts/preflight.sh`, `scripts/package-app.sh`) and `copilot --agent squad`. Do not use WSL bash
+  (`C:\WINDOWS\system32\bash.exe`) or a separate PowerShell window: WSL does not see the Windows `terraform` and
+  Python, and mixing shells gives `az`, Terraform and azure-mcp different `AZURE_CONFIG_DIR` profiles (see
+  "Multiple tenants / subscriptions" in `README.md`). PowerShell 7 must still be installed because Copilot CLI
+  uses it internally on Windows. Run any PowerShell script from Git Bash, for example
+  `pwsh -File ./Reconcile-PodiumRepo.ps1 ...`.
+- **Path conversion:** the scripts do not set `MSYS_NO_PATHCONV` script-wide, because that stops Git Bash
+  converting paths for other arguments. If you run an `az` command that passes a `/subscriptions/...` resource ID
+  (`--scope`, `--ids`, `az rest --url`), prefix just that command: `MSYS_NO_PATHCONV=1 az ...`.
+  See [What `package-app.sh` needs](#what-package-appsh-needs).
 - **Demo subscription:** run `az login`, then `az account set --subscription <id>`. Then confirm
   `az account show --query id -o tsv` matches `subscription_id` in `terraform.tfvars`. Check this before every
   plan, apply or deploy (guardrail 15).
@@ -128,15 +140,46 @@ cd ..
 ./scripts/package-app.sh
 ```
 
+On Windows, run it from Git Bash in the repository root, as above (not WSL bash or PowerShell; see
+[Prerequisites](#prerequisites)).
+
 `package-app.sh` (also the `deploy_command` output) does the following:
 
 1. Checks that `az account show` matches `subscription_id` in `infra/terraform.tfvars`.
-2. Zips `app/`, `data/` and `requirements.txt`.
+2. Zips `app/`, `data/` and `requirements.txt` with `python -m zipfile` (without `__pycache__`, `.pyc` and tool
+   caches), then lists the zip and stops before deploying unless all three are at its top level.
 3. Runs `az webapp deploy --type zip` with your Entra sign-in. It uses no storage account and no publishing
    credentials.
 
 App Service then builds the app (`SCM_DO_BUILD_DURING_DEPLOYMENT=true`) and installs `requirements.txt` from
 `PIP_INDEX_URL`. Re-run the script after each merged app milestone.
+
+### What `package-app.sh` needs
+
+The script stops with an error if any of these is missing:
+
+- `bash` with the usual utilities the script calls (`sed`, `head`, `grep`, `tr`, `du`, `cut`, `mkdir`, `rm`). Git Bash and
+  Linux/macOS shells provide them.
+- `az` and `terraform` on the `PATH`, and a working Python 3 (`python3`, or `python` if `python3` is missing or
+  is the Windows Store stub). No `zip` tool is needed.
+- `az login` done, with the active subscription equal to `subscription_id` in `infra/terraform.tfvars`.
+- `infra/terraform.tfvars` present with a `subscription_id = "…"` line.
+- The Terraform state from your `apply`: the script reads the `resource_group`, `app_name` and `app_url`
+  outputs with `terraform -chdir=infra output`.
+- `app/`, `data/` and `requirements.txt` at the repository root.
+
+The script stages the files in `.package/stage/`, writes the zip to `.package/` and deletes both after the deploy.
+
+### Checking the deploy
+
+- `az webapp deploy` can report **"site failed to start"** because of startup attempts made before the new code
+  arrived. That alone does not mean the deploy failed. Check the app logs (for example
+  `az webapp log tail -g <resource group> -n <app>`, or the log stream in the portal) and `/healthz`.
+- `/healthz` sits behind Easy Auth, like every path. Without a session it returns **302** to the Entra sign-in
+  page for a browser User-Agent and **401** for plain `curl`. Either response shows the site is up and Easy Auth
+  is working; to see the `/healthz` body itself, open `<app_url>/healthz` in a browser after you sign in.
+
+### Ingest and seed
 
 Ingestion and seeding run **inside the VNet**, because the data planes are private. Use either of these:
 
@@ -187,7 +230,7 @@ The §9.3 names are fixed. `pip_index_url` is the one additive variable.
 | `app_service_sku` | `B2` | Linux plan |
 | `python_version` | `3.12` | |
 | `search_sku` | `basic` | `basic` or `standard` |
-| `postgres_sku` | `B_Standard_B2s` | `GP_Standard_D2ds_v5` for heavier demos |
+| `postgres_sku` | `B_Standard_B2s` | `GP_Standard_D2ds_v5` for heavier demos, or when Burstable is not available in your region (see [PostgreSQL SKU availability](#postgresql-sku-availability)) |
 | `postgres_version` | `16` | |
 | `enable_key_vault` | `false` | The design is keyless |
 | `chat_model` | `{ name = "gpt-5.6-luna", version = "2026-07-09", sku = "GlobalStandard", capacity = 50 }` | |
@@ -197,6 +240,30 @@ The §9.3 names are fixed. `pip_index_url` is the one additive variable.
 | `enable_gpt_live` | `false` | Deploys `gpt-live-1` (`2026-09-10`) and sets `GPT_LIVE_DEPLOYMENT` |
 | `enable_speech_diarization` | `false` | Sets `SPEECH_DIARIZATION_ENABLED` and `SPEECH_RESOURCE_ID` (the Foundry resource) |
 | **`pip_index_url`** | — (**required**) | Not in §9.3. Sets the `PIP_INDEX_URL` app setting (§8) used by the build-time `pip install`. Must be the `<approved-python-index-url>` as an `https://` URL **with no embedded credentials** (`user:pass@` or `token@` is rejected). Credentials would end up in app settings and Terraform state. There is no default, because an empty value would let the build fall back to public PyPI (guardrail 12) |
+
+### PostgreSQL SKU availability
+
+The `variables.tf` default stays `B_Standard_B2s` (Burstable). Burstable capacity is not always available at
+create time, even when the CLI reports no restriction.
+
+**What happened in the demo subscription (westus3).** Both `B_Standard_B2s` and `B_Standard_B1ms` failed at
+create with `SkuNotAvailable`, although `az postgres flexible-server list-skus --location westus3` showed no
+restriction for either. The demo deployment therefore uses `GP_Standard_D2ds_v5`, set with `postgres_sku` in
+the git-ignored `terraform.tfvars`. The human approved this SKU change.
+
+If you hit the same error:
+
+- **Override `postgres_sku` in `terraform.tfvars`**, for example `postgres_sku = "GP_Standard_D2ds_v5"`. Do not
+  edit the default in `variables.tf`. A SKU change needs human approval (guardrail 15).
+- **General Purpose costs more than Burstable.** Check current pricing for your region before you choose it.
+- **After a failed create, wait for the server to leave the `Dropping` state before you re-plan.** Azure removes
+  the failed server asynchronously, and a new plan or apply while it is still dropping can fail on the name.
+  Check with `az postgres flexible-server show -g <resource group> -n <server> --query state -o tsv` until the
+  server no longer exists.
+- **If the Entra administrator step fails with `AadAuthOperationCannotBePerformedWhenServerIsNotAccessible`**
+  right after the server is created, the server was not ready yet. Run `terraform plan -out tfplan` again and
+  apply the new saved plan. The expected plan is add-only (the administrator and the resources that depend on
+  it); if it destroys or replaces anything, stop and ask the human.
 
 ## Bring your own VNet and DNS
 
