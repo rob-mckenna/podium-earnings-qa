@@ -21,6 +21,14 @@ def principal_header(roles=("IR",), name="Sam Whitaker", oid="1111-2222", extra=
     return base64.b64encode(json.dumps(payload).encode()).decode()
 
 
+def encoded_header(payload):
+    if isinstance(payload, (dict, list)):
+        payload = json.dumps(payload).encode()
+    elif isinstance(payload, str):
+        payload = payload.encode()
+    return base64.b64encode(payload).decode()
+
+
 def easyauth_client(**kw):
     from fastapi.testclient import TestClient
 
@@ -65,6 +73,39 @@ def test_easyauth_missing_or_invalid_header_is_401():
     assert c.get("/api/me", headers={"X-MS-CLIENT-PRINCIPAL": "%%%"}).status_code == 401
 
 
+@pytest.mark.parametrize(
+    "header",
+    [
+        "not base64 !!",
+        encoded_header([1, 2, 3]),
+        encoded_header({"claims": {}}),
+        encoded_header({"role_typ": ["roles"], "claims": []}),
+        encoded_header({"claims": [{"typ": ["roles"], "val": "IR"}]}),
+        encoded_header({"claims": [{"typ": "roles", "val": ["IR"]}]}),
+        encoded_header({"claims": [{"typ": {"bad": "type"}, "val": "IR"}]}),
+        encoded_header({"claims": [{"typ": "roles", "val": {"bad": "value"}}]}),
+    ],
+)
+def test_easyauth_malformed_principal_is_401(header):
+    c = easyauth_client()
+    assert c.get("/api/me", headers={"X-MS-CLIENT-PRINCIPAL": header}).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"claims": []},
+        {"claims": [{"typ": "name", "val": "Sam Whitaker"}]},
+        {"claims": [{"typ": OID_CLAIM, "val": ""}]},
+    ],
+)
+def test_easyauth_principal_without_identity_is_401(payload):
+    c = easyauth_client()
+    h = {"X-MS-CLIENT-PRINCIPAL": encoded_header(payload)}
+    assert c.get("/api/me", headers=h).status_code == 401
+
+
 def test_easyauth_ignores_mock_role_overrides():
     c = easyauth_client()
     h = {"X-MS-CLIENT-PRINCIPAL": principal_header(roles=("Executive",)), "X-Mock-Role": "Admin"}
@@ -87,6 +128,24 @@ def test_websocket_role_enforced():
         assert ws.receive_json() == {"ok": True}
     wrong = {"X-MS-CLIENT-PRINCIPAL": principal_header(roles=("Executive",))}
     with pytest.raises(WebSocketDisconnect) as exc, c.websocket_connect("/ws/test-ir", headers=wrong):
+        pass
+    assert exc.value.code == 1008
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"role_typ": ["roles"], "claims": []},
+        {"claims": [{"typ": ["roles"], "val": "IR"}]},
+        {"claims": [{"typ": "roles", "val": ["IR"]}]},
+        {},
+        {"claims": [{"typ": "name", "val": "Sam Whitaker"}]},
+    ],
+)
+def test_websocket_invalid_or_identityless_principal_closes_1008(payload):
+    c = easyauth_client()
+    h = {"X-MS-CLIENT-PRINCIPAL": encoded_header(payload)}
+    with pytest.raises(WebSocketDisconnect) as exc, c.websocket_connect("/ws/test-ir", headers=h):
         pass
     assert exc.value.code == 1008
 

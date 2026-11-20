@@ -54,14 +54,25 @@ def parse_client_principal(header_value: str, fallback_name: str = "", fallback_
     """Parse an Easy Auth `X-MS-CLIENT-PRINCIPAL` value. Raises ValueError when it is not valid."""
     try:
         data = json.loads(_b64decode(header_value.strip()))
-        claims = data.get("claims") or []
-        if not isinstance(data, dict) or not isinstance(claims, list):
+        if not isinstance(data, dict):
             raise ValueError("unexpected principal shape")
-    except (binascii.Error, UnicodeDecodeError, json.JSONDecodeError, AttributeError) as exc:
+        claims = data.get("claims", [])
+        if not isinstance(claims, list):
+            raise ValueError("unexpected principal shape")
+    except (
+        binascii.Error,
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+        AttributeError,
+        TypeError,
+        ValueError,
+    ) as exc:
         raise ValueError("invalid client principal") from exc
 
-    role_types = _ROLE_CLAIM_TYPES | ({data["role_typ"]} if data.get("role_typ") else set())
-    name_types = _NAME_CLAIM_TYPES | ({data["name_typ"]} if data.get("name_typ") else set())
+    role_typ = data.get("role_typ")
+    name_typ = data.get("name_typ")
+    role_types = _ROLE_CLAIM_TYPES | ({role_typ} if isinstance(role_typ, str) and role_typ else set())
+    name_types = _NAME_CLAIM_TYPES | ({name_typ} if isinstance(name_typ, str) and name_typ else set())
     roles: list[str] = []
     name = ""
     oid = ""
@@ -69,7 +80,7 @@ def parse_client_principal(header_value: str, fallback_name: str = "", fallback_
         if not isinstance(claim, dict):
             continue
         typ, val = claim.get("typ"), claim.get("val")
-        if not isinstance(val, str):
+        if not isinstance(typ, str) or not isinstance(val, str):
             continue
         if typ in role_types and val in ROLES and val not in roles:
             roles.append(val)
@@ -109,11 +120,14 @@ def get_principal(conn: HTTPConnection, settings: Settings = Depends(get_setting
     if not header:
         raise _deny(conn, 401, "authentication required")
     try:
-        return parse_client_principal(
+        principal = parse_client_principal(
             header,
             fallback_name=conn.headers.get(PRINCIPAL_NAME_HEADER, ""),
             fallback_oid=conn.headers.get(PRINCIPAL_ID_HEADER, ""),
         )
+        if not principal.oid:
+            raise _deny(conn, 401, "authentication required")
+        return principal
     except ValueError:
         raise _deny(conn, 401, "invalid client principal") from None
 
