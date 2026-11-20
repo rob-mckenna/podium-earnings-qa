@@ -1,0 +1,388 @@
+# Podium infrastructure (Terraform)
+
+This folder deploys the Podium demo to one resource group, following `SQUAD_BOOTSTRAP.md` §9. It creates:
+
+- a Foundry resource and a Foundry project (no hub);
+- the model deployments;
+- Azure AI Search;
+- PostgreSQL Flexible Server;
+- a Linux App Service with Easy Auth;
+- an optional Key Vault;
+- the network: a VNet, private endpoints and private DNS;
+- monitoring.
+
+The design has these properties:
+
+- **Keyless.** Every data plane has local or key auth disabled, and the app uses only its system-assigned identity.
+- **Private.** Every data plane has public access disabled and is reached through a private endpoint. Only the web
+  app is public, and it sits behind Entra sign-in.
+- **No Azure Storage accounts** (zero), **no hub or `Microsoft.MachineLearningServices` resources**, and **no
+  relay or messaging service**. Real time runs on native WebSockets on App Service.
+
+| File | Contents |
+|---|---|
+| `providers.tf` | Terraform ≥ 1.9, `hashicorp/azurerm = 5.14.0`, `hashicorp/random = 3.9.1`, local state, `resource_provider_registrations = "none"` |
+| `variables.tf` | §9.3 variables plus `pip_index_url` (see [Variables](#variables)) |
+| `main.tf` | Name suffix, naming and tags, resource group, optional Key Vault |
+| `network.tf` | VNet, subnets, NSGs (or bring-your-own), private DNS zones and links, private endpoints |
+| `ai.tf` | Foundry resource (`AIServices`, `S0`), Foundry project, sequential model deployments |
+| `search.tf` | Azure AI Search (semantic ranker `free`, Entra only) |
+| `postgres.tf` | PostgreSQL Flexible Server (Entra only, app identity as administrator, `VECTOR`, database `podium`) |
+| `app.tf` | App Service plan, web app, all §8 app settings, Easy Auth v2 |
+| `rbac.tf` | Role assignments for the app identity and the deployer |
+| `monitoring.tf` | Log Analytics workspace and workspace-based Application Insights |
+| `outputs.tf` | §9.4 outputs |
+| `terraform.tfvars.example` | Copy to `terraform.tfvars` (git-ignored) |
+
+Names follow `<name_prefix>-<environment>-<suffix>`. The suffix is a 5-character `random_string` held in state.
+The resource group is `rg-<name_prefix>-<environment>-<suffix>`.
+
+---
+
+## Prerequisites
+
+- **Tools:** Terraform ≥ 1.9, Azure CLI, `bash` and `zip` (the scripts are bash), and optionally `tflint` and
+  `checkov`. Providers come from the registry or mirror your organisation allows. `.terraform.lock.hcl` is
+  committed, so `terraform init` installs exactly the pinned versions.
+- **Demo subscription:** run `az login`, then `az account set --subscription <id>`. Then confirm
+  `az account show --query id -o tsv` matches `subscription_id` in `terraform.tfvars`. Check this before every
+  plan, apply or deploy (guardrail 15).
+- **Azure rights on the subscription or resource-group scope:**
+  - rights to create the resources;
+  - rights to create role assignments (`rbac.tf`), for example Owner or Contributor plus Role Based Access
+    Control Administrator;
+  - with [bring-your-own VNet](#bring-your-own-vnet-and-dns), `subnets/join/action` on the existing subnets.
+- **Entra app registration** with the app roles `Executive`, `IR` and `Admin`, and ID-token issuance enabled
+  (`HANDS_ON_LAB.md` Module 1, step 1). Its `appId` is `entra_auth_client_id`. See
+  [Easy Auth without a client secret](#easy-auth-without-a-client-secret).
+- **Approved Python index:** the `<approved-python-index-url>` for `pip_index_url`. It is required.
+- **Preflight.** From the repository root, run:
+
+  ```bash
+  ./scripts/preflight.sh <subscription-id> [region]
+  ```
+
+  It checks:
+  - tooling and approved CLI versions;
+  - the npm-free app and the Python pins;
+  - sign-in and the policy assignments in scope;
+  - the `infra/` static checks (see [Policy and static checks](#policy-and-static-checks));
+  - model availability in the region.
+
+  It also **registers missing resource providers**, because `providers.tf` sets
+  `resource_provider_registrations = "none"` and Terraform never registers providers itself. That registration
+  is the only Azure change preflight can make. Set `PREFLIGHT_READ_ONLY=1` to skip it. Use the model names and
+  versions it lists for `voice_model` and `transcribe_model`.
+
+## Deploy
+
+Run every step from `infra/` unless noted.
+
+```bash
+cd infra
+cp terraform.tfvars.example terraform.tfvars   # git-ignored; never commit it
+```
+
+Edit `terraform.tfvars`:
+
+- Set `subscription_id`, `entra_auth_client_id`, `pip_index_url` and the `tags` your policy requires.
+- Set `voice_model` and `transcribe_model` from the preflight output. The `<verify …>` and `<replace …>`
+  placeholders fail validation on purpose.
+- Settle the [egress decision](#egress-and-route-all-oq-07) before you plan.
+
+```bash
+az account show --query "{name:name, id:id}" -o table   # must be the demo subscription
+terraform init
+terraform fmt -check -recursive
+terraform validate
+terraform plan -out tfplan
+```
+
+Before you apply, review the plan:
+
+- Post the plan summary (add / change / destroy counts) for review. Security reviews the saved plan before the
+  first `apply`.
+- **Stop and ask the human** if the plan destroys or replaces anything, reaches outside the demo resource group,
+  or changes names, SKUs or network posture.
+- Check that there are no policy denials.
+
+Then apply **the saved plan only**:
+
+```bash
+terraform apply tfplan     # about 20-30 minutes; model deployments are created one after another
+terraform output
+```
+
+Finish the app registration (`HANDS_ON_LAB.md` Module 1, step 4):
+
+1. Add the redirect URI `$(terraform output -raw app_url)/.auth/login/aad/callback`.
+2. Assign users to app roles.
+
+Then deploy the application from the repository root:
+
+```bash
+cd ..
+./scripts/package-app.sh
+```
+
+`package-app.sh` (also the `deploy_command` output) does the following:
+
+1. Checks that `az account show` matches `subscription_id` in `infra/terraform.tfvars`.
+2. Zips `app/`, `data/` and `requirements.txt`.
+3. Runs `az webapp deploy --type zip` with your Entra sign-in. It uses no storage account and no publishing
+   credentials.
+
+App Service then builds the app (`SCM_DO_BUILD_DURING_DEPLOYMENT=true`) and installs `requirements.txt` from
+`PIP_INDEX_URL`. Re-run the script after each merged app milestone.
+
+Ingestion and seeding run **inside the VNet**, because the data planes are private. Use either of these:
+
+- the Admin page buttons (`/api/admin/ingest`, `/api/admin/seed`);
+- SSH or Kudu on App Service: `python -m app.ingest && python -m app.seed`.
+
+Never open public access to seed.
+
+## Outputs
+
+These names are fixed by §9.4, and the lab depends on them.
+
+| Output | Value |
+|---|---|
+| `resource_group` | Resource group name |
+| `app_name` | App Service name. It is also the PostgreSQL Entra administrator name and `PGUSER` |
+| `app_url` | `https://<app default hostname>`. Entra sign-in is required |
+| `foundry_account` | Foundry resource (Cognitive Services account) name |
+| `foundry_project` | Foundry project name |
+| `foundry_project_endpoint` | `https://<foundry>.services.ai.azure.com/api/projects/<project>`, used by `azure-ai-projects` |
+| `search_service` | Azure AI Search service name |
+| `postgres_fqdn` | PostgreSQL FQDN. It resolves to a private IP inside the VNet |
+| `private_endpoint_ips` | Map `foundry`, `search`, `postgres`, plus `keyvault` when `enable_key_vault = true` |
+| `storage_accounts_created` | Always `0` |
+| `deploy_command` | `./scripts/package-app.sh` |
+
+None of the outputs is sensitive.
+
+## Variables
+
+The §9.3 names are fixed. `pip_index_url` is the one additive variable.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `subscription_id` | — (required) | GUID. Must match `az account show` |
+| `location` | `eastus2` | Must offer every selected model (preflight checks) |
+| `name_prefix` | `podium` | 3-13 characters: lowercase letters, digits and hyphens, starting with a letter |
+| `environment` | `demo` | 2-8 lowercase letters or digits |
+| `tags` | `{}` | Merged with `workload`, `environment` and `managed-by` on every resource. Add the tags your policy requires |
+| `vnet_address_space` | `["10.40.0.0/16"]` | Used only when Terraform creates the VNet |
+| `subnet_cidrs` | `{ app = "10.40.0.0/24", private_endpoints = "10.40.1.0/24" }` | Used only when Terraform creates the VNet (also used in its NSG rules) |
+| `existing_vnet_id` | `null` | Bring your own VNet (see below) |
+| `create_private_dns_zones` | `true` | `false` means you supply `existing_private_dns_zone_ids` |
+| `existing_private_dns_zone_ids` | `{}` | Keys: `cognitiveservices`, `openai`, `services_ai`, `search`, `postgres`, and `vault` when Key Vault is enabled. Validated when `create_private_dns_zones = false` |
+| `route_all_outbound_through_vnet` | `true` | Sets `vnet_route_all_enabled`. Needs an egress path (see [Egress](#egress-and-route-all-oq-07)) |
+| `allowed_ip_cidrs` | `[]` | Optional inbound allow-list for the main site, on top of Entra sign-in. Empty means no IP restriction |
+| `entra_auth_client_id` | — (required) | GUID of the app registration with the app roles `Executive`, `IR` and `Admin` |
+| `app_service_sku` | `B2` | Linux plan |
+| `python_version` | `3.12` | |
+| `search_sku` | `basic` | `basic` or `standard` |
+| `postgres_sku` | `B_Standard_B2s` | `GP_Standard_D2ds_v5` for heavier demos |
+| `postgres_version` | `16` | |
+| `enable_key_vault` | `false` | The design is keyless |
+| `chat_model` | `{ name = "gpt-5.6-luna", version = "2026-07-09", sku = "GlobalStandard", capacity = 50 }` | |
+| `embedding_model` | `{ name = "text-embedding-3-small", version = "1", sku = "GlobalStandard", capacity = 50, dimensions = 1536 }` | `dimensions` sets `EMBEDDING_DIMENSIONS` |
+| `voice_model` | `{ name = "<verify gpt-realtime name>", version = "<verify>", … }` | Validation fails until you set real values from preflight |
+| `transcribe_model` | `{ name = "<verify transcription model>", version = "<verify>", … }` | Validation fails until you set real values from preflight |
+| `enable_gpt_live` | `false` | Deploys `gpt-live-1` (`2026-09-10`) and sets `GPT_LIVE_DEPLOYMENT` |
+| `enable_speech_diarization` | `false` | Sets `SPEECH_DIARIZATION_ENABLED` and `SPEECH_RESOURCE_ID` (the Foundry resource) |
+| **`pip_index_url`** | — (**required**) | Not in §9.3. Sets the `PIP_INDEX_URL` app setting (§8) used by the build-time `pip install`. Must be the `<approved-python-index-url>` as an `https://` URL **with no embedded credentials** (`user:pass@` or `token@` is rejected). Credentials would end up in app settings and Terraform state. There is no default, because an empty value would let the build fall back to public PyPI (guardrail 12) |
+
+## Bring your own VNet and DNS
+
+**VNet.** Set `existing_vnet_id` to the full resource ID of an existing VNet. Terraform parses the resource
+group and name from the ID and reads two subnets by name. The names are fixed:
+
+| Subnet | Requirements |
+|---|---|
+| `snet-app` | Delegated to `Microsoft.Web/serverFarms`, used for regional VNet integration. Needs an egress path if `route_all_outbound_through_vnet = true` |
+| `snet-private-endpoints` | Hosts the private endpoints. NSG enforcement (`private_endpoint_network_policies = "Enabled"`) is recommended |
+
+When `existing_vnet_id` is set:
+
+- Terraform creates **no** VNet, subnets, NSGs or NSG associations. You own those, including NSG rules that
+  allow `snet-app` to reach `snet-private-endpoints` on 443 and 5432.
+- `vnet_address_space` and `subnet_cidrs` are ignored.
+- The deployer needs `Microsoft.Network/virtualNetworks/subnets/join/action` on both subnets.
+
+**Private DNS zones.** The Foundry endpoint is registered in all three Foundry zones.
+
+| Key | Zone |
+|---|---|
+| `cognitiveservices` | `privatelink.cognitiveservices.azure.com` |
+| `openai` | `privatelink.openai.azure.com` |
+| `services_ai` | `privatelink.services.ai.azure.com` |
+| `search` | `privatelink.search.windows.net` |
+| `postgres` | `privatelink.postgres.database.azure.com` |
+| `vault` | `privatelink.vaultcore.azure.net` (only with `enable_key_vault = true`) |
+
+- **`create_private_dns_zones = true`** (the default): Terraform creates the zones in the demo resource group and
+  links them to the VNet (yours or its own) with `registration_enabled = false`.
+- **`create_private_dns_zones = false`**: set `existing_private_dns_zone_ids` with the keys above. Variable
+  validation fails if a key is missing. Terraform attaches each private endpoint's DNS zone group to those zones
+  but **does not create VNet links**. The zones must already resolve from the VNet, either through a link or
+  through your hub's DNS. In a landing zone with central private DNS, use this mode; creating duplicate zones
+  splits name resolution.
+
+See `terraform.tfvars.example` for the shape of the bring-your-own settings.
+
+## Remote state
+
+State is **local** by default (`terraform.tfstate` in `infra/`). The `.gitignore` covers `*.tfstate*`,
+`.terraform/`, `*.tfvars` and `tfplan`.
+
+The configuration writes no secrets to state. State still holds resource IDs, principal IDs and the Application
+Insights connection string, so keep it private.
+
+**Never create a storage account for state**, not in this configuration and not by hand for this demo
+(guardrail 8). Options that respect the storage policy:
+
+1. **HCP Terraform / Terraform Enterprise, or the platform team's state service.** Add a `cloud {}` block, or the
+   backend they specify, in an uncommitted `backend.tf` or through `-backend-config`. Then run
+   `terraform init -migrate-state`.
+2. **An existing, platform-owned `azurerm` backend reached over a private endpoint from inside the network.** Use
+   it only if your platform team already runs one. Authenticate with Entra (`use_azuread_auth = true`), never
+   with access keys or SAS. Run Terraform from a host inside the network, for example a self-hosted runner or a
+   jump box. For example, `backend.hcl` (not committed) with `terraform init -backend-config=backend.hcl`:
+
+   ```hcl
+   # providers.tf would need an empty `backend "azurerm" {}` block; keep values out of git.
+   resource_group_name  = "<platform state RG>"
+   storage_account_name = "<platform-owned state account>"
+   container_name       = "<container>"
+   key                  = "podium-demo.tfstate"
+   use_azuread_auth     = true
+   ```
+
+With either option, keep the backend outside the demo resource group, because the demo's lifecycle must never
+own its own state.
+
+## Egress and route-all (OQ-07)
+
+> **Open question OQ-07: the human chooses before the plan review.** Terraform deploys **no NAT gateway and no
+> firewall**.
+
+With `route_all_outbound_through_vnet = true` (the §9.3 default), all outbound traffic from the web app follows
+the VNet routes of `snet-app`. New subnets may have no default outbound internet access. Two things still need
+egress:
+
+- **Easy Auth**, to fetch the Entra OpenID metadata and keys from `login.microsoftonline.com`. Without it, sign-in
+  fails.
+- **The build-time `pip install`** from `pip_index_url`. Without it, `package-app.sh` builds fail.
+
+Private-endpoint traffic (Foundry, Search, PostgreSQL, Key Vault) is not affected. It always uses the VNet,
+because the private DNS zones resolve to private IPs.
+
+Choose one option, record it in `.squad/decisions.md`, and approve it before the plan review:
+
+1. **Landing-zone hub firewall (preferred if available).** Use `existing_vnet_id` with a spoke whose `snet-app`
+   routes (UDR) to the hub firewall. Allow `login.microsoftonline.com`, `login.windows.net` and the Python index
+   host.
+2. **NAT gateway on `snet-app`.** This is a **new resource not listed in §9**. It needs a decision entry and human
+   approval before anyone adds it to Terraform.
+3. **Quick demo: set `route_all_outbound_through_vnet = false`.** Internet-bound traffic (Entra, the Python index)
+   then uses App Service's default outbound. Private-endpoint traffic still flows through the VNet.
+
+On a VNet that Terraform creates, `nsg-app` has outbound **allow** rules: 443 and 5432 to the private-endpoint
+subnet, 443 to `Internet`, and 53. It has no explicit outbound deny, so the default NSG rules still apply. The
+NSG does not create an egress path; routing does.
+
+## Easy Auth without a client secret
+
+`app.tf` configures App Service authentication v2 with the Microsoft Entra provider:
+
+- `require_authentication = true` and `unauthenticated_action = "RedirectToLoginPage"`, with no excluded paths;
+- the single-tenant v2 issuer `https://login.microsoftonline.com/<tenant>/v2.0/`;
+- `client_id = var.entra_auth_client_id`;
+- **no `client_secret_setting_name`**;
+- a token store using App Service's built-in token cache (no storage account or SAS).
+
+**Default: the ID-token flow.** With no client secret, Easy Auth uses the implicit flow
+(`response_type=id_token`). That is enough, because the app needs only the ID token's `roles` claim (through
+`X-MS-CLIENT-PRINCIPAL`) and never calls downstream APIs as the user. Roles are still enforced server side.
+
+Set up the app registration as follows:
+
+- Under **Authentication → Implicit grant**, enable **ID tokens only**, not access tokens. With the CLI, use
+  `--enable-id-token-issuance true` and do not pass `--enable-access-token-issuance`.
+- Add the redirect URI `https://<app>.azurewebsites.net/.auth/login/aad/callback` after `apply`.
+- On the enterprise application, set **Assignment required = Yes**, so only users assigned `Executive`, `IR` or
+  `Admin` can sign in:
+
+  ```bash
+  az ad sp update --id <appId> --set appRoleAssignmentRequired=true
+  ```
+
+**Secretless alternative (not deployed): a managed identity as a federated identity credential.** Easy Auth can
+use a managed identity as a federated credential on the app registration (app setting
+`OVERRIDE_USE_MI_FIC_ASSERTION_CLIENTID`). That runs the confidential code flow with no secret. However, it needs
+a **user-assigned** managed identity. That is a new resource, and it conflicts with guardrail 7 (system-assigned
+identity only), so it needs a decision and human approval first.
+
+**A client secret is the last resort.** If one is unavoidable, it lives in Key Vault (`enable_key_vault = true`)
+and the app reads it through a Key Vault reference. The human creates it, and it never goes in tfvars or state
+(§9.6).
+
+References:
+
+- https://learn.microsoft.com/azure/app-service/overview-authentication-authorization#client-type-and-oauth-flow-behavior
+- https://learn.microsoft.com/azure/app-service/configure-authentication-provider-aad#use-a-managed-identity-instead-of-a-secret
+
+## Policy and static checks
+
+Every change to `infra/` must pass these checks (§9.5). `scripts/preflight.sh` and CI run the greps too.
+
+```bash
+terraform fmt -check -recursive
+terraform init -backend=false && terraform validate
+tflint
+checkov -d .        # if installed
+
+# No hits expected (run from the repository root):
+grep -RIiE --include="*.tf" "azurerm_storage_account|Microsoft.Storage/storageAccounts" infra/   # storage
+grep -RIiE --include="*.tf" "azurerm_ai_foundry|machine_learning_workspace|MachineLearningServices" infra/   # hubs
+grep -RIiE --include="*.tf" "signalr|web_pubsub" infra/   # relay
+```
+
+Policy notes:
+
+- Preflight lists the policy assignments in scope. Look for `Deny`, `Modify` or `DeployIfNotExists` effects on
+  storage, networking, Cognitive Services, Search, PostgreSQL, App Service, Key Vault and tags. Add required tags
+  through `tags`.
+- `terraform plan` must show no policy denials. If policy requires a change to names, SKUs or network posture, it
+  needs a decision entry and human approval before `apply`. Never work around policy outside Terraform.
+- Every data plane keeps `public_network_access_enabled = false` and local or key auth disabled
+  (`local_auth_enabled`, `local_authentication_enabled`, `password_auth_enabled = false`).
+
+## Destroy (human only)
+
+**Teardown is human-only.** Agents never run `terraform destroy`, `az group delete`, or any deletion outside
+Terraform.
+
+When the human tears the demo down:
+
+1. Check the subscription with `az account show`.
+2. Run `terraform plan -destroy -out destroy.tfplan`, review it, then run `terraform apply destroy.tfplan`.
+
+Before you redeploy, note what destroy leaves behind:
+
+- **Key Vault** (only with `enable_key_vault = true`) has purge protection and 7-day soft delete. The provider is
+  set to not purge and not recover (`purge_soft_delete_on_destroy = false`). The vault **name stays reserved for
+  7 days**, so a redeploy with the same state suffix fails until then. A new state gets a new random suffix.
+- **Foundry resource:** Cognitive Services accounts support soft delete. This configuration leaves the azurerm
+  `cognitive_account` feature at its default, which purges on destroy. If the account remains soft-deleted, the
+  custom subdomain stays reserved until it is purged (a human action).
+- **The resource group:** azurerm keeps its default `prevent_deletion_if_contains_resources = true`. If Azure
+  created resources in the group that are not in state (for example an Application Insights smart-detection alert
+  rule), destroy stops at the resource group, and the human reviews and removes them.
+- **The Entra app registration** and its user assignments are not managed by Terraform. The human removes them
+  separately.
+- Local `terraform.tfstate`, `tfplan` and `terraform.tfvars` remain on disk and are git-ignored. Delete them when
+  you no longer need them.
