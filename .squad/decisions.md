@@ -142,6 +142,29 @@
 - Mixing PowerShell and Git Bash caused an Azure CLI profile mismatch: azure-mcp and Terraform read a different `AZURE_CONFIG_DIR` than the scripts.
 - A script-wide `MSYS_NO_PATHCONV` breaks MSYS-to-Windows path conversion for other arguments (for example `az webapp deploy --src-path`).
 
+### 2026-11-20: M2 PostgreSQL SKU — B2s and B1ms rejected in westus3; GP_Standard_D2ds_v5 applied
+**By:** Infra (approved by Rob McKenna)
+**What:** The PostgreSQL Flexible Server SKU for the M2 apply in westus3 is `GP_Standard_D2ds_v5` (General Purpose, v16, 32 GB). The planned `B_Standard_B2s` and the override `B_Standard_B1ms` both failed with `SkuNotAvailable`, even though `az postgres flexible-server list-skus -l westus3` showed no restriction. The `variables.tf` default (`B_Standard_B2s`) is unchanged; the override lives in the gitignored `infra/terraform.tfvars` in both local checkouts.
+
+#### Attempts
+- **Attempt 1, B_Standard_B2s:** 46 resources were created in `rg-podium-demo-ciy9j`, then the server failed with `SkuNotAvailable`. The server was never created and nothing was destroyed.
+- **Attempt 2, B_Standard_B1ms (approved by Rob):** the 12 planned resources failed on the server with the same error after about 1 minute. Azure left the server in `Dropping` and it has since disappeared; it is not in Terraform state. Post-apply steps (state copy, redirect URI, deploy, verification) were not run.
+- **Attempt 3, GP_Standard_D2ds_v5 (approved by Rob):** the server was created and became `Ready` (public network access disabled, Entra auth on, password auth off). Eight resources were created, including the web app and its 6 app role assignments. The Entra administrator step failed with `AadAuthOperationCannotBePerformedWhenServerIsNotAccessible`, probably because the server was not yet accessible. There was no retry, and tfvars were left on GP so the next plan does not resize a live server.
+- **Attempt 4, GP_Standard_D2ds_v5 (approved by Rob): SUCCESS.** Plan was 4 to add, 0 to change, 0 to destroy (Entra admin, `azure.extensions`, `podium` database, Postgres private endpoint). The apply succeeded and the state was copied to the local checkout (gitignored). The Entra redirect URI was set and confirmed, and `terraform plan -detailed-exitcode` returned 0. The resource group has no storage accounts and no MachineLearningServices resources.
+
+#### Deploy notes
+- `scripts/package-app.sh` ran under Git Bash, not WSL. WSL bash had no terraform or zip, and its az was signed into a different subscription. The Oryx build succeeded. `az webapp deploy` printed "site failed to start within 10 mins", a false negative caused by earlier startup failures.
+- `/healthz` returns 302 to the Entra login for a browser User-Agent. Plain curl gets `401 WWW-Authenticate: Bearer`, which is expected with `RedirectToLoginPage`.
+
+#### Cost
+GP D2ds_v5 costs noticeably more than Burstable B2s. Scale down or delete after the demo (human-only, guardrail 15).
+
+#### Follow-ups and flagged items
+- **Drift (flagged):** the repo default is still `B_Standard_B2s`, but the deployed server is GP_Standard_D2ds_v5 through gitignored tfvars. Either change the default to GP or document the override. A plan from a fresh checkout without the tfvars would select a different SKU.
+- **Stale docs:** `infra/README.md` (around line 190) and `SQUAD_BOOTSTRAP.md` (around line 601) still say B2s.
+- **Docs to add:** `infra/README.md` should note that the healthz check needs a browser User-Agent, and that `package-app.sh` needs a bash with az, terraform and zip signed into the demo subscription (Git Bash works).
+- **Superseded:** the earlier advice to revert tfvars to B2s if B1ms was not kept is superseded by the attempt 3 decision not to revert.
+
 ## Open Questions
 
 ### 2026-11-20: OQ-01 — Document Intelligence grey-highlight detection (internal-only text)
