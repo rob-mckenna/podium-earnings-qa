@@ -38,7 +38,8 @@ done
 EXPECTED_SUB="$(sed -nE 's/^[[:space:]]*subscription_id[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$TFVARS" | head -n1)"
 [ -n "$EXPECTED_SUB" ] || { echo "ERROR: subscription_id not found in $TFVARS" >&2; exit 1; }
 CURRENT_SUB="$(az account show --query id -o tsv)"
-if [ "${CURRENT_SUB,,}" != "${EXPECTED_SUB,,}" ]; then
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }  # bash 3.2 (macOS) has no ${x,,}
+if [ "$(lower "$CURRENT_SUB")" != "$(lower "$EXPECTED_SUB")" ]; then
   echo "ERROR: az account show is $CURRENT_SUB, but $TFVARS subscription_id is $EXPECTED_SUB." >&2
   echo "       Run: az account set --subscription $EXPECTED_SUB" >&2
   exit 1
