@@ -1,0 +1,51 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+from tests.conftest import make_settings
+
+
+def test_healthz_needs_no_auth_or_dependencies():
+    # Non-mock config with Azure stubs: healthz must still answer, with no principal header.
+    c = TestClient(create_app(make_settings(mock_azure=False, auth_mode="easyauth")))
+    r = c.get("/healthz")
+    assert r.status_code == 200 and r.json() == {"status": "ok"}
+
+
+@pytest.mark.parametrize("role", ["Executive", "IR", "Admin"])
+def test_me_uses_mock_role_default(role):
+    c = TestClient(create_app(make_settings(mock_role=role)))
+    body = c.get("/api/me").json()
+    assert body["roles"] == [role]
+    assert body["name"] == f"Mock {role}" and body["oid"]
+
+
+def test_mock_role_switch_via_cookie_and_header(client):
+    assert client.get("/api/me").json()["roles"] == ["Executive"]
+    assert client.post("/api/mock/role", json={"role": "IR"}).json() == {"role": "IR"}
+    assert client.get("/api/me").json()["roles"] == ["IR"]
+    assert client.get("/api/me", headers={"X-Mock-Role": "Admin"}).json()["roles"] == ["Admin"]
+    assert client.get("/api/mock/role").json()["available"] == ["Executive", "IR", "Admin"]
+
+
+def test_mock_role_rejects_unknown_role(client):
+    assert client.post("/api/mock/role", json={"role": "Root"}).status_code == 422
+    assert client.get("/api/me", headers={"X-Mock-Role": "Root"}).status_code == 400
+
+
+def test_admin_route_forbidden_for_other_roles(client):
+    assert client.get("/api/admin/ping").status_code == 403
+    assert client.get("/api/admin/ping", headers={"X-Mock-Role": "IR"}).status_code == 403
+    assert client.get("/api/admin/ping", headers={"X-Mock-Role": "Admin"}).status_code == 200
+
+
+def test_mock_endpoints_absent_when_not_mock_auth():
+    c = TestClient(create_app(make_settings(mock_azure=False, auth_mode="easyauth")))
+    assert c.get("/api/mock/role").status_code == 404
+
+
+def test_static_shell_served(client):
+    html = client.get("/").text
+    assert "/static/js/main.js" in html
+    assert client.get("/static/css/app.css").status_code == 200
+    assert client.get("/static/js/main.js").status_code == 200
