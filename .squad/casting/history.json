@@ -1,6 +1,29 @@
 {
-  "universe_usage_history": [],
-  "assignment_cast_snapshots": {},
+  "universe_usage_history": [
+    {
+      "universe": "descriptive",
+      "assignment_id": "podium-init-2026-11-20",
+      "used_at": "2026-11-20T00:45:06-05:00"
+    }
+  ],
+  "assignment_cast_snapshots": {
+    "podium-init-2026-11-20": {
+      "universe": "descriptive",
+      "agents": {
+        "lead": "Lead",
+        "backend": "Backend",
+        "frontend": "Frontend",
+        "infra": "Infra",
+        "tester": "Tester",
+        "security": "Security",
+        "scribe": "Scribe",
+        "ralph": "Ralph",
+        "rai": "Rai",
+        "fact-checker": "Fact Checker"
+      },
+      "created_at": "2026-11-20T00:45:06-05:00"
+    }
+  },
   "transaction_id": "e5ca613d-0ab0-4565-b994-a6f6383d5f34",
-  "registry_revision": 1
+  "registry_revision": 2
 }

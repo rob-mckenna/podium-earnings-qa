@@ -12,7 +12,16 @@
 
 | Name | Role | Charter | Status |
 |------|------|---------|--------|
-
+| Lead | Lead / Architect | .squad/agents/lead/charter.md | 🏗️ Active |
+| Backend | Backend Dev (incl. voice/realtime) | .squad/agents/backend/charter.md | 🔧 Active |
+| Frontend | Frontend Dev | .squad/agents/frontend/charter.md | ⚛️ Active |
+| Infra | Infrastructure Engineer | .squad/agents/infra/charter.md | ⚙️ Active |
+| Tester | Tester / Eval | .squad/agents/tester/charter.md | 🧪 Active |
+| Security | Security Reviewer | .squad/agents/security/charter.md | 🔒 Active |
+| Scribe | Durable Decision Merger | .squad/agents/scribe/charter.md | 📋 Silent |
+| Ralph | Work Monitor | .squad/agents/ralph/charter.md | 🔄 Monitor |
+| Rai | RAI Reviewer | .squad/agents/Rai/charter.md | 🛡️ RAI |
+| Fact Checker | Fact Checker | .squad/agents/fact-checker/charter.md | 🔍 Verifier |
 
 ## Coding Agent
 
@@ -50,4 +59,8 @@
 ## Project Context
 
 - **Project:** podium-earnings-qa
+- **Owner:** Rob McKenna
+- **Description:** Podium — earnings-call executive preparation and live-call assist on Azure. Approved IR collateral (Contoso Health, fictional) is the only answer source.
+- **Stack:** Python 3.12 / FastAPI / native WebSockets; vanilla HTML/CSS/JS (no npm); PostgreSQL + pgvector; Azure AI Search; Microsoft Foundry resource + project; App Service + Easy Auth; Terraform
+- **Source of truth:** SQUAD_BOOTSTRAP.md (+ data/README.md, HANDS_ON_LAB.md, .github/copilot-instructions.md)
 - **Created:** 2026-11-20
