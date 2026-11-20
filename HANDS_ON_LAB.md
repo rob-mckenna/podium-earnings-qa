@@ -270,7 +270,8 @@ actor, role, action and latency. Optional: switch the source to **Microphone** a
 Compare **search** vs **pgvector**: synonym recall and multi-part coverage usually favour Azure AI Search
 (semantic ranker + synonym map); discuss what it would take to augment an existing pgvector app instead. Change
 `MATCH_CONFIDENCE_THRESHOLD` to `0.50`, re-run retrieval, and discuss the abstain-precision trade-off that IR owns;
-set it back to `0.70`. In Application Insights, follow one `practice.ask` request across its spans.
+set it back to `0.70`. In Application Insights, follow one `practice.ask` request across its spans (query access
+is private-only, so open it from a client that resolves and reaches the VNet; see `infra/README.md`, Monitoring).
 
 ✅ **Checkpoint:** targets met at 0.70; you can explain the A/B result and the threshold trade-off.
 

@@ -73,18 +73,18 @@ variable "create_private_dns_zones" {
 }
 
 variable "existing_private_dns_zone_ids" {
-  description = "Existing private DNS zone IDs. Keys: cognitiveservices, openai, services_ai, search, postgres, vault (vault only with enable_key_vault)."
+  description = "Existing private DNS zone IDs. Keys: cognitiveservices, openai, services_ai, search, postgres, monitor, oms, ods, agentsvc, blob, vault (vault only with enable_key_vault)."
   type        = map(string)
   default     = {}
 
   validation {
     condition = var.create_private_dns_zones || alltrue([
       for k in concat(
-        ["cognitiveservices", "openai", "services_ai", "search", "postgres"],
+        ["cognitiveservices", "openai", "services_ai", "search", "postgres", "monitor", "oms", "ods", "agentsvc", "blob"],
         var.enable_key_vault ? ["vault"] : []
       ) : contains(keys(var.existing_private_dns_zone_ids), k)
     ])
-    error_message = "When create_private_dns_zones = false, existing_private_dns_zone_ids needs the keys cognitiveservices, openai, services_ai, search, postgres (and vault when enable_key_vault = true)."
+    error_message = "When create_private_dns_zones = false, existing_private_dns_zone_ids needs the keys cognitiveservices, openai, services_ai, search, postgres, monitor, oms, ods, agentsvc, blob (and vault when enable_key_vault = true)."
   }
 }
 
