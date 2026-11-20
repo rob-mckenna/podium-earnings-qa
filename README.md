@@ -30,17 +30,21 @@ project** — never a hub — zero storage accounts, and native WebSockets for r
 
 ### 1. Prerequisites
 - Git, GitHub CLI (`gh`), Azure CLI 2.70+, Terraform 1.9+, Python 3.12 — from your organization's software catalog.
-- **Windows: run everything from Git Bash** (not WSL bash, not a separate PowerShell window): `az`, `terraform`,
-  `gh`, `git`, the `.sh` scripts and `copilot --agent squad`. Keep PowerShell 7 installed, because Copilot CLI
-  uses it internally on Windows.   If a step needs a PowerShell script such as `Reconcile-PodiumRepo.ps1`, run it from Git Bash with
-    `pwsh -File ./Reconcile-PodiumRepo.ps1 ...`.
+- **Windows: run everything from a bash shell on Windows: Git Bash or MSYS2 (MINGW64/UCRT64), not WSL bash** (and
+  not a separate PowerShell window): `az`, `terraform`, `gh`, `git`, the `.sh` scripts and
+  `copilot --agent squad`. The tested setup is MSYS2 UCRT64. Keep PowerShell 7 installed, because Copilot CLI
+  uses it internally on Windows. If a step needs a PowerShell script such as `Reconcile-PodiumRepo.ps1`, run it
+  from the bash shell with `pwsh -File ./Reconcile-PodiumRepo.ps1 ...`.
+- **MSYS2 PATH:** set the Windows user environment variable `MSYS2_PATH_TYPE=inherit` so the shell sees the Windows
+  `PATH` (Git Bash does this by default). Open a new terminal after any `PATH` change and restart Copilot.
 - **Squad CLI on Windows:** `winget install --id bradygaster.Squad --exact` may not add `squad.exe` to `PATH`.
-  If `command -v squad` finds nothing in Git Bash, locate it and add its folder to `PATH` in `~/.bashrc`:
+  If `command -v squad` finds nothing in the bash shell, locate it:
   ```bash
   find "$LOCALAPPDATA/Microsoft/WinGet/Packages" -maxdepth 3 -iname squad.exe
-  echo 'export PATH="$PATH:$LOCALAPPDATA/Microsoft/WinGet/Packages/<package-folder>"' >> ~/.bashrc
   ```
-  Without it the `squad_state` MCP server fails to start (`squad.exe: program not found`). Verify with
+  Then add the folder containing `squad.exe` to the Windows user `PATH` (Start > Edit environment variables for
+  your account > Path > New). Do the same for Python 3.12 and its `Scripts` folder if the python.org/winget
+  installer did not add them. Do not edit `PATH` in `~/.bashrc` with a Windows path. Without it the `squad_state` MCP server fails to start (`squad.exe: program not found`). Verify with
   `squad --version` and `/mcp` showing `squad_state` connected.
 - For the squad's MCP servers: .NET 10 SDK (Azure MCP via `dotnet dnx`) and Docker (Terraform MCP) — no npm needed.
 - Node.js and npm **only as developer tooling** for Copilot CLI and Squad CLI, at the versions your platform team
@@ -98,7 +102,7 @@ squad init            # guided setup so the team follows SQUAD_BOOTSTRAP.md
 squad doctor
 ```
 Start the session signed in to the **demo** subscription, with the destructive commands blocked (deny rules win
-over every allow rule, including `--yolo`). On Windows run this from Git Bash, after switching to the right
+over every allow rule, including `--yolo`). On Windows run this from your bash shell, after switching to the right
 window profile (see [Multiple tenants / subscriptions](#multiple-tenants--subscriptions)):
 ```bash
 az account set --subscription "<demo-subscription-id>"
@@ -128,7 +132,7 @@ The Infra member runs it before the first `apply` (M2); you can also run it your
 
 ## Multiple tenants / subscriptions
 
-Use **one Git Bash window per tenant/project**, each with its own Azure CLI profile via `AZURE_CONFIG_DIR`, so the
+Use **one bash window per tenant/project**, each with its own Azure CLI profile via `AZURE_CONFIG_DIR`, so the
 scripts, Terraform and azure-mcp all read the same sign-in. Add a function to `~/.bashrc`:
 
 ```bash

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run Podium locally in mock mode (no Azure access). Creates .venv on first run; honours PIP_INDEX_URL.
-# On Windows, run it with Git Bash (not WSL bash).
+# On Windows, run it from a bash shell on Windows: Git Bash or MSYS2 (MINGW64/UCRT64), not WSL bash.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

@@ -140,17 +140,21 @@
 - Redirect URI is added after apply (web app name has an apply-time suffix): `az ad app update --id <appId> --web-redirect-uris "<app_url>/.auth/login/aad/callback"`.
 - Lab test users (exec-demo, ir-demo) not yet assigned.
 **Why:** Completes OQ-07/OQ-10 inputs for the M2 apply.
-### 2026-11-20: Git Bash is the single Windows shell for this project
+### 2026-11-20: A single bash shell on Windows (Git Bash or MSYS2)
 **By:** Infra (requested by Rob McKenna)
+**Revised:** 2026-11-20 per Rob's PR #15 review.
 
 #### What
-- On Windows, `az`, `terraform`, `gh`, `git`, the `.sh` scripts and `copilot --agent squad` all run from Git Bash.
-- PowerShell is used only via `pwsh -File` run from Git Bash (for example `pwsh -File ./Reconcile-PodiumRepo.ps1 ...`). PowerShell 7 stays installed because Copilot CLI uses it internally on Windows.
-- One Git Bash window per tenant/project, each with its own `AZURE_CONFIG_DIR` as a drive-letter path (`C:/azconfig/<name>`, never `/c/...`).
+- On Windows, `az`, `terraform`, `gh`, `git`, the `.sh` scripts and `copilot --agent squad` all run from one bash shell: Git Bash or MSYS2 (MINGW64/UCRT64), not WSL bash. The tested setup is MSYS2 UCRT64.
+- PowerShell is used only via `pwsh -File` run from that bash shell (for example `pwsh -File ./Reconcile-PodiumRepo.ps1 ...`). PowerShell 7 stays installed because Copilot CLI uses it internally on Windows.
+- One bash window per tenant/project, each with its own `AZURE_CONFIG_DIR` as a drive-letter path (`C:/azconfig/<name>`, never `/c/...`).
+- Tool folders (`squad.exe`, Python 3.12 and its `Scripts` folder) go on the Windows user PATH, not into `~/.bashrc`. A raw `$LOCALAPPDATA` in `~/.bashrc` expands to `C:\...`, which puts a drive-letter colon into PATH and breaks it.
+- In MSYS2, set the Windows user environment variable `MSYS2_PATH_TYPE=inherit` so the shell sees the Windows PATH (Git Bash does this by default).
+- After any PATH change, open a new terminal and restart Copilot.
 - `MSYS_NO_PATHCONV=1` is no longer exported script-wide in `preflight.sh`, `package-app.sh` or `run-local.sh`. It is applied as a per-command prefix only on `az` calls that pass `/subscriptions/...` IDs (none today).
 
 #### Why
-- Mixing PowerShell and Git Bash caused an Azure CLI profile mismatch: azure-mcp and Terraform read a different `AZURE_CONFIG_DIR` than the scripts.
+- Mixing PowerShell and bash caused an Azure CLI profile mismatch: azure-mcp and Terraform read a different `AZURE_CONFIG_DIR` than the scripts.
 - A script-wide `MSYS_NO_PATHCONV` breaks MSYS-to-Windows path conversion for other arguments (for example `az webapp deploy --src-path`).
 
 ### 2026-11-20: M2 PostgreSQL SKU — B2s and B1ms rejected in westus3; GP_Standard_D2ds_v5 applied
