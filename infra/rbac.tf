@@ -11,6 +11,7 @@ locals {
     search_service_contributor     = "7ca78c08-252a-4471-8644-bb5ff32d4ba0"
     key_vault_secrets_user         = "4633458b-17de-408a-b874-0445c86b69e6"
     key_vault_administrator        = "00482a5a-887f-4fb3-b363-3b7fe8e74483"
+    monitoring_metrics_publisher   = "3913510d-42f4-4e42-8a64-420c390055eb"
   }
 
   app_principal_id = azurerm_linux_web_app.main.identity[0].principal_id
@@ -22,6 +23,7 @@ locals {
     foundry_project_user  = { scope = azurerm_cognitive_account_project.podium.id, role = "foundry_user" }
     search_index_data     = { scope = azurerm_search_service.main.id, role = "search_index_data_contributor" }
     search_service        = { scope = azurerm_search_service.main.id, role = "search_service_contributor" }
+    app_insights_publish  = { scope = azurerm_application_insights.main.id, role = "monitoring_metrics_publisher" }
   }
 }
 

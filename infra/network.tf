@@ -9,7 +9,14 @@ locals {
   vnet_id       = local.create_vnet ? azurerm_virtual_network.main[0].id : var.existing_vnet_id
   subnet_app_id = local.create_vnet ? azurerm_subnet.app[0].id : data.azurerm_subnet.byo_app[0].id
   subnet_pe_id  = local.create_vnet ? azurerm_subnet.private_endpoints[0].id : data.azurerm_subnet.byo_pe[0].id
-  dns_zone_keys = concat(["cognitiveservices", "openai", "services_ai", "search", "postgres"], var.enable_key_vault ? ["vault"] : [])
+  # Azure Monitor Private Link Scope zones (monitoring.tf). "blob" is a DNS zone for the Azure Monitor agent
+  # solution-pack endpoint, not a storage account in this deployment.
+  monitor_dns_zone_keys = ["monitor", "oms", "ods", "agentsvc", "blob"]
+  dns_zone_keys = concat(
+    ["cognitiveservices", "openai", "services_ai", "search", "postgres"],
+    local.monitor_dns_zone_keys,
+    var.enable_key_vault ? ["vault"] : []
+  )
   dns_zone_names_all = {
     cognitiveservices = "privatelink.cognitiveservices.azure.com"
     openai            = "privatelink.openai.azure.com"
@@ -17,6 +24,11 @@ locals {
     search            = "privatelink.search.windows.net"
     postgres          = "privatelink.postgres.database.azure.com"
     vault             = "privatelink.vaultcore.azure.net"
+    monitor           = "privatelink.monitor.azure.com"
+    oms               = "privatelink.oms.opinsights.azure.com"
+    ods               = "privatelink.ods.opinsights.azure.com"
+    agentsvc          = "privatelink.agentsvc.azure-automation.net"
+    blob              = "privatelink.blob.core.windows.net"
   }
   dns_zone_names = { for k in local.dns_zone_keys : k => local.dns_zone_names_all[k] }
   dns_zone_ids   = var.create_private_dns_zones ? { for k, z in azurerm_private_dns_zone.this : k => z.id } : var.existing_private_dns_zone_ids

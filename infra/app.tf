@@ -38,8 +38,10 @@ locals {
     AUTH_MODE  = "easyauth"
     MOCK_AZURE = "false"
 
-    APPLICATIONINSIGHTS_CONNECTION_STRING = azurerm_application_insights.main.connection_string
-    OTEL_SERVICE_NAME                     = "podium"
+    # Local auth is off on Application Insights: the exporter must send with the system-assigned identity.
+    APPLICATIONINSIGHTS_CONNECTION_STRING     = azurerm_application_insights.main.connection_string
+    APPLICATIONINSIGHTS_AUTHENTICATION_STRING = "Authorization=AAD"
+    OTEL_SERVICE_NAME                         = "podium"
 
     # The build-time pip install reads PIP_INDEX_URL, so it always points at the approved index.
     SCM_DO_BUILD_DURING_DEPLOYMENT = "true"

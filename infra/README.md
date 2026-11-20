@@ -9,13 +9,16 @@ This folder deploys the Podium demo to one resource group, following `SQUAD_BOOT
 - a Linux App Service with Easy Auth;
 - an optional Key Vault;
 - the network: a VNet, private endpoints and private DNS;
-- monitoring.
+- monitoring: Log Analytics, Application Insights and an Azure Monitor Private Link Scope (AMPLS).
 
 The design has these properties:
 
-- **Keyless.** Every data plane has local or key auth disabled, and the app uses only its system-assigned identity.
-- **Private.** Every data plane has public access disabled and is reached through a private endpoint. Only the web
-  app is public, and it sits behind Entra sign-in.
+- **Keyless.** Every data plane, including Log Analytics and Application Insights, has local or key auth
+  disabled. The app uses only its system-assigned identity, also for telemetry (`Monitoring Metrics Publisher`
+  on Application Insights). The Application Insights connection string is an endpoint and resource identifier,
+  not a credential: with local auth off, ingestion without an Entra token is rejected.
+- **Private.** Every data plane, including monitoring ingestion and query, has public access disabled and is
+  reached through a private endpoint. Only the web app is public, and it sits behind Entra sign-in.
 - **No Azure Storage accounts** (zero), **no hub or `Microsoft.MachineLearningServices` resources**, and **no
   relay or messaging service**. Real time runs on native WebSockets on App Service.
 
@@ -30,7 +33,7 @@ The design has these properties:
 | `postgres.tf` | PostgreSQL Flexible Server (Entra only, app identity as administrator, `VECTOR`, database `podium`) |
 | `app.tf` | App Service plan, web app, all §8 app settings, Easy Auth v2 |
 | `rbac.tf` | Role assignments for the app identity and the deployer |
-| `monitoring.tf` | Log Analytics workspace and workspace-based Application Insights |
+| `monitoring.tf` | Log Analytics workspace, workspace-based Application Insights (both Entra-only, no public ingestion or query), AMPLS with both scoped, and its private endpoint |
 | `outputs.tf` | §9.4 outputs |
 | `terraform.tfvars.example` | Copy to `terraform.tfvars` (git-ignored) |
 
@@ -177,7 +180,7 @@ The §9.3 names are fixed. `pip_index_url` is the one additive variable.
 | `subnet_cidrs` | `{ app = "10.40.0.0/24", private_endpoints = "10.40.1.0/24" }` | Used only when Terraform creates the VNet (also used in its NSG rules) |
 | `existing_vnet_id` | `null` | Bring your own VNet (see below) |
 | `create_private_dns_zones` | `true` | `false` means you supply `existing_private_dns_zone_ids` |
-| `existing_private_dns_zone_ids` | `{}` | Keys: `cognitiveservices`, `openai`, `services_ai`, `search`, `postgres`, and `vault` when Key Vault is enabled. Validated when `create_private_dns_zones = false` |
+| `existing_private_dns_zone_ids` | `{}` | Keys: `cognitiveservices`, `openai`, `services_ai`, `search`, `postgres`, `monitor`, `oms`, `ods`, `agentsvc`, `blob`, and `vault` when Key Vault is enabled. Validated when `create_private_dns_zones = false` |
 | `route_all_outbound_through_vnet` | `true` | Sets `vnet_route_all_enabled`. Needs an egress path (see [Egress](#egress-and-route-all-oq-07)) |
 | `allowed_ip_cidrs` | `[]` | Optional inbound allow-list for the main site, on top of Entra sign-in. Empty means no IP restriction |
 | `entra_auth_client_id` | — (required) | GUID of the app registration with the app roles `Executive`, `IR` and `Admin` |
@@ -212,7 +215,8 @@ When `existing_vnet_id` is set:
 - `vnet_address_space` and `subnet_cidrs` are ignored.
 - The deployer needs `Microsoft.Network/virtualNetworks/subnets/join/action` on both subnets.
 
-**Private DNS zones.** The Foundry endpoint is registered in all three Foundry zones.
+**Private DNS zones.** The Foundry endpoint is registered in all three Foundry zones, and the Azure Monitor
+endpoint in all five Azure Monitor zones.
 
 | Key | Zone |
 |---|---|
@@ -221,7 +225,15 @@ When `existing_vnet_id` is set:
 | `services_ai` | `privatelink.services.ai.azure.com` |
 | `search` | `privatelink.search.windows.net` |
 | `postgres` | `privatelink.postgres.database.azure.com` |
+| `monitor` | `privatelink.monitor.azure.com` (Azure Monitor global endpoints, Application Insights ingestion and Live Metrics) |
+| `oms` | `privatelink.oms.opinsights.azure.com` (Log Analytics, workspace-specific) |
+| `ods` | `privatelink.ods.opinsights.azure.com` (Log Analytics ingestion) |
+| `agentsvc` | `privatelink.agentsvc.azure-automation.net` (Log Analytics agent service) |
+| `blob` | `privatelink.blob.core.windows.net` (Azure Monitor agent solution packs; a **DNS zone only**, no storage account is created) |
 | `vault` | `privatelink.vaultcore.azure.net` (only with `enable_key_vault = true`) |
+
+In a landing zone, `privatelink.blob.core.windows.net` and `privatelink.monitor.azure.com` usually already exist
+centrally and are shared with other workloads; use `create_private_dns_zones = false` there.
 
 - **`create_private_dns_zones = true`** (the default): Terraform creates the zones in the demo resource group and
   links them to the VNet (yours or its own) with `registration_enabled = false`.
@@ -277,8 +289,8 @@ egress:
   fails.
 - **The build-time `pip install`** from `pip_index_url`. Without it, `package-app.sh` builds fail.
 
-Private-endpoint traffic (Foundry, Search, PostgreSQL, Key Vault) is not affected. It always uses the VNet,
-because the private DNS zones resolve to private IPs.
+Private-endpoint traffic (Foundry, Search, PostgreSQL, Azure Monitor, Key Vault) is not affected. It always uses
+the VNet, because the private DNS zones resolve to private IPs.
 
 Choose one option, record it in `.squad/decisions.md`, and approve it before the plan review:
 
@@ -293,6 +305,51 @@ Choose one option, record it in `.squad/decisions.md`, and approve it before the
 On a VNet that Terraform creates, `nsg-app` has outbound **allow** rules: 443 and 5432 to the private-endpoint
 subnet, 443 to `Internet`, and 53. It has no explicit outbound deny, so the default NSG rules still apply. The
 NSG does not create an egress path; routing does.
+
+## Monitoring (keyless and private)
+
+Approved by the human in the M2 plan review (`.squad/decisions.md`, "M2 plan review decisions").
+
+| Resource | Setting |
+|---|---|
+| Log Analytics workspace | `local_authentication_enabled = false`, `internet_ingestion_access_type = "Disabled"`, `internet_query_access_type = "Disabled"` |
+| Application Insights (workspace-based) | `local_authentication_enabled = false`, `internet_ingestion_enabled = false`, `internet_query_enabled = false` |
+| Azure Monitor Private Link Scope (`<base>-ampls`, global) | `ingestion_access_mode = "PrivateOnly"`, `query_access_mode = "PrivateOnly"`; the workspace and Application Insights are scoped resources |
+| Private endpoint `<base>-pe-monitor` | In `snet-private-endpoints`, subresource `azuremonitor`, registered in the five Azure Monitor zones ([Private DNS zones](#bring-your-own-vnet-and-dns)) |
+| Role assignment | App system-assigned identity → `Monitoring Metrics Publisher` on Application Insights |
+| App settings | `APPLICATIONINSIGHTS_CONNECTION_STRING` (endpoints and resource ID) and `APPLICATIONINSIGHTS_AUTHENTICATION_STRING = "Authorization=AAD"` (system-assigned form) |
+
+**How the app's telemetry stays private without route-all.** With regional VNet integration the app uses the
+VNet's DNS: Azure DNS plus every private zone linked to the VNet. The Azure Monitor names (for example
+`<region>.in.applicationinsights.azure.com`) therefore resolve to private IPs in `snet-private-endpoints`.
+Those are RFC1918 addresses, so App Service sends them through VNet integration even with
+`route_all_outbound_through_vnet = false`. No `WEBSITE_DNS_SERVER`, NAT gateway or route-all change is needed.
+`nsg-app` already allows 443 to the private-endpoint subnet, and `nsg-pe` allows 443 from `snet-app`.
+
+**Trade-offs.**
+
+- **Query is private-only.** The portal (Logs, Transaction search, Live Metrics) and `az monitor` queries work
+  only from a client that resolves the private zones and reaches the VNet (VPN, ExpressRoute, a jump host).
+  From the public internet the resources still appear in the portal, but queries are rejected. Azure Resource
+  Manager operations (Terraform, metrics on other resources) are unaffected.
+- **AMPLS DNS is shared.** The `privatelink.monitor.azure.com` records cover global Azure Monitor endpoints.
+  Inside this VNet, `PrivateOnly` ingestion blocks telemetry to any Azure Monitor resource that is not in this
+  AMPLS. That is acceptable for a single-workload demo VNet; in a landing zone, use one hub AMPLS and
+  `create_private_dns_zones = false`.
+- **`privatelink.blob.core.windows.net` is only a DNS zone.** It carries the solution-pack record that Azure
+  Monitor requires. This configuration creates no storage account, and the §9.5 storage check stays clean.
+- **The app must authenticate.** Local auth is off, so telemetry sent without an Entra token is rejected. M3
+  must configure `azure-monitor-opentelemetry` with `credential=DefaultAzureCredential()` (the app code does
+  not do this yet).
+
+References:
+
+- https://learn.microsoft.com/azure/azure-monitor/fundamentals/private-link-configure (the five DNS zones)
+- https://learn.microsoft.com/azure/azure-monitor/fundamentals/private-link-security (access modes)
+- https://learn.microsoft.com/azure/azure-monitor/app/azure-ad-authentication (`Monitoring Metrics Publisher`,
+  `APPLICATIONINSIGHTS_AUTHENTICATION_STRING`)
+- https://learn.microsoft.com/azure/app-service/overview-vnet-integration#azure-dns-private-zones and
+  [#routes](https://learn.microsoft.com/azure/app-service/overview-vnet-integration#routes)
 
 ## Easy Auth without a client secret
 
@@ -359,7 +416,10 @@ Policy notes:
 - `terraform plan` must show no policy denials. If policy requires a change to names, SKUs or network posture, it
   needs a decision entry and human approval before `apply`. Never work around policy outside Terraform.
 - Every data plane keeps `public_network_access_enabled = false` and local or key auth disabled
-  (`local_auth_enabled`, `local_authentication_enabled`, `password_auth_enabled = false`).
+  (`local_auth_enabled`, `local_authentication_enabled`, `password_auth_enabled = false`). Log Analytics and
+  Application Insights use `internet_ingestion_*`/`internet_query_*` instead of `public_network_access_enabled`.
+- The storage grep matches resource types only. The `privatelink.blob.core.windows.net` DNS zone (AMPLS) does
+  not match it and is not a storage account.
 
 ## Destroy (human only)
 
