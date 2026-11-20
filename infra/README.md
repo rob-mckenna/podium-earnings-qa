@@ -53,7 +53,8 @@ The resource group is `rg-<name_prefix>-<environment>-<suffix>`.
   (`C:\WINDOWS\system32\bash.exe`) or a separate PowerShell window: WSL does not see the Windows `terraform` and
   Python, and mixing shells gives `az`, Terraform and azure-mcp different `AZURE_CONFIG_DIR` profiles (see
   "Multiple tenants / subscriptions" in `README.md`). PowerShell 7 must still be installed because Copilot CLI
-  uses it internally on Windows.
+  uses it internally on Windows. Run any PowerShell script from Git Bash, for example
+  `pwsh -File ./Reconcile-PodiumRepo.ps1 ...`.
 - **Path conversion:** the scripts do not set `MSYS_NO_PATHCONV` script-wide, because that stops Git Bash
   converting paths for other arguments. If you run an `az` command that passes a `/subscriptions/...` resource ID
   (`--scope`, `--ids`, `az rest --url`), prefix just that command: `MSYS_NO_PATHCONV=1 az ...`.

@@ -32,8 +32,8 @@ project** — never a hub — zero storage accounts, and native WebSockets for r
 - Git, GitHub CLI (`gh`), Azure CLI 2.70+, Terraform 1.9+, Python 3.12 — from your organization's software catalog.
 - **Windows: run everything from Git Bash** (not WSL bash, not a separate PowerShell window): `az`, `terraform`,
   `gh`, `git`, the `.sh` scripts and `copilot --agent squad`. Keep PowerShell 7 installed, because Copilot CLI
-  uses it internally on Windows. If a step needs a PowerShell script, run it from Git Bash with
-  `pwsh -File ./<script>.ps1 ...`.
+  uses it internally on Windows.   If a step needs a PowerShell script such as `Reconcile-PodiumRepo.ps1`, run it from Git Bash with
+    `pwsh -File ./Reconcile-PodiumRepo.ps1 ...`.
 - **Squad CLI on Windows:** `winget install --id bradygaster.Squad --exact` may not add `squad.exe` to `PATH`.
   If `command -v squad` finds nothing in Git Bash, locate it and add its folder to `PATH` in `~/.bashrc`:
   ```bash

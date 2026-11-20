@@ -47,7 +47,7 @@ git clone <your-repo-url> podium-earnings-qa && cd podium-earnings-qa   # M2 mer
 
 **Windows: run every step from Git Bash** (not WSL bash, not a separate PowerShell window): `az`, `terraform`,
 `gh`, `git`, the `./scripts/*.sh` scripts and `copilot --agent squad`. Keep PowerShell 7 installed, because
-Copilot CLI uses it internally on Windows. For a PowerShell script, run `pwsh -File ./<script>.ps1 ...` from
+Copilot CLI uses it internally on Windows. For a PowerShell script such as `Reconcile-PodiumRepo.ps1`, run `pwsh -File ./Reconcile-PodiumRepo.ps1 ...` from
 Git Bash. The scripts do not set `MSYS_NO_PATHCONV` script-wide; prefix it (`MSYS_NO_PATHCONV=1 az ...`) only on
 an `az` command that passes a `/subscriptions/...` resource ID.
 
