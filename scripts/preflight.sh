@@ -14,7 +14,20 @@
 # Optional environment overrides (defaults are the kit placeholders / defaults):
 #   APPROVED_NPM_REGISTRY, APPROVED_COPILOT_CLI_VERSION, APPROVED_SQUAD_CLI_VERSION
 #   CHAT_MODEL, EMBEDDING_MODEL, VOICE_MODEL, TRANSCRIBE_MODEL, GPT_LIVE_MODEL
+#
+# On Windows, run it with Git Bash (not WSL bash) so it uses the same az login, Terraform and Python.
 set -euo pipefail
+# Git Bash: stop MSYS rewriting Azure resource IDs such as /subscriptions/... into Windows paths (ignored elsewhere).
+export MSYS_NO_PATHCONV=1
+
+# Resolve Python once. `command -v python3` can find the Windows Store stub, which runs nothing, so require a
+# working `--version` and fall back to `python`.
+PY=""
+for c in python3 python; do
+  cand="$(command -v "$c" 2>/dev/null || true)"
+  if [ -n "$cand" ] && "$cand" --version >/dev/null 2>&1; then PY="$cand"; break; fi
+done
+
 SUB="${1:?subscription id required}"
 REGION="${2:-eastus2}"
 READ_ONLY="${PREFLIGHT_READ_ONLY:-0}"
@@ -34,9 +47,11 @@ ok()   { echo "  ok: $*"; }
 warn() { echo "  WARN: $*"; }
 
 echo "== Tooling"
-for t in az terraform git gh python3 node npm copilot squad dotnet docker; do
+for t in az terraform git gh node npm copilot squad dotnet docker; do
   if command -v "$t" >/dev/null 2>&1; then printf "  %-10s ok\n" "$t"; else printf "  %-10s MISSING\n" "$t"; fi
 done
+if [ -n "$PY" ]; then ok "Python: $("$PY" --version 2>&1 | head -n1) ($PY)"
+else fail "Python 3 not found (python3 or python on the PATH; package-app.sh needs it)"; fi
 
 echo "== Approved developer tooling (npm is for developer CLIs only, never for the app)"
 if command -v npm >/dev/null 2>&1; then

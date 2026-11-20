@@ -45,6 +45,8 @@ git clone <your-repo-url> podium-earnings-qa && cd podium-earnings-qa   # M2 mer
 ./scripts/preflight.sh <subscription-id> eastus2
 ```
 
+On Windows, use Git Bash, not WSL bash, to run the `./scripts/*.sh` scripts.
+
 ✅ **Checkpoint:** preflight shows tools ok, approved registry/versions reported, the app has no
 `package.json`/`node_modules`/CDN scripts, providers registered, every model listed for your region, and
 "no storage accounts", "no hub resources", "no relay service" for `infra/`.
@@ -139,6 +141,8 @@ from your browser — it is outside the network. That is the point.
 ```bash
 cd .. && ./scripts/package-app.sh          # (you or the squad) written by the squad in M2; zip deploy with Entra auth
 ```
+
+On Windows, use Git Bash, not WSL bash, to run `./scripts/package-app.sh`.
 
 Sign in as **ir-demo**. Open **Admin** (`<app_url>/admin.html`) → **Readiness**, **Network diagnostics**, then
 **Ingest collateral** and **Seed**. (Alternative from inside the VNet: `az webapp ssh -g $RG -n $(terraform -chdir=infra output -raw app_name)`,

@@ -44,7 +44,8 @@ The resource group is `rg-<name_prefix>-<environment>-<suffix>`.
 
 ## Prerequisites
 
-- **Tools:** Terraform ≥ 1.9, Azure CLI, `bash` and `zip` (the scripts are bash), and optionally `tflint` and
+- **Tools:** Terraform ≥ 1.9, Azure CLI, `bash` (the scripts are bash), Python 3 (`python3` or `python`; the
+  scripts use it to build and check the zip), and optionally `tflint` and
   `checkov`. Providers come from the registry or mirror your organisation allows. `.terraform.lock.hcl` is
   committed, so `terraform init` installs exactly the pinned versions.
 - **Windows: use Git Bash for the `.sh` scripts** (`scripts/preflight.sh`, `scripts/package-app.sh`), for example:
@@ -53,10 +54,10 @@ The resource group is `rg-<name_prefix>-<environment>-<suffix>`.
   & "C:\Program Files\Git\bin\bash.exe" scripts/package-app.sh
   ```
 
-  Do not use `C:\WINDOWS\system32\bash.exe`. That is WSL bash: it does not see the Windows `terraform` and `zip`
-  tools, and its `az` sign-in and selected subscription are separate from your Windows `az`. Git for Windows
-  does not ship `zip`, so install one and put it on the `PATH` that Git Bash sees. See
-  [What `package-app.sh` needs](#what-package-appsh-needs).
+  Do not use `C:\WINDOWS\system32\bash.exe`. That is WSL bash: it does not see the Windows `terraform` and
+  Python, and its `az` sign-in and selected subscription are separate from your Windows `az`. Both scripts set
+  `MSYS_NO_PATHCONV=1` so Git Bash does not rewrite Azure resource IDs (`/subscriptions/...`) into Windows
+  paths; other platforms ignore it. See [What `package-app.sh` needs](#what-package-appsh-needs).
 - **Demo subscription:** run `az login`, then `az account set --subscription <id>`. Then confirm
   `az account show --query id -o tsv` matches `subscription_id` in `terraform.tfvars`. Check this before every
   plan, apply or deploy (guardrail 15).
@@ -144,7 +145,8 @@ On Windows, run it with Git Bash from the repository root:
 `package-app.sh` (also the `deploy_command` output) does the following:
 
 1. Checks that `az account show` matches `subscription_id` in `infra/terraform.tfvars`.
-2. Zips `app/`, `data/` and `requirements.txt`.
+2. Zips `app/`, `data/` and `requirements.txt` with `python -m zipfile` (without `__pycache__`, `.pyc` and tool
+   caches), then lists the zip and stops before deploying unless all three are at its top level.
 3. Runs `az webapp deploy --type zip` with your Entra sign-in. It uses no storage account and no publishing
    credentials.
 
@@ -155,16 +157,17 @@ App Service then builds the app (`SCM_DO_BUILD_DURING_DEPLOYMENT=true`) and inst
 
 The script stops with an error if any of these is missing:
 
-- `bash` with the usual utilities the script calls (`sed`, `head`, `du`, `cut`, `mkdir`, `rm`). Git Bash and
+- `bash` with the usual utilities the script calls (`sed`, `head`, `grep`, `tr`, `du`, `cut`, `mkdir`, `rm`). Git Bash and
   Linux/macOS shells provide them.
-- `az`, `terraform` and `zip` on the `PATH`.
+- `az` and `terraform` on the `PATH`, and a working Python 3 (`python3`, or `python` if `python3` is missing or
+  is the Windows Store stub). No `zip` tool is needed.
 - `az login` done, with the active subscription equal to `subscription_id` in `infra/terraform.tfvars`.
 - `infra/terraform.tfvars` present with a `subscription_id = "…"` line.
 - The Terraform state from your `apply`: the script reads the `resource_group`, `app_name` and `app_url`
   outputs with `terraform -chdir=infra output`.
 - `app/`, `data/` and `requirements.txt` at the repository root.
 
-The script writes the zip to `.package/` and deletes it after the deploy.
+The script stages the files in `.package/stage/`, writes the zip to `.package/` and deletes both after the deploy.
 
 ### Checking the deploy
 
