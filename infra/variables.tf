@@ -134,9 +134,9 @@ variable "search_sku" {
 }
 
 variable "postgres_sku" {
-  description = "PostgreSQL Flexible Server SKU (GP_Standard_D2ds_v5 for heavier demos)."
+  description = "PostgreSQL Flexible Server SKU. General Purpose by default because Burstable SKUs were unavailable in westus3."
   type        = string
-  default     = "B_Standard_B2s"
+  default     = "GP_Standard_D2ds_v5"
 }
 
 variable "postgres_version" {

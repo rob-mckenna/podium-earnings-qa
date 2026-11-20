@@ -598,7 +598,7 @@ enabled). **Deployer:** `Foundry User` on the project; `Key Vault Administrator`
 | `app_service_sku` | `B2` | |
 | `python_version` | `3.12` | |
 | `search_sku` | `basic` | `basic` or `standard` |
-| `postgres_sku` | `B_Standard_B2s` | `GP_Standard_D2ds_v5` for heavier demos |
+| `postgres_sku` | `GP_Standard_D2ds_v5` | General Purpose. Burstable SKUs (`B_Standard_B2s`, `B_Standard_B1ms`) were unavailable in westus3 (`SkuNotAvailable`); use one only where available |
 | `postgres_version` | `16` | |
 | `enable_key_vault` | `false` | |
 | `chat_model` | `{ name = "gpt-5.6-luna", version = "2026-07-09", sku = "GlobalStandard", capacity = 50 }` | |
