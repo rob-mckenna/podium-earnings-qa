@@ -9,7 +9,14 @@ from __future__ import annotations
 import io
 from typing import Any
 
-from app.adapters.azure_common import DI_TIMEOUT_S, call, credential
+from app.adapters.azure_common import (
+    CONNECT_TIMEOUT_S,
+    DI_REQUEST_READ_TIMEOUT_S,
+    DI_TIMEOUT_S,
+    call,
+    credential,
+    sdk_client_kwargs,
+)
 from app.config import Settings
 
 MODEL_ID = "prebuilt-layout"
@@ -27,7 +34,9 @@ class AzureDocumentIntelligence:
             from azure.ai.documentintelligence import DocumentIntelligenceClient
 
             self._client = DocumentIntelligenceClient(
-                endpoint=self._settings.foundry_account_endpoint, credential=credential()
+                endpoint=self._settings.foundry_account_endpoint,
+                credential=credential(),
+                **sdk_client_kwargs(),
             )
         return self._client
 
@@ -41,6 +50,8 @@ class AzureDocumentIntelligence:
                 features=["styleFont"],
                 string_index_type="unicodeCodePoint",
                 content_type="application/octet-stream",
+                connection_timeout=CONNECT_TIMEOUT_S,
+                read_timeout=DI_REQUEST_READ_TIMEOUT_S,
             )
             result = poller.result(timeout=timeout_s)
             return result.as_dict()  # wire-format (camelCase) keys, the shape the chunker reads
@@ -52,6 +63,8 @@ class AzureDocumentIntelligence:
         from azure.ai.documentintelligence import DocumentIntelligenceAdministrationClient
 
         client = DocumentIntelligenceAdministrationClient(
-            endpoint=self._settings.foundry_account_endpoint, credential=credential()
+            endpoint=self._settings.foundry_account_endpoint,
+            credential=credential(),
+            **sdk_client_kwargs(),
         )
         call("di.ping", lambda t: client.get_resource_details(timeout=t))

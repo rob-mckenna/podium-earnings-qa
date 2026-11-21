@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import logging
 import random
@@ -54,13 +55,12 @@ def test_exception_message_never_reaches_span_sync(spans):
     assert SECRET not in dump and "RuntimeError" in dump
 
 
-@pytest.mark.asyncio
-async def test_exception_message_never_reaches_span_async(spans):
+def test_exception_message_never_reaches_span_async(spans):
     async def boom():
         raise RuntimeError(SECRET)
 
     with pytest.raises(RuntimeError):
-        await aretry_call(boom, name="db.op", retries=0)
+        asyncio.run(aretry_call(boom, name="db.op", retries=0))
     dump = _dump(spans)
     assert SECRET not in dump and "RuntimeError" in dump
 
@@ -78,8 +78,7 @@ def test_client_errors_are_not_retried_except_408_429(status, calls):
     assert len(n) == calls
 
 
-@pytest.mark.asyncio
-async def test_client_errors_are_not_retried_async():
+def test_client_errors_are_not_retried_async():
     n = []
 
     async def op():
@@ -90,7 +89,7 @@ async def test_client_errors_are_not_retried_async():
         return None
 
     with pytest.raises(_HttpError):
-        await aretry_call(op, name="x", sleep=nosleep)
+        asyncio.run(aretry_call(op, name="x", sleep=nosleep))
     assert len(n) == 1
 
 

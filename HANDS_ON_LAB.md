@@ -185,10 +185,12 @@ cd .. && ./scripts/package-app.sh          # (you or the squad) written by the s
 
 On Windows, run it from your bash shell (not WSL bash or PowerShell).
 
-Sign in as **ir-demo**. Open **Admin** (`<app_url>/admin.html`) → **Readiness**, **Network diagnostics**, then
-**Ingest collateral** and **Seed**. (Alternative from inside the VNet: `az webapp ssh -g $RG -n $(terraform -chdir=infra output -raw app_name)`,
+Sign in as **ir-demo** (Admin role) and call the admin API, or use the CLI from inside the VNet. There is no
+Admin page yet: readiness is `GET <app_url>/readyz`, network diagnostics `GET <app_url>/api/diag/network`,
+and ingest and seed are `POST <app_url>/api/admin/ingest` and `POST <app_url>/api/admin/seed` (diag, ingest and
+seed need the Admin role). CLI: `az webapp ssh -g $RG -n $(terraform -chdir=infra output -raw app_name)`,
 then `python -m app.ingest && python -m app.seed`. Re-ingesting an unchanged PDF is a no-op; after a chunker or
-detection fix, run `python -m app.ingest --force` to create a new current version from the same PDF.)
+detection fix, run `python -m app.ingest --force` to create a new current version from the same PDF.
 
 | Step | Expected |
 |---|---|

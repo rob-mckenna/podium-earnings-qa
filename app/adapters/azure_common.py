@@ -19,6 +19,17 @@ SCOPE_SEARCH = "https://search.azure.com/.default"
 
 CALL_TIMEOUT_S = 30.0
 DI_TIMEOUT_S = 180.0
+CONNECT_TIMEOUT_S = 10.0
+DI_REQUEST_READ_TIMEOUT_S = 60.0
+
+
+def sdk_client_kwargs(read_timeout_s: float = CALL_TIMEOUT_S) -> dict[str, Any]:
+    """azure-core client options: no SDK-level retries (app.resilience owns them) and explicit timeouts."""
+    return {
+        "retry_total": 0,
+        "connection_timeout": CONNECT_TIMEOUT_S,
+        "read_timeout": read_timeout_s,
+    }
 
 
 @lru_cache
@@ -33,13 +44,14 @@ def openai_client(settings: Settings, timeout_s: float = CALL_TIMEOUT_S) -> Any:
     """OpenAI v1 client on the Foundry resource; the provider fetches a bearer token per request."""
     if not settings.azure_openai_endpoint:
         raise RuntimeError("AZURE_OPENAI_ENDPOINT is not set")
+    import httpx
     from azure.identity import get_bearer_token_provider
     from openai import OpenAI
 
     return OpenAI(
         base_url=settings.azure_openai_endpoint,
         api_key=get_bearer_token_provider(credential(), SCOPE_COGNITIVE),
-        timeout=timeout_s,
+        timeout=httpx.Timeout(timeout_s, connect=CONNECT_TIMEOUT_S),
         max_retries=0,  # retries are owned by app.resilience
     )
 

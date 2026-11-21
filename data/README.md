@@ -37,7 +37,7 @@ appear in the index, embeddings, prompts, Executive API responses or Executive p
 | Retrieval — exact | Canonical question (e.g. FQ-001's) | That block, confidence ≥ threshold, approved bullets verbatim, page highlighted |
 | Retrieval — synonym | "Was the fourth-quarter MCR in line …?", "Where did DCP end the year?" | FQ-003 / FQ-003-P2 via the synonym map |
 | Retrieval — redirect | "Are you looking to sell the retail business?" | Rule fires first → FQ-R01, `deterministic: true`, `rule_id` shown |
-| Retrieval — abstain | "What is your international expansion strategy in Europe?" | "No approved answer — IR alerted"; nothing generated |
+| Retrieval — abstain | "What is your international expansion strategy in Europe?" | "No approved answer — route to IR"; nothing generated |
 | Retrieval — multi-part | E-115…E-123 | Every labelled part matched (redirect parts deterministic) |
 | Retrieval — follow-up | "What would put you at the low end of the EPS guide?" after FQ-001 | FQ-001-P1 (if-pressed child) |
 | Grading — wrong figure | PA-006 ("88.6%") | KP1 `incorrect` via the deterministic figure check |

@@ -371,4 +371,4 @@ class RetrievalCore:
             }
         )
         if rationale:
-            log.info("pick rationale", extra={"sub_index": index, "rationale": rationale})
+            log.debug("pick rationale", extra={"sub_index": index, "rationale": rationale})

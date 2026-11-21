@@ -24,3 +24,21 @@
   always a candidate ID. A broader rule (any topic word) broke correct answers in the replay (E-007, E-028, E-053,
   E-118), so synonym groups only plus the coverage condition.
 - **Demo default retriever:** `RETRIEVER=search` (code default already `search`; set the app setting to `search`).
+
+## Final review fix-up (Lead + Security reviews on PR #28)
+- **H1 span hygiene:** `app.resilience` no longer calls `record_exception`; it adds an `exception` event with only
+  `exception.type` and `podium.error_code` (`http_<n>` or `error`), error status without description.
+  `app.telemetry.ExceptionScrubber` (span processor passed to the distro) strips `exception.message`,
+  `exception.stacktrace` and status descriptions from every exported span (FastAPI/ASGI records 500s itself).
+  Log handlers added by the distro are wrapped (`scrub_handler`) so exported log records carry no traceback text.
+  Also set: `instrumentation_options={"psycopg2": {"enabled": False}}`, and `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT`
+  / `AZURE_TRACING_GEN_AI_CONTENT_RECORDING_ENABLED` default to `false` (setdefault, an explicit env wins).
+- **H2/N3 guardrail 19:** one retry layer. Search/Search index/DI/DI admin clients: `retry_total=0`,
+  `connection_timeout=10`, `read_timeout=30`; DI `begin_analyze_document` per-request connect 10 s / read 60 s;
+  OpenAI `max_retries=0` with `httpx.Timeout(30, connect=10)`. PostgreSQL attempts use `pool.connection(timeout=)` and
+  `set_config('statement_timeout', ..., true)` (120 s for `save_document`). 4xx other than 408/429 are not retried.
+  `save_document` remembers `MAX(document.id)` on its first attempt; a retry that finds a matching row above it
+  (same sha256 + filename) returns it instead of inserting a second version. No schema change.
+- **NB2:** pick rationale logged at DEBUG only.
+- **N8:** HANDS_ON_LAB.md points to `/readyz`, `/api/diag/network`, `/api/admin/*` and `python -m app.ingest [--force]`
+  (no `admin.html`); data/README.md abstain wording is "route to IR" (the app does not alert anyone).

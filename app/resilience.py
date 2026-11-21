@@ -29,6 +29,27 @@ def _backoff(attempt: int, rng: random.Random | None) -> float:
     return (rng or random).uniform(0, ceiling)
 
 
+def _status(exc: BaseException) -> int | None:
+    code = getattr(exc, "status_code", None)
+    if code is None:
+        code = getattr(getattr(exc, "response", None), "status_code", None)
+    return code if isinstance(code, int) else None
+
+
+def _retryable(exc: BaseException) -> bool:
+    """4xx means the request itself is wrong; only 408 and 429 are worth repeating."""
+    code = _status(exc)
+    return code is None or not (400 <= code < 500) or code in (408, 429)
+
+
+def _record_failure(span: trace.Span, exc: BaseException) -> None:
+    """Exception messages can echo internal text (e.g. SQL DETAIL lines): record only type and a safe code."""
+    code = _status(exc)
+    safe = f"http_{code}" if code else "error"
+    span.add_event("exception", {"exception.type": type(exc).__name__, "podium.error_code": safe})
+    span.set_status(trace.Status(trace.StatusCode.ERROR))
+
+
 def retry_call[T](
     op: Callable[[float], T],
     *,
@@ -41,14 +62,14 @@ def retry_call[T](
 ) -> T:
     """Run `op(timeout_s)`; `op` must pass the timeout to the underlying client."""
     retries = min(max(retries, 0), MAX_RETRIES)
-    with _tracer.start_as_current_span(name) as span:
+    with _tracer.start_as_current_span(name, record_exception=False, set_status_on_exception=False) as span:
         for attempt in range(retries + 1):
             try:
                 return op(timeout_s)
             except retry_on as exc:
                 span.set_attribute("podium.attempts", attempt + 1)
-                if attempt >= retries:
-                    span.record_exception(exc)
+                if attempt >= retries or not _retryable(exc):
+                    _record_failure(span, exc)
                     raise
                 _log.warning("%s failed (%s); retry %d/%d", name, type(exc).__name__, attempt + 1, retries)
                 sleep(_backoff(attempt, rng))
@@ -67,15 +88,15 @@ async def aretry_call[T](
 ) -> T:
     """Async variant: each attempt is bounded by `asyncio.timeout(timeout_s)`."""
     retries = min(max(retries, 0), MAX_RETRIES)
-    with _tracer.start_as_current_span(name) as span:
+    with _tracer.start_as_current_span(name, record_exception=False, set_status_on_exception=False) as span:
         for attempt in range(retries + 1):
             try:
                 async with asyncio.timeout(timeout_s):
                     return await op()
             except retry_on as exc:
                 span.set_attribute("podium.attempts", attempt + 1)
-                if attempt >= retries:
-                    span.record_exception(exc)
+                if attempt >= retries or not _retryable(exc):
+                    _record_failure(span, exc)
                     raise
                 _log.warning("%s failed (%s); retry %d/%d", name, type(exc).__name__, attempt + 1, retries)
                 await sleep(_backoff(attempt, rng))

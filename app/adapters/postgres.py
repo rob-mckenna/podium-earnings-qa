@@ -14,7 +14,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from app.adapters.azure_common import SCOPE_POSTGRES, call, credential
+from app.adapters.azure_common import CALL_TIMEOUT_S, SCOPE_POSTGRES, call, credential
 from app.adapters.pg_schema import REFERENCE_TABLES, ddl_statements
 from app.config import Settings
 from app.models import Candidate, SearchContext
@@ -23,6 +23,7 @@ RRF_K = 60
 CONTEXT_BOOST = 0.15
 POOL_MAX = 5
 STATEMENT_TIMEOUT_MS = 30_000
+SAVE_DOCUMENT_TIMEOUT_S = 120.0
 _BLOCK_COLUMNS = (
     "id",
     "parent_id",
@@ -125,17 +126,23 @@ class Database:
             self._pool.open(wait=True, timeout=30)
         return self._pool
 
-    def run[T](self, name: str, fn: Callable[[Any], T]) -> T:
-        """Run `fn(connection)` in one transaction; retried as a whole, so `fn` must be idempotent."""
+    def run[T](self, name: str, fn: Callable[[Any], T], timeout_s: float = CALL_TIMEOUT_S) -> T:
+        """Run `fn(connection)` in one transaction; retried as a whole, so `fn` must be idempotent.
 
-        def op(_timeout_s: float) -> T:
+        Each attempt is bounded by `timeout_s`: the pool wait and the server-side statement timeout.
+        """
+
+        def op(attempt_timeout_s: float) -> T:
             from psycopg.rows import dict_row
 
-            with self._get_pool().connection() as conn:
+            with self._get_pool().connection(timeout=attempt_timeout_s) as conn:
                 conn.row_factory = dict_row
+                conn.execute(
+                    "SELECT set_config('statement_timeout', %s, true)", [str(int(attempt_timeout_s * 1000))]
+                )
                 return fn(conn)
 
-        return call(f"postgres.{name}", op)
+        return call(f"postgres.{name}", op, timeout_s=timeout_s)
 
     def ensure_schema(self) -> None:
         stmts = ddl_statements(self._settings.embedding_dimensions)
@@ -327,7 +334,20 @@ class PostgresStore:
         internal_spans: Sequence[Mapping[str, Any]],
         retrieval_docs: Sequence[Mapping[str, Any]],
     ) -> dict[str, Any]:
+        baseline: list[int] = []  # highest document id before the first attempt, to spot a committed attempt
+
         def work(conn: Any) -> dict[str, Any]:
+            if baseline:
+                landed = conn.execute(
+                    f"{_DOC_SELECT} WHERE id > %s AND sha256 = %s AND filename = %s ORDER BY id LIMIT 1",
+                    [baseline[0], meta["sha256"], meta["filename"]],
+                ).fetchone()
+                if landed:  # the previous attempt committed before the connection dropped
+                    return landed
+            else:
+                baseline.append(
+                    conn.execute("SELECT COALESCE(MAX(id), 0) AS m FROM document").fetchone()["m"]
+                )
             previous = {
                 r["id"]: r for r in conn.execute("SELECT id, content_hash, version FROM block").fetchall()
             }
@@ -398,7 +418,7 @@ class PostgresStore:
                 conn.execute(_INSERT_RETRIEVAL_DOC, _retrieval_params(d))
             return doc
 
-        return self.db.run("save_document", work)
+        return self.db.run("save_document", work, timeout_s=SAVE_DOCUMENT_TIMEOUT_S)
 
     def list_documents(self) -> list[dict[str, Any]]:
         return self.db.run(

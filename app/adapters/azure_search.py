@@ -13,7 +13,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from app.adapters.azure_common import call, credential
+from app.adapters.azure_common import call, credential, sdk_client_kwargs
 from app.config import Settings
 from app.models import Candidate, SearchContext
 
@@ -160,6 +160,7 @@ class AzureSearchRetriever:
                 endpoint=self._settings.search_endpoint,
                 index_name=self._settings.search_index,
                 credential=credential(),
+                **sdk_client_kwargs(),
             )
         return self._client
 
@@ -221,7 +222,7 @@ class SearchIndexWriter:
             from azure.search.documents.indexes import SearchIndexClient
 
             self._index_client = SearchIndexClient(
-                endpoint=self._settings.search_endpoint, credential=credential()
+                endpoint=self._settings.search_endpoint, credential=credential(), **sdk_client_kwargs()
             )
         return self._index_client
 
@@ -233,6 +234,7 @@ class SearchIndexWriter:
                 endpoint=self._settings.search_endpoint,
                 index_name=self._settings.search_index,
                 credential=credential(),
+                **sdk_client_kwargs(),
             )
         return self._search_client
 

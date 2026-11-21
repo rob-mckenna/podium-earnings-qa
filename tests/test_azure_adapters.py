@@ -708,7 +708,7 @@ def test_openai_client_has_no_sdk_retries_and_explicit_connect_timeout(monkeypat
     assert client.timeout.connect <= 10 and client.timeout.read <= 60
 
 
-# ---------------------------------------------------------------- PostgreSQL attempt timeout + idempotent save
+# ---------------------------------------------------------------- PostgreSQL attempt timeout, idempotent save
 
 
 def test_postgres_attempts_are_bounded_by_pool_and_statement_timeout():
