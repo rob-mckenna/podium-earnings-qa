@@ -115,7 +115,10 @@ def test_topic_rule_does_not_override_a_pick_that_covers_more_of_the_question(ad
     part = ask(adapters, [("FQ-022", 0.60), ("FQ-001", 0.60)], "FQ-022", question=q)
     assert part.match["block_id"] == "FQ-022"
     q2 = "could you give us the Q4 revenue and EPS"
-    assert ask(adapters, [("FQ-022", 0.60), ("FQ-001", 0.61)], "FQ-022", question=q2).match["block_id"] == "FQ-022"
+    assert (
+        ask(adapters, [("FQ-022", 0.60), ("FQ-001", 0.61)], "FQ-022", question=q2).match["block_id"]
+        == "FQ-022"
+    )
 
 
 def test_topic_terms_expand_synonyms_and_match_whole_words():

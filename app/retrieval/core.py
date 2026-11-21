@@ -23,6 +23,7 @@ from app.models import Candidate, PickResult, SearchContext, SubQuestion
 from app.retrieval.normalize import normalise
 from app.retrieval.rules import IRRule, load_ir_rules, match_rule
 from app.retrieval.schemas import valid_spans
+from app.retrieval.topic import coverage, load_synonym_terms, topic_concepts, topic_matches
 
 log = logging.getLogger(__name__)
 FETCH_FACTOR = 3  # retrievers return several docs per block; ask for more than K, then aggregate
@@ -109,10 +110,17 @@ def _safe_confidence(value: float) -> float:
 
 
 class RetrievalCore:
-    def __init__(self, adapters: Adapters, settings: Settings, rules: Sequence[IRRule] | None = None) -> None:
+    def __init__(
+        self,
+        adapters: Adapters,
+        settings: Settings,
+        rules: Sequence[IRRule] | None = None,
+        synonyms: Sequence[Sequence[str]] | None = None,
+    ) -> None:
         self._a = adapters
         self._s = settings
         self._rules = list(rules) if rules is not None else load_ir_rules(settings.data_path)
+        self._synonyms = list(synonyms) if synonyms is not None else load_synonym_terms(settings.data_path)
 
     def ask(
         self,
@@ -180,7 +188,7 @@ class RetrievalCore:
                     pick = self._pick(part.text, candidates)
                 rationale, confidence = pick.rationale, _safe_confidence(pick.confidence)
                 picked_id = pick.block_id
-                final_id = self._guarded(picked_id, candidates, blocks, context_id)
+                final_id = self._guarded(picked_id, candidates, blocks, context_id, part.text, retriever_name)
                 if final_id is not None and confidence >= self._s.match_confidence_threshold:
                     with clock.stage("pg_ms"):
                         children = self._children(final_id)
@@ -212,10 +220,13 @@ class RetrievalCore:
         candidates: list[Candidate],
         blocks: dict[str, dict[str, Any]],
         context_id: str | None,
+        text: str,
+        retriever_name: str,
     ) -> str | None:
         if picked_id is None:
             return None
         scores = {c.block_id: c.score for c in candidates}
+        picked_id = self._topic_tiebreak(picked_id, scores, blocks, text)
         block = blocks[picked_id]
         parent_id = block.get("parent_id")
         if (
@@ -227,16 +238,41 @@ class RetrievalCore:
             picked_id = parent_id
         if self._s.min_retrieval_score > 0 and scores[picked_id] < self._s.min_retrieval_score:
             return None
-        if self._s.family_margin > 0:
+        margin = getattr(self._s, f"family_margin_{retriever_name}", 0.0)
+        if margin > 0:
             family: dict[str, float] = {}
             for block_id, score in scores.items():
                 key = block_id.split("-P")[0]
                 family[key] = max(family.get(key, 0.0), score)
             own = family[picked_id.split("-P")[0]]
             others = [s for k, s in family.items() if k != picked_id.split("-P")[0]]
-            if others and own - max(others) < self._s.family_margin:
+            if others and own - max(others) < margin:
                 return None
         return picked_id
+
+    def _topic_tiebreak(
+        self, picked_id: str, scores: dict[str, float], blocks: dict[str, dict[str, Any]], text: str
+    ) -> str:
+        picked = blocks[picked_id]
+        named = topic_concepts(text, self._synonyms, synonyms_only=True)
+        if picked.get("kind") != "focus_question" or not named or topic_matches(picked.get("topic"), named):
+            return picked_id
+        concepts = topic_concepts(text, self._synonyms)
+
+        def covered(block: dict[str, Any]) -> int:
+            body = " ".join([block.get("topic") or "", block.get("question") or "", *block["answer_bullets"]])
+            return coverage(body, concepts)
+
+        window = self._s.topic_score_window
+        matching = [
+            (-score, block_id)
+            for block_id, score in scores.items()
+            if blocks[block_id].get("kind") == "focus_question"
+            and score >= scores[picked_id] - window
+            and topic_matches(blocks[block_id].get("topic"), named)
+            and covered(blocks[block_id]) >= covered(picked)
+        ]
+        return min(matching)[1] if matching else picked_id
 
     def _candidates(
         self, text: str, context_id: str | None, retriever_name: str, clock: _Clock

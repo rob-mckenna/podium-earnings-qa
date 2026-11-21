@@ -52,9 +52,12 @@ class Settings(BaseSettings):
     candidate_top_k: int = 5
     # Guard 1: an if-pressed child must beat its own parent by this retrieval score when no context block.
     child_over_parent_margin: float = 0.10
-    # Guard 2 (0 = off): abstain below this raw retrieval score / when another family is this close.
+    # Guard 2: abstain when another family is within the margin (0 = off); min score 0 = off.
     min_retrieval_score: float = 0.0
-    family_margin: float = 0.0
+    family_margin_search: float = 0.0
+    family_margin_pgvector: float = 0.02
+    # Topic tiebreak: a topic-matching candidate this close in score replaces a non-matching pick.
+    topic_score_window: float = 0.15
     collateral_pdf: str = "data/focus_questions.pdf"
     ingest_on_startup: bool = False
     page_image_dpi: int = 110
