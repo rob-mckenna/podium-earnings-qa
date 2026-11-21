@@ -358,6 +358,17 @@ def test_postgres_reference_tables_are_allow_listed():
         store.list_reference("document")
 
 
+def test_build_tsquery_keeps_multiword_synonyms_as_phrases():
+    from app.adapters.postgres import build_tsquery
+
+    groups = [{"terms": ["DCP", "days claims payable"]}]
+    q = build_tsquery("Where did DCP end the year?", groups)
+    assert "(days <-> claims <-> payable)" in q.split(" | ")
+    assert {"where", "did", "dcp", "end", "the", "year"} <= set(q.replace("(", "").split(" | "))
+    assert build_tsquery("revenue", groups) == "revenue"
+    assert build_tsquery("", groups) == ""
+
+
 def test_expand_query_adds_synonym_group_terms_on_word_boundaries():
     groups = [
         {"terms": ["MBR", "medical benefit ratio", "MLR"]},

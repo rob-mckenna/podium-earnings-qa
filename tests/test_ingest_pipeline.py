@@ -115,6 +115,27 @@ def test_redacted_variant_differs_only_on_pages_with_internal_text(ingested, int
         assert (full != red) is (n in internal_pages), n
 
 
+def test_force_reingests_an_unchanged_pdf_as_a_new_current_version(pdf_bytes):
+    settings = make_settings()
+    adapters = build_adapters(settings)
+    first = ingest_collateral(pdf_bytes, "focus_questions.pdf", adapters, settings)
+    forced = ingest_collateral(pdf_bytes, "focus_questions.pdf", adapters, settings, force=True)
+    assert forced.status == "ingested" and forced.version == first.version + 1
+    assert adapters.store.get_current_document()["id"] == forced.document_id
+    assert forced.to_dict()["blocks"] == first.to_dict()["blocks"]
+
+
+def test_cli_force_flag_reingests(monkeypatch, capsys):
+    from app.config import get_settings
+    from app.ingest.__main__ import main
+
+    monkeypatch.setenv("MOCK_AZURE", "true")
+    get_settings.cache_clear()
+    assert main(["--force"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "ingested"
+    get_settings.cache_clear()
+
+
 def test_ingestion_is_idempotent_by_sha256_and_new_hash_is_a_new_version(pdf_bytes):
     settings = make_settings()
     adapters = build_adapters(settings)
