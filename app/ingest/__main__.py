@@ -15,7 +15,8 @@ from app.seed import ensure_schema
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    force = "--force" in (sys.argv[1:] if argv is None else argv)
     settings = get_settings()
     path = Path(settings.collateral_pdf)
     path = path if path.is_absolute() else REPO_ROOT / path
@@ -25,7 +26,7 @@ def main() -> int:
     try:
         adapters = build_adapters(settings)
         ensure_schema(adapters)
-        report = ingest_collateral(path.read_bytes(), path.name, adapters, settings)
+        report = ingest_collateral(path.read_bytes(), path.name, adapters, settings, force=force)
     except IngestError as exc:
         print(f"ingest failed: {exc}", file=sys.stderr)
         return 1

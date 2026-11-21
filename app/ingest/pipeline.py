@@ -68,11 +68,11 @@ def _report(status: str, doc: dict[str, Any], adapters: Adapters) -> IngestRepor
 
 
 def ingest_collateral(
-    pdf_bytes: bytes, filename: str, adapters: Adapters, settings: Settings
+    pdf_bytes: bytes, filename: str, adapters: Adapters, settings: Settings, *, force: bool = False
 ) -> IngestReport:
     digest = hashlib.sha256(pdf_bytes).hexdigest()
     current = adapters.store.get_current_document()
-    if current is not None and current["sha256"] == digest:
+    if not force and current is not None and current["sha256"] == digest:
         return _report("unchanged", current, adapters)
 
     layout = adapters.di.analyze_layout(pdf_bytes)

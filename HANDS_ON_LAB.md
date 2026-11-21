@@ -187,7 +187,8 @@ On Windows, run it from your bash shell (not WSL bash or PowerShell).
 
 Sign in as **ir-demo**. Open **Admin** (`<app_url>/admin.html`) → **Readiness**, **Network diagnostics**, then
 **Ingest collateral** and **Seed**. (Alternative from inside the VNet: `az webapp ssh -g $RG -n $(terraform -chdir=infra output -raw app_name)`,
-then `python -m app.ingest && python -m app.seed`.)
+then `python -m app.ingest && python -m app.seed`. Re-ingesting an unchanged PDF is a no-op; after a chunker or
+detection fix, run `python -m app.ingest --force` to create a new current version from the same PDF.)
 
 | Step | Expected |
 |---|---|

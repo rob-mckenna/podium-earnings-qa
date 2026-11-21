@@ -1,4 +1,4 @@
-"""Retrieval guards: parent over if-pressed child (1), optional score/margin abstains (2), pick logging (3)."""
+"""Retrieval guards: child-over-parent (1), optional score/margin abstains (2), pick logging (3)."""
 
 import copy
 

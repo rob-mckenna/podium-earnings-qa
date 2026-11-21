@@ -162,6 +162,7 @@ class RetrievalCore:
         candidates: list[Candidate] = []
         rationale = ""
         confidence = 0.0
+        picked_id: str | None = None
 
         with clock.stage("rules_ms"):
             rule = match_rule(part.text, self._rules) if part.text else None
@@ -178,21 +179,64 @@ class RetrievalCore:
                 with clock.stage("pick_ms"):
                     pick = self._pick(part.text, candidates)
                 rationale, confidence = pick.rationale, _safe_confidence(pick.confidence)
-                if pick.block_id is not None and confidence >= self._s.match_confidence_threshold:
+                picked_id = pick.block_id
+                final_id = self._guarded(picked_id, candidates, blocks, context_id)
+                if final_id is not None and confidence >= self._s.match_confidence_threshold:
                     with clock.stage("pg_ms"):
-                        children = self._children(pick.block_id)
+                        children = self._children(final_id)
                     result.abstained = False
-                    result.match = self._match(blocks[pick.block_id], confidence, children)
+                    result.match = self._match(blocks[final_id], confidence, children)
                     result.alternatives = [
                         {"block_id": c.block_id, "topic": blocks[c.block_id].get("topic"), "score": c.score}
                         for c in candidates
-                        if c.block_id != pick.block_id
+                        if c.block_id != final_id
                     ]
         result.timings = clock.timings(split_ms)
         self._log(
-            question, index, retriever_name, result, candidates, confidence, rationale, mode, session_id
+            question,
+            index,
+            retriever_name,
+            result,
+            candidates,
+            confidence,
+            rationale,
+            mode,
+            session_id,
+            picked_id,
         )
         return result
+
+    def _guarded(
+        self,
+        picked_id: str | None,
+        candidates: list[Candidate],
+        blocks: dict[str, dict[str, Any]],
+        context_id: str | None,
+    ) -> str | None:
+        if picked_id is None:
+            return None
+        scores = {c.block_id: c.score for c in candidates}
+        block = blocks[picked_id]
+        parent_id = block.get("parent_id")
+        if (
+            block.get("kind") == "if_pressed"
+            and not context_id
+            and parent_id in scores
+            and scores[picked_id] - scores[parent_id] < self._s.child_over_parent_margin
+        ):
+            picked_id = parent_id
+        if self._s.min_retrieval_score > 0 and scores[picked_id] < self._s.min_retrieval_score:
+            return None
+        if self._s.family_margin > 0:
+            family: dict[str, float] = {}
+            for block_id, score in scores.items():
+                key = block_id.split("-P")[0]
+                family[key] = max(family.get(key, 0.0), score)
+            own = family[picked_id.split("-P")[0]]
+            others = [s for k, s in family.items() if k != picked_id.split("-P")[0]]
+            if others and own - max(others) < self._s.family_margin:
+                return None
+        return picked_id
 
     def _candidates(
         self, text: str, context_id: str | None, retriever_name: str, clock: _Clock
@@ -269,6 +313,7 @@ class RetrievalCore:
         rationale: str,
         mode: str,
         session_id: str | None,
+        picked_id: str | None = None,
     ) -> None:
         self._a.store.log_match(
             {
@@ -282,7 +327,10 @@ class RetrievalCore:
                 "abstained": result.abstained,
                 "rule_id": result.rule_id,
                 "confidence": round(confidence, 4),
-                "candidates": [{"block_id": c.block_id, "score": c.score} for c in candidates],
+                "candidates": [
+                    {"block_id": c.block_id, "score": c.score, "picked": c.block_id == picked_id}
+                    for c in candidates
+                ],
                 "timings": result.timings,
             }
         )

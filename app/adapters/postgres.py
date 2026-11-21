@@ -64,6 +64,22 @@ def expand_query(query: str, groups: Sequence[Mapping[str, Any]]) -> list[str]:
     return list(dict.fromkeys(tokens))
 
 
+def build_tsquery(query: str, groups: Sequence[Mapping[str, Any]]) -> str:
+    """OR of the query words plus synonym terms; multi-word synonyms stay phrases (a <-> b)."""
+    parts = [t.lower() for t in _TOKEN.findall(query)]
+    lowered = query.lower()
+    for group in groups:
+        terms = group.get("terms") or []
+        if any(re.search(rf"(?<![a-z0-9]){re.escape(t.lower())}(?![a-z0-9])", lowered) for t in terms):
+            for term in terms:
+                words = [w.lower() for w in _TOKEN.findall(term)]
+                if len(words) > 1:
+                    parts.append("(" + " <-> ".join(words) + ")")
+                else:
+                    parts.extend(words)
+    return " | ".join(dict.fromkeys(parts))
+
+
 def rrf_scores(*rankings: Sequence[str]) -> dict[str, float]:
     """Reciprocal rank fusion, normalised so a document ranked first in every list scores 1.0."""
     best = len(rankings) / (RRF_K + 1)
@@ -521,15 +537,15 @@ class PgVectorRetriever:
 
         def work(conn: Any) -> tuple[list[dict[str, Any]], list[str], list[str]]:
             groups = [r["data"] for r in conn.execute("SELECT data FROM synonym_group").fetchall()]
-            tokens = expand_query(query, groups)
+            tsquery = build_tsquery(query, groups)
             text_ranked: list[str] = []
-            if tokens:
+            if tsquery:
                 text_ranked = [
                     r["id"]
                     for r in conn.execute(
                         "SELECT id FROM retrieval_doc WHERE tsv @@ to_tsquery('english', %s) "
                         "ORDER BY ts_rank_cd(tsv, to_tsquery('english', %s)) DESC, id LIMIT %s",
-                        [" | ".join(tokens), " | ".join(tokens), pool_size],
+                        [tsquery, tsquery, pool_size],
                     ).fetchall()
                 ]
             vector_ranked: list[str] = []

@@ -50,7 +50,11 @@ class Settings(BaseSettings):
     retriever: Literal["search", "pgvector"] = "search"
     match_confidence_threshold: float = 0.70
     candidate_top_k: int = 5
-
+    # Guard 1: an if-pressed child must beat its own parent by this retrieval score when no context block.
+    child_over_parent_margin: float = 0.10
+    # Guard 2 (0 = off): abstain below this raw retrieval score / when another family is this close.
+    min_retrieval_score: float = 0.0
+    family_margin: float = 0.0
     collateral_pdf: str = "data/focus_questions.pdf"
     ingest_on_startup: bool = False
     page_image_dpi: int = 110
