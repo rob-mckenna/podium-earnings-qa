@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -34,6 +34,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.adapters = build_adapters(settings)
 
+    @app.middleware("http")
+    async def api_no_store(request: Request, call_next):
+        """Role-dependent API responses (internal notes, page images, Ask results) must never be cached."""
+        response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "private, no-store")
+        return response
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
