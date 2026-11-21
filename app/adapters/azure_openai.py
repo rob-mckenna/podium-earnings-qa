@@ -77,16 +77,29 @@ def pick_prompt(question: str, candidates: Sequence[Candidate]) -> str:
     return f"Question:\n{question}\n\nCandidates:\n{blocks}"
 
 
+def _alnum_index(text: str) -> tuple[str, list[int]]:
+    chars, index = [], []
+    for i, ch in enumerate(text):
+        if ch.isalnum():
+            chars.append(ch.lower())
+            index.append(i)
+    return "".join(chars), index
+
+
 def locate_parts(text: str, quotes: Sequence[str]) -> dict[str, Any]:
-    """Turn model quotes into spans by searching the input in order; a quote not found invalidates all."""
+    """Turn model quotes into spans of the input, in order. Case, spacing and punctuation may differ from the
+    model's quote (it often drops the final "?"); the span always covers the original text. A quote that is
+    not found invalidates all."""
+    flat, index = _alnum_index(text)
     parts, cursor = [], 0
     for quote in quotes:
-        quote = quote.strip()
-        start = text.find(quote, cursor) if quote else -1
+        needle, _ = _alnum_index(quote)
+        start = flat.find(needle, cursor) if needle else -1
         if start < 0:
             return {"parts": []}
-        parts.append({"text": quote, "start": start, "end": start + len(quote)})
-        cursor = start + len(quote)
+        first, last = index[start], index[start + len(needle) - 1] + 1
+        parts.append({"text": text[first:last], "start": first, "end": last})
+        cursor = start + len(needle)
     return {"parts": parts}
 
 
