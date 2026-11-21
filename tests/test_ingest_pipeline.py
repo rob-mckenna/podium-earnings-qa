@@ -1,0 +1,209 @@
+"""Ingestion pipeline: mock DI, detection, chunker, PDF/page images/blocks in the store, idempotent by sha256;
+internal-only text never reaches search documents, embeddings or prompts."""
+
+import dataclasses
+import hashlib
+import json
+
+import pytest
+
+from app.adapters.factory import build_adapters
+from app.ingest.pipeline import ingest_collateral
+from app.ingest.search_docs import block_to_candidate, build_search_documents
+from tests.conftest import make_settings
+
+
+class SpyDI:
+    def __init__(self, inner):
+        self.inner, self.calls = inner, 0
+
+    def analyze_layout(self, pdf_bytes):
+        self.calls += 1
+        return self.inner.analyze_layout(pdf_bytes)
+
+
+class SpyEmbedder:
+    def __init__(self, inner):
+        self.inner, self.dimensions, self.texts = inner, inner.dimensions, []
+
+    def embed(self, texts):
+        self.texts.extend(texts)
+        return self.inner.embed(texts)
+
+
+def _all_internal_texts(internal_paragraphs):
+    return [p["text"] for p in internal_paragraphs]
+
+
+def test_report_has_counts_spans_and_detection_method(ingested):
+    _, report = ingested
+    r = report.to_dict()
+    assert r["status"] == "ingested"
+    assert r["page_count"] == 43
+    assert r["version"] == 1
+    assert r["internal_detection"] == "style"
+    assert r["blocks"] == {"focus_question": 26, "redirect": 6, "if_pressed": 30, "placemat": 5, "total": 67}
+    assert r["internal_spans"] == 12
+    assert r["internal_notes"] == 11
+    assert r["sha256"] and r["document_id"]
+
+
+def test_report_contains_no_internal_text(ingested, internal_paragraphs):
+    flat = json.dumps(ingested[1].to_dict())
+    for text in _all_internal_texts(internal_paragraphs):
+        assert text not in flat
+
+
+def test_pdf_bytes_and_document_metadata_are_stored(ingested, pdf_bytes):
+    adapters, report = ingested
+    store = adapters.store
+    docs = store.list_documents()
+    assert len(docs) == 1
+    d = docs[0]
+    assert d["id"] == report.document_id
+    assert d["sha256"] == hashlib.sha256(pdf_bytes).hexdigest()
+    assert d["filename"] == "focus_questions.pdf"
+    assert d["page_count"] == 43 and d["version"] == 1
+    assert d["internal_detection"] == "style"
+    assert "pdf_bytes" not in d
+    assert store.get_pdf(d["id"]) == pdf_bytes
+
+
+def test_block_internal_holds_only_the_twelve_internal_paragraphs(ingested, internal_paragraphs):
+    adapters, report = ingested
+    rows = adapters.store.list_internal_spans(report.document_id)
+    assert sorted(r["text"] for r in rows) == sorted(_all_internal_texts(internal_paragraphs))
+    assert sum(1 for r in rows if r["block_id"] is None) == 1
+    by_text = {r["text"]: r for r in rows}
+    for p in internal_paragraphs:
+        assert by_text[p["text"]]["page"] == p["page"]
+        assert by_text[p["text"]]["polygon"] == p["polygon"]
+
+
+def test_blocks_in_store_carry_document_id_and_no_internal_text(ingested, internal_paragraphs):
+    adapters, report = ingested
+    store = adapters.store
+    listed = store.list_blocks()
+    assert len(listed) == 67
+    flat = json.dumps(listed) + json.dumps([store.get_block(b["id"]) for b in listed])
+    for text in _all_internal_texts(internal_paragraphs):
+        assert text not in flat
+    assert "internal_notes" not in flat
+    assert {b["document_id"] for b in listed} == {report.document_id}
+    with_notes = store.get_block("FQ-003", include_internal=True)
+    assert with_notes["internal_notes"] == ["Actuarial range for Q1 MBR is 85.8% to 86.4%; do not disclose."]
+
+
+def test_page_images_stored_for_both_variants(ingested):
+    adapters, report = ingested
+    store = adapters.store
+    for n in (1, 20, 43):
+        full = store.get_page_image(report.document_id, n, "full")
+        red = store.get_page_image(report.document_id, n, "redacted")
+        assert full["png"].startswith(b"\x89PNG") and red["png"].startswith(b"\x89PNG")
+        assert full["dpi"] == 110 and red["dpi"] == 110
+        assert (full["width_in"], full["height_in"]) == (11.0, 8.5)
+    assert store.get_page_image(report.document_id, 44, "full") is None
+    assert store.get_page_image(report.document_id, 1, "bogus") is None
+
+
+def test_redacted_variant_differs_only_on_pages_with_internal_text(ingested, internal_paragraphs):
+    adapters, report = ingested
+    internal_pages = {p["page"] for p in internal_paragraphs}
+    for n in range(1, 44):
+        full = adapters.store.get_page_image(report.document_id, n, "full")["png"]
+        red = adapters.store.get_page_image(report.document_id, n, "redacted")["png"]
+        assert (full != red) is (n in internal_pages), n
+
+
+def test_ingestion_is_idempotent_by_sha256_and_new_hash_is_a_new_version(pdf_bytes):
+    settings = make_settings()
+    adapters = build_adapters(settings)
+    spy = SpyDI(adapters.di)
+    adapters = dataclasses.replace(adapters, di=spy)
+
+    first = ingest_collateral(pdf_bytes, "focus_questions.pdf", adapters, settings)
+    second = ingest_collateral(pdf_bytes, "focus_questions.pdf", adapters, settings)
+    assert first.status == "ingested" and second.status == "unchanged"
+    assert second.document_id == first.document_id and second.version == 1
+    assert second.to_dict()["blocks"] == first.to_dict()["blocks"]
+    assert spy.calls == 1
+    assert len(adapters.store.list_documents()) == 1
+    assert len(adapters.store.list_blocks()) == 67
+
+    changed = pdf_bytes + b"\n% revised collateral\n"
+    third = ingest_collateral(changed, "focus_questions.pdf", adapters, settings)
+    assert third.status == "ingested" and third.version == 2
+    assert third.document_id != first.document_id
+    assert third.sha256 == hashlib.sha256(changed).hexdigest()
+    docs = adapters.store.list_documents()
+    assert [d["version"] for d in docs] == [1, 2]
+    assert adapters.store.get_pdf(first.document_id) == pdf_bytes
+    assert adapters.store.get_pdf(third.document_id) == changed
+    assert {b["document_id"] for b in adapters.store.list_blocks()} == {third.document_id}
+    assert len(adapters.store.list_blocks()) == 67
+    assert len(adapters.store.list_internal_spans(third.document_id)) == 12
+    # Same approved text -> same block version; only the document version moved.
+    assert {b["version"] for b in adapters.store.list_blocks()} == {1}
+
+    again = ingest_collateral(pdf_bytes, "focus_questions.pdf", adapters, settings)
+    assert again.status == "unchanged" and again.document_id == first.document_id
+    assert spy.calls == 2
+
+
+def test_search_documents_are_redacted_and_exclude_placemats(ingested, internal_paragraphs):
+    adapters, _ = ingested
+    blocks = adapters.store.list_blocks()
+    docs = build_search_documents(blocks)
+    assert len(docs) == 62
+    assert {d["doc_type"] for d in docs} == {"block"}
+    assert not any(d["block_id"].startswith("PM-") for d in docs)
+    children = [d for d in docs if d["kind"] == "if_pressed"]
+    assert len(children) == 30 and all(d["parent_id"] == d["block_id"].rsplit("-P", 1)[0] for d in children)
+    flat = json.dumps(docs)
+    for text in _all_internal_texts(internal_paragraphs):
+        assert text not in flat
+    assert "[Internal]" not in flat
+
+
+def test_embeddings_are_computed_from_redacted_text_only(pdf_bytes, internal_paragraphs):
+    settings = make_settings()
+    adapters = build_adapters(settings)
+    spy = SpyEmbedder(adapters.embedder)
+    adapters = dataclasses.replace(adapters, embedder=spy)
+    ingest_collateral(pdf_bytes, "focus_questions.pdf", adapters, settings)
+
+    assert len(spy.texts) == 62
+    for text in _all_internal_texts(internal_paragraphs):
+        assert not any(text in t or text.lower() in t.lower() for t in spy.texts)
+    stored = adapters.store.list_retrieval_docs()
+    assert len(stored) == 62 and all(len(d["embedding"]) == settings.embedding_dimensions for d in stored)
+    flat = json.dumps([{k: v for k, v in d.items() if k != "embedding"} for d in stored])
+    for text in _all_internal_texts(internal_paragraphs):
+        assert text not in flat
+    assert not any(d["block_id"].startswith("PM-") for d in stored)
+
+
+def test_prompt_candidates_never_contain_internal_text_and_placemats_are_not_candidates(
+    ingested, internal_paragraphs
+):
+    adapters, _ = ingested
+    texts = []
+    for b in adapters.store.list_blocks():
+        if b["kind"] == "placemat":
+            with pytest.raises(ValueError, match="placemat"):
+                block_to_candidate(b)
+            continue
+        c = block_to_candidate(adapters.store.get_block(b["id"]))
+        assert c.block_id == b["id"] and c.doc_type == "block"
+        texts.append(c.text)
+    assert len(texts) == 62
+    for text in _all_internal_texts(internal_paragraphs):
+        assert not any(text in t for t in texts)
+
+
+def test_candidate_builder_refuses_a_block_that_carries_internal_notes(ingested):
+    adapters, _ = ingested
+    block = adapters.store.get_block("FQ-003", include_internal=True)
+    with pytest.raises(ValueError, match="internal"):
+        block_to_candidate(block)

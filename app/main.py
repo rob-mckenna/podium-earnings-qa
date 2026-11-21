@@ -16,7 +16,10 @@ from app.auth import (
     get_principal,
     require_roles,
 )
+from app.collateral_api import REPO_ROOT
+from app.collateral_api import router as collateral_router
 from app.config import ROLES, Settings, get_settings
+from app.ingest.pipeline import ingest_collateral
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -56,6 +59,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def admin_ping(_: Principal = Depends(require_roles("Admin"))) -> dict[str, str]:
         """Smoke-test route for server-side role enforcement; real Admin routes arrive with M1/M3."""
         return {"status": "ok"}
+
+    app.include_router(collateral_router)
+
+    if settings.ingest_on_startup and settings.mock_azure:
+        path = Path(settings.collateral_pdf)
+        path = path if path.is_absolute() else REPO_ROOT / path
+        ingest_collateral(path.read_bytes(), path.name, app.state.adapters, settings)
 
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:

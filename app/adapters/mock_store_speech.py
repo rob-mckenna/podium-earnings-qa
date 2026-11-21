@@ -21,6 +21,11 @@ class InMemoryStore:
         self._blocks: dict[str, dict[str, Any]] = {}
         self._internal: dict[str, list[str]] = {}
         self.match_log: list[dict[str, Any]] = []
+        self._documents: dict[int, dict[str, Any]] = {}
+        self._pdfs: dict[int, bytes] = {}
+        self._pages: dict[int, dict[int, dict[str, Any]]] = {}
+        self._internal_spans: dict[int, list[dict[str, Any]]] = {}
+        self._retrieval_docs: list[dict[str, Any]] = []
 
     def put_blocks(
         self, blocks: Sequence[Mapping[str, Any]], internal: Mapping[str, Sequence[str]] | None = None
@@ -56,6 +61,100 @@ class InMemoryStore:
     def log_match(self, record: Mapping[str, Any]) -> None:
         with self._lock:
             self.match_log.append(dict(record))
+
+    # --- collateral documents (M1)
+
+    def get_document_by_sha256(self, sha256: str) -> dict[str, Any] | None:
+        with self._lock:
+            for d in self._documents.values():
+                if d["sha256"] == sha256:
+                    return dict(d)
+            return None
+
+    def save_document(
+        self,
+        *,
+        meta: Mapping[str, Any],
+        pdf_bytes: bytes,
+        pages: Sequence[Mapping[str, Any]],
+        blocks: Sequence[Mapping[str, Any]],
+        internal_spans: Sequence[Mapping[str, Any]],
+        retrieval_docs: Sequence[Mapping[str, Any]],
+    ) -> dict[str, Any]:
+        with self._lock:
+            doc_id = len(self._documents) + 1
+            version = 1 + max(
+                (d["version"] for d in self._documents.values() if d["filename"] == meta["filename"]),
+                default=0,
+            )
+            doc = {**meta, "id": doc_id, "version": version}
+            self._documents[doc_id] = doc
+            self._pdfs[doc_id] = bytes(pdf_bytes)
+            self._pages[doc_id] = {
+                p["page"]: {
+                    "page": p["page"],
+                    "width_in": p["width_in"],
+                    "height_in": p["height_in"],
+                    "dpi": p["dpi"],
+                    "full": bytes(p["full_png"]),
+                    "redacted": bytes(p["redacted_png"]),
+                }
+                for p in pages
+            }
+            self._internal_spans[doc_id] = [copy.deepcopy(dict(s)) for s in internal_spans]
+            previous = self._blocks
+            self._blocks, self._internal = {}, {}
+            for b in blocks:
+                row = copy.deepcopy(dict(b))
+                prior = previous.get(row["id"])
+                if prior is None:
+                    row["version"] = 1
+                elif prior.get("content_hash") == row.get("content_hash"):
+                    row["version"] = prior["version"]
+                else:
+                    row["version"] = prior["version"] + 1
+                row["document_id"] = doc_id
+                self._blocks[row["id"]] = row
+            for s in internal_spans:
+                if s.get("block_id"):
+                    self._internal.setdefault(s["block_id"], []).append(s["text"])
+            self._retrieval_docs = [copy.deepcopy(dict(d)) for d in retrieval_docs]
+            return dict(doc)
+
+    def list_documents(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [dict(d) for d in sorted(self._documents.values(), key=lambda d: d["id"])]
+
+    def list_pages(self, document_id: int) -> list[dict[str, Any]]:
+        with self._lock:
+            pages = self._pages.get(document_id, {})
+            return [{k: pages[n][k] for k in ("page", "width_in", "height_in", "dpi")} for n in sorted(pages)]
+
+    def get_pdf(self, document_id: int) -> bytes | None:
+        with self._lock:
+            return self._pdfs.get(document_id)
+
+    def get_page_image(self, document_id: int, page_number: int, variant: str) -> dict[str, Any] | None:
+        if variant not in ("full", "redacted"):
+            return None
+        with self._lock:
+            page = self._pages.get(document_id, {}).get(page_number)
+            if page is None:
+                return None
+            return {
+                "png": page[variant],
+                "dpi": page["dpi"],
+                "width_in": page["width_in"],
+                "height_in": page["height_in"],
+            }
+
+    def list_internal_spans(self, document_id: int) -> list[dict[str, Any]]:
+        with self._lock:
+            return copy.deepcopy(self._internal_spans.get(document_id, []))
+
+    def list_retrieval_docs(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return copy.deepcopy(self._retrieval_docs)
 
 
 class MockTranscriber:

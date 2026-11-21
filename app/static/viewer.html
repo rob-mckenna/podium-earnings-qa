@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Podium &ndash; Collateral viewer</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+  <link rel="stylesheet" href="/static/css/viewer.css">
+</head>
+<body class="viewer-page">
+  <header class="viewer-head">
+    <h1>Collateral viewer</h1>
+    <nav aria-label="Placemats" id="placemats"></nav>
+    <label id="internal-wrap" class="toggle" hidden>
+      <input type="checkbox" id="internal-toggle"> Show internal (IR only)
+    </label>
+    <a class="btn" href="/">Home</a>
+  </header>
+  <p id="error" role="alert" hidden></p>
+  <div class="viewer-body">
+    <aside id="thumbs" aria-label="Pages"></aside>
+    <section class="stage" aria-label="Page">
+      <div class="pager">
+        <button type="button" id="prev" aria-label="Previous page">&lsaquo;</button>
+        <span id="page-label" aria-live="polite"></span>
+        <button type="button" id="next" aria-label="Next page">&rsaquo;</button>
+        <span id="variant-label" class="badge" hidden></span>
+      </div>
+      <div id="page-frame" class="page-frame">
+        <img id="page-img" alt="Collateral page">
+        <div id="overlay" class="overlay"></div>
+      </div>
+    </section>
+    <aside id="detail" aria-label="Block details" class="detail">
+      <h2>On this page</h2>
+      <ul id="page-blocks"></ul>
+      <div id="block-detail"></div>
+    </aside>
+  </div>
+  <script type="module" src="/static/js/viewer.js"></script>
+</body>
+</html>

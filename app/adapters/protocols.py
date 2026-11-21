@@ -96,6 +96,36 @@ class Store(Protocol):
 
     def log_match(self, record: Mapping[str, Any]) -> None: ...
 
+    # --- collateral documents (M1). Internal-only spans are returned only by `list_internal_spans` and by
+    # `get_block(..., include_internal=True)`; every other method returns redacted data.
+
+    def get_document_by_sha256(self, sha256: str) -> dict[str, Any] | None: ...
+
+    def save_document(
+        self,
+        *,
+        meta: Mapping[str, Any],
+        pdf_bytes: bytes,
+        pages: Sequence[Mapping[str, Any]],
+        blocks: Sequence[Mapping[str, Any]],
+        internal_spans: Sequence[Mapping[str, Any]],
+        retrieval_docs: Sequence[Mapping[str, Any]],
+    ) -> dict[str, Any]:
+        """Store a new document version and make its blocks, internal spans and retrieval docs current."""
+        ...
+
+    def list_documents(self) -> list[dict[str, Any]]: ...
+
+    def list_pages(self, document_id: int) -> list[dict[str, Any]]: ...
+
+    def get_pdf(self, document_id: int) -> bytes | None: ...
+
+    def get_page_image(self, document_id: int, page_number: int, variant: str) -> dict[str, Any] | None: ...
+
+    def list_internal_spans(self, document_id: int) -> list[dict[str, Any]]: ...
+
+    def list_retrieval_docs(self) -> list[dict[str, Any]]: ...
+
 
 @runtime_checkable
 class Transcriber(Protocol):
