@@ -16,20 +16,26 @@ from app.models import Candidate, CoachTip, KeyPoint, PickResult, PointVerdict, 
 
 _SENTENCE = re.compile(r".+?(?:[.?!]+(?=\s|$)|$)", re.DOTALL)
 _QUESTION_JOIN = re.compile(
-    r"\s*(?:,|;)?\s*\b(?:and also|and then|also|and)\b\s+"
-    r"(?=(?:what|how|can|could|will|do|does|are|is|why|when|where)\b)",
+    r"\s*[,;]?\s*\b(?:and\s+(?:also|then|separately|second(?:ly)?|finally)|and|also"
+    r"|then|separately|second(?:ly)?|finally)\b,?\s+"
+    r"(?=(?:what(?:'s)?|how|can|could|will|do|does|are|is|why|when|where|talk|comment)\b)",
     re.IGNORECASE,
 )
 
 
 class MockPicker:
-    """Top candidate; its normalised retrieval score is used as the calibrated confidence."""
+    """Top candidate; confidence is its retrieval score, lifted when it clearly beats the runner-up."""
 
     def pick(self, question: str, candidates: Sequence[Candidate]) -> PickResult:
         if not candidates:
             return PickResult(None, 0.0, "no candidates")
-        best = min(candidates, key=lambda c: (-c.score, c.block_id))
-        return PickResult(best.block_id, round(best.score, 4), "mock: top candidate")
+        ranked = sorted(candidates, key=lambda c: (-c.score, c.block_id))
+        best = ranked[0]
+        runner_up = ranked[1].score if len(ranked) > 1 else 0.0
+        confidence = best.score
+        if best.score >= 0.5 and best.score - runner_up >= 0.1:
+            confidence = min(1.0, best.score + 0.2)  # clear lexical winner: mimic a confident model
+        return PickResult(best.block_id, round(confidence, 4), "mock: top candidate")
 
 
 class MockSplitter:

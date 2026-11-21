@@ -1,0 +1,290 @@
+"""Retrieval core shared by Ask, Flash cards, Rehearsal tools and Live (SQUAD_BOOTSTRAP.md 3.4).
+
+normalise -> split -> per sub-question: IR rules (no model call) | embed -> retrieve -> aggregate by block ID
+(+ children of the context block) -> top K -> picker chooses among candidate IDs -> threshold -> approved
+block text read verbatim from the store by ID. Models only split and pick IDs; answer text is never generated.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import time
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+from app.adapters.factory import Adapters
+from app.config import Settings
+from app.ingest.search_docs import block_to_candidate
+from app.models import Candidate, PickResult, SearchContext, SubQuestion
+from app.retrieval.normalize import normalise
+from app.retrieval.rules import IRRule, load_ir_rules, match_rule
+from app.retrieval.schemas import valid_spans
+
+log = logging.getLogger(__name__)
+FETCH_FACTOR = 3  # retrievers return several docs per block; ask for more than K, then aggregate
+
+
+class UnknownRetrieverError(ValueError):
+    pass
+
+
+class _Clock:
+    """Accumulates per-stage wall time in milliseconds."""
+
+    def __init__(self) -> None:
+        self.start = time.perf_counter()
+        self.ms: dict[str, float] = defaultdict(float)
+
+    def stage(self, name: str):
+        return _Stage(self, name)
+
+    def timings(self, split_ms: float) -> dict[str, int]:
+        keys = ("rules_ms", "split_ms", "embed_ms", "search_ms", "pick_ms", "pg_ms")
+        out = {k: round(self.ms.get(k, 0.0)) for k in keys}
+        out["split_ms"] = round(split_ms)
+        out["total_ms"] = round((time.perf_counter() - self.start) * 1000 + split_ms)
+        return out
+
+
+class _Stage:
+    def __init__(self, clock: _Clock, name: str) -> None:
+        self._clock, self._name = clock, name
+
+    def __enter__(self) -> None:
+        self._t = time.perf_counter()
+
+    def __exit__(self, *exc: object) -> None:
+        self._clock.ms[self._name] += (time.perf_counter() - self._t) * 1000
+
+
+@dataclass
+class PartResult:
+    text: str
+    deterministic: bool = False
+    rule_id: str | None = None
+    abstained: bool = True
+    match: dict[str, Any] | None = None
+    alternatives: list[dict[str, Any]] = field(default_factory=list)
+    timings: dict[str, int] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "text": self.text,
+            "deterministic": self.deterministic,
+            "rule_id": self.rule_id,
+            "abstained": self.abstained,
+            "match": self.match,
+            "alternatives": self.alternatives,
+            "timings": self.timings,
+        }
+
+
+@dataclass
+class AskResult:
+    question: str
+    retriever: str
+    parts: list[PartResult]
+
+    @property
+    def abstained(self) -> bool:
+        return all(p.abstained for p in self.parts)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "question": self.question,
+            "retriever": self.retriever,
+            "abstained": self.abstained,
+            "parts": [p.to_dict() for p in self.parts],
+        }
+
+
+def _safe_confidence(value: float) -> float:
+    return (
+        0.0 if not isinstance(value, int | float) or math.isnan(value) else min(max(float(value), 0.0), 1.0)
+    )
+
+
+class RetrievalCore:
+    def __init__(self, adapters: Adapters, settings: Settings, rules: Sequence[IRRule] | None = None) -> None:
+        self._a = adapters
+        self._s = settings
+        self._rules = list(rules) if rules is not None else load_ir_rules(settings.data_path)
+
+    def ask(
+        self,
+        question: str,
+        context_block_id: str | None = None,
+        retriever: str | None = None,
+        *,
+        mode: str = "ask",
+        session_id: str | None = None,
+    ) -> AskResult:
+        name = retriever or self._s.retriever
+        if name not in self._a.retrievers:
+            raise UnknownRetrieverError(name)
+        text = normalise(question)
+        t = time.perf_counter()
+        parts = self._split(text)
+        split_ms = (time.perf_counter() - t) * 1000
+        results = [
+            self._answer(part, question, i, context_block_id, name, split_ms, mode, session_id)
+            for i, part in enumerate(parts)
+        ]
+        return AskResult(question=question, retriever=name, parts=results)
+
+    def _split(self, text: str) -> list[SubQuestion]:
+        whole = [SubQuestion(text, 0, len(text))]
+        if not text:
+            return whole
+        try:
+            parts = self._a.splitter.split(text)
+        except ValueError:
+            return whole
+        return parts if valid_spans(text, parts) else whole
+
+    def _answer(
+        self,
+        part: SubQuestion,
+        question: str,
+        index: int,
+        context_id: str | None,
+        retriever_name: str,
+        split_ms: float,
+        mode: str,
+        session_id: str | None,
+    ) -> PartResult:
+        clock = _Clock()
+        result = PartResult(text=part.text)
+        candidates: list[Candidate] = []
+        rationale = ""
+        confidence = 0.0
+
+        with clock.stage("rules_ms"):
+            rule = match_rule(part.text, self._rules) if part.text else None
+        if rule is not None:
+            result.deterministic, result.rule_id = True, rule.id
+            with clock.stage("pg_ms"):
+                block = self._a.store.get_block(rule.redirect_to)
+            if block is not None and block.get("kind") == "redirect":
+                result.abstained, confidence = False, 1.0
+                result.match = self._match(block, 1.0, [])
+        elif part.text:
+            candidates, blocks = self._candidates(part.text, context_id, retriever_name, clock)
+            if candidates:
+                with clock.stage("pick_ms"):
+                    pick = self._pick(part.text, candidates)
+                rationale, confidence = pick.rationale, _safe_confidence(pick.confidence)
+                if pick.block_id is not None and confidence >= self._s.match_confidence_threshold:
+                    with clock.stage("pg_ms"):
+                        children = self._children(pick.block_id)
+                    result.abstained = False
+                    result.match = self._match(blocks[pick.block_id], confidence, children)
+                    result.alternatives = [
+                        {"block_id": c.block_id, "topic": blocks[c.block_id].get("topic"), "score": c.score}
+                        for c in candidates
+                        if c.block_id != pick.block_id
+                    ]
+        result.timings = clock.timings(split_ms)
+        self._log(
+            question, index, retriever_name, result, candidates, confidence, rationale, mode, session_id
+        )
+        return result
+
+    def _candidates(
+        self, text: str, context_id: str | None, retriever_name: str, clock: _Clock
+    ) -> tuple[list[Candidate], dict[str, dict[str, Any]]]:
+        k = self._s.candidate_top_k
+        with clock.stage("embed_ms"):
+            vector = self._a.embedder.embed([text])[0]
+        with clock.stage("search_ms"):
+            hits = self._a.retriever(retriever_name).search(
+                text, k * FETCH_FACTOR, SearchContext(context_id), query_vector=vector
+            )
+        best: dict[str, float] = {}
+        for h in hits:
+            best[h.block_id] = max(best.get(h.block_id, 0.0), _safe_confidence(h.score))
+        with clock.stage("pg_ms"):
+            if context_id:
+                for child_id in self._children_ids(context_id):
+                    best.setdefault(child_id, 0.0)
+            ranked = sorted(best.items(), key=lambda kv: (-kv[1], kv[0]))
+            candidates: list[Candidate] = []
+            blocks: dict[str, dict[str, Any]] = {}
+            for block_id, score in ranked:
+                if len(candidates) == k:
+                    break
+                block = self._a.store.get_block(block_id)
+                if block is None or block.get("kind") == "placemat":
+                    continue
+                candidates.append(block_to_candidate(block, round(score, 6)))
+                blocks[block_id] = block
+        return candidates, blocks
+
+    def _pick(self, text: str, candidates: list[Candidate]) -> PickResult:
+        pick = self._a.picker.pick(text, candidates)
+        if pick.block_id is not None and pick.block_id not in {c.block_id for c in candidates}:
+            return PickResult(None, 0.0, "picker chose an id outside the candidate set")
+        return pick
+
+    def _children_ids(self, block_id: str) -> list[str]:
+        return [c["id"] for c in self._a.store.list_blocks(kind="if_pressed") if c["parent_id"] == block_id]
+
+    def _children(self, block_id: str) -> list[dict[str, Any]]:
+        return [
+            {"block_id": c["id"], "trigger": c["trigger"]}
+            for c in self._a.store.list_blocks(kind="if_pressed")
+            if c["parent_id"] == block_id
+        ]
+
+    @staticmethod
+    def _match(
+        block: Mapping[str, Any], confidence: float, if_pressed: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        return {
+            "block_id": block["id"],
+            "kind": block["kind"],
+            "topic": block.get("topic"),
+            "speaker": block.get("speaker"),
+            "question": block.get("question"),
+            "approved_answer": list(block.get("answer_bullets", [])),
+            "if_pressed": if_pressed,
+            "pages": list(block.get("pages", [])),
+            "regions": [dict(r) for r in block.get("regions", [])],
+            "placemat_ref": block.get("placemat_ref"),
+            "confidence": round(confidence, 4),
+        }
+
+    def _log(
+        self,
+        question: str,
+        index: int,
+        retriever_name: str,
+        result: PartResult,
+        candidates: list[Candidate],
+        confidence: float,
+        rationale: str,
+        mode: str,
+        session_id: str | None,
+    ) -> None:
+        self._a.store.log_match(
+            {
+                "ts": datetime.now(UTC).isoformat(),
+                "mode": mode,
+                "session_id": session_id,
+                "question": question,
+                "sub_index": index,
+                "retriever": retriever_name,
+                "result_block_id": result.match["block_id"] if result.match else None,
+                "abstained": result.abstained,
+                "rule_id": result.rule_id,
+                "confidence": round(confidence, 4),
+                "candidates": [{"block_id": c.block_id, "score": c.score} for c in candidates],
+                "timings": result.timings,
+            }
+        )
+        if rationale:
+            log.info("pick rationale", extra={"sub_index": index, "rationale": rationale})

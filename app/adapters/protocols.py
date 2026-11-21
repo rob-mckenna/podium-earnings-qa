@@ -77,7 +77,13 @@ class Retriever(Protocol):
 
     name: str
 
-    def search(self, query: str, k: int, context: SearchContext | None = None) -> list[Candidate]: ...
+    def search(
+        self,
+        query: str,
+        k: int,
+        context: SearchContext | None = None,
+        query_vector: Sequence[float] | None = None,
+    ) -> list[Candidate]: ...
 
 
 @runtime_checkable

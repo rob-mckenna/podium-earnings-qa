@@ -91,7 +91,13 @@ class AzureSearchRetriever:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
 
-    def search(self, query: str, k: int, context: SearchContext | None = None) -> list[Candidate]:
+    def search(
+        self,
+        query: str,
+        k: int,
+        context: SearchContext | None = None,
+        query_vector: Sequence[float] | None = None,
+    ) -> list[Candidate]:
         raise _m3("AI Search")
 
 
@@ -101,7 +107,13 @@ class PgVectorRetriever:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
 
-    def search(self, query: str, k: int, context: SearchContext | None = None) -> list[Candidate]:
+    def search(
+        self,
+        query: str,
+        k: int,
+        context: SearchContext | None = None,
+        query_vector: Sequence[float] | None = None,
+    ) -> list[Candidate]:
         raise _m3("pgvector")
 
 

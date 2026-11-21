@@ -1,7 +1,7 @@
 """Mock retriever: lexical BM25 over data/question_variants.csv with data/synonyms.json query expansion.
 
-Scores are normalised to 0..1 (BM25 divided by its per-term upper bound over the original query terms) so the
-mock picker can use them as calibrated confidence. Only question phrasing is indexed, never answer text.
+Scores are normalised to 0..1 (IDF-weighted share of the query's concepts found in the variant) so the mock
+picker can use them as calibrated confidence. Only question phrasing is indexed, never answer text.
 """
 
 from __future__ import annotations
@@ -10,7 +10,9 @@ import csv
 import json
 import math
 import re
+import statistics
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
 
 from app.adapters.mock_text import tokenize
@@ -48,46 +50,46 @@ class MockBM25Retriever:
         n = len(self._docs)
         self._idf = {t: math.log(1 + (n - c + 0.5) / (c + 0.5)) for t, c in df.items()}
         self._groups = load_synonym_groups(data_dir / "synonyms.json")
+        self._unknown_idf = statistics.median(self._idf.values()) if self._idf else 1.0
 
-    def _expand(self, raw_tokens: list[str]) -> dict[str, float]:
-        weights: dict[str, float] = {}
-        joined = " ".join(raw_tokens)
+    def _units(self, raw_tokens: list[str]) -> list[tuple[set[str], float]]:
+        """Query concepts: each informative token, or a synonym group that matches any of its terms.
+
+        A unit counts as matched when the document contains any of its tokens. Weights are IDF, so the score
+        is
+        the share of the query's informative content found in the document (0..1).
+        """
+        joined = f" {' '.join(raw_tokens)} "
+        grouped: set[str] = set()
+        units: list[tuple[set[str], float]] = []
         for group in self._groups:
-            if any(f" {' '.join(t)} " in f" {joined} " for t in group):
-                for term in group:
-                    for tok in term:
-                        if tok not in weights:
-                            weights[tok] = SYNONYM_WEIGHT
-        return weights
+            hit = [term for term in group if f" {' '.join(term)} " in joined]
+            if not hit:
+                continue
+            for term in hit:
+                grouped.update(term)
+            members = {tok for term in group for tok in term}
+            units.append((members, max((self._idf.get(t, 0.0) for t in members), default=0.0)))
+        for tok in dict.fromkeys(tokenize(" ".join(raw_tokens))):
+            if tok not in grouped:
+                units.append(({tok}, self._idf.get(tok, self._unknown_idf)))
+        return units
 
-    def search(self, query: str, k: int, context: SearchContext | None = None) -> list[Candidate]:
+    def search(
+        self,
+        query: str,
+        k: int,
+        context: SearchContext | None = None,
+        query_vector: Sequence[float] | None = None,
+    ) -> list[Candidate]:
         raw = tokenize(query, drop_stopwords=False)
-        original = list(dict.fromkeys(tokenize(query)))
-        terms = dict.fromkeys(original, 1.0)
-        for tok, w in self._expand(raw).items():
-            if tok not in terms and tok in self._idf:
-                terms[tok] = w
-        # Upper bound: the query scored against an identical document of its own length.
-        dl = len(tokenize(query))
-        bound = (
-            sum(
-                self._idf[t] * (K1 + 1) / (1 + K1 * (1 - B + B * dl / self._avgdl))
-                for t in original
-                if t in self._idf
-            )
-            or 1.0
-        )
+        units = self._units(raw)
+        total = sum(w for _, w in units) or 1.0
 
         best: dict[str, Candidate] = {}
-        for block_id, parent_id, text, tf, dl in self._docs:
-            score = 0.0
-            for term, weight in terms.items():
-                f = tf.get(term, 0)
-                if f:
-                    score += (
-                        weight * self._idf[term] * f * (K1 + 1) / (f + K1 * (1 - B + B * dl / self._avgdl))
-                    )
-            norm = min(1.0, score / bound)
+        for block_id, parent_id, text, tf, _dl in self._docs:
+            matched = sum(w for members, w in units if any(tok in tf for tok in members))
+            norm = min(1.0, matched / total)
             if norm <= 0:
                 continue
             if context and context.context_block_id and parent_id == context.context_block_id:
