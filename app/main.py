@@ -20,6 +20,7 @@ from app.collateral_api import REPO_ROOT
 from app.collateral_api import router as collateral_router
 from app.config import ROLES, Settings, get_settings
 from app.ingest.pipeline import ingest_collateral
+from app.practice.api import router as practice_router
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -69,6 +70,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"status": "ok"}
 
     app.include_router(collateral_router)
+    app.include_router(practice_router)
 
     if settings.ingest_on_startup and settings.mock_azure:
         path = Path(settings.collateral_pdf)
