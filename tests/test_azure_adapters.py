@@ -547,3 +547,37 @@ def test_diag_network_is_admin_only(fresh):
     assert client_for(adapters, settings, "IR").get("/api/diag/network").status_code == 403
     assert client_for(adapters, settings, "Executive").get("/api/diag/network").status_code == 403
     assert client_for(adapters, settings, "Admin").get("/api/diag/network").status_code == 200
+
+
+def _assert_strict(node):
+    """Azure structured outputs (strict): every object lists all properties as required and closes extras."""
+    if isinstance(node, dict):
+        if node.get("type") == "object":
+            assert node.get("additionalProperties") is False
+            assert sorted(node.get("required", [])) == sorted(node.get("properties", {}))
+        for v in node.values():
+            _assert_strict(v)
+    elif isinstance(node, list):
+        for v in node:
+            _assert_strict(v)
+
+
+def test_response_schemas_satisfy_strict_structured_output_rules():
+    from app.adapters.azure_openai import _SPLIT_RESPONSE_SCHEMA, strict_schema
+    from app.retrieval.schemas import PICK_JSON_SCHEMA
+
+    for schema in (PICK_JSON_SCHEMA, _SPLIT_RESPONSE_SCHEMA):
+        _assert_strict(strict_schema(schema))
+
+
+def test_chat_budget_leaves_room_for_reasoning_tokens():
+    """Learn (reasoning models): hidden reasoning tokens count against max_completion_tokens."""
+    client = _FakeChat(json.dumps({"block_id": "FQ-001", "confidence": 0.91, "rationale": "r"}))
+    AzurePicker(az_settings(), client).pick("q", CANDS)
+    assert client.calls[0]["max_completion_tokens"] >= 4000
+    assert "max_tokens" not in client.calls[0]
+
+
+def test_picker_abstains_when_the_reasoning_budget_returns_empty_content():
+    res = AzurePicker(az_settings(), _FakeChat("")).pick("q", CANDS)
+    assert res.block_id is None
