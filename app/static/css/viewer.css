@@ -1,3 +1,4 @@
+[hidden] { display: none !important; }
 .viewer-page header.viewer-head, .viewer-page main { max-width: none; }
 .viewer-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 24px; }
 .viewer-head h1 { font-size: 1.2em; margin-right: auto; }

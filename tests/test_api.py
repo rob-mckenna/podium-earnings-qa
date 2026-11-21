@@ -60,6 +60,11 @@ def test_viewer_static_files_served(client):
     assert client.get("/static/css/viewer.css").status_code == 200
 
 
+def test_viewer_css_keeps_hidden_elements_hidden(client):
+    # `.toggle { display: inline-flex }` would otherwise show the IR-only toggle to Executives.
+    assert "[hidden] { display: none !important; }" in client.get("/static/css/viewer.css").text
+
+
 def test_viewer_never_requests_full_variant_for_executives():
     js = (Path(__file__).resolve().parent.parent / "app/static/js/viewer.js").read_text(encoding="utf-8")
     # The only place a variant is added is behind the canSeeInternal (IR/Admin) guard.
