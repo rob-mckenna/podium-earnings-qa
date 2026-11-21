@@ -22,6 +22,7 @@ from app.config import ROLES, Settings, get_settings
 from app.diag import ReadinessCache, network_report
 from app.ingest.pipeline import ingest_collateral
 from app.practice.api import router as practice_router
+from app.telemetry import configure_telemetry
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -32,6 +33,7 @@ class MockRoleRequest(BaseModel):
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
+    configure_telemetry(settings)
     app = FastAPI(title="Podium", docs_url=None, redoc_url=None)
     app.state.settings = settings
     app.state.adapters = build_adapters(settings)
