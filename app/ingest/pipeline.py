@@ -12,7 +12,7 @@ from app.adapters.factory import Adapters
 from app.config import Settings
 from app.index_sync import sync_index
 from app.ingest.chunker import chunk_layout
-from app.ingest.redact import detect_internal
+from app.ingest.redact import detect_internal, orphan_regions
 from app.ingest.render import render_pages
 from app.ingest.search_docs import build_search_documents
 
@@ -61,7 +61,7 @@ def _report(status: str, doc: dict[str, Any], adapters: Adapters) -> IngestRepor
         page_count=doc["page_count"],
         internal_detection=doc["internal_detection"],
         block_counts={k: sum(1 for b in blocks if b["kind"] == k) for k in _KINDS},
-        internal_spans=len(spans),
+        internal_spans=sum(1 for s in spans if s.get("paragraph_index") is not None),
         internal_notes=sum(1 for s in spans if s.get("block_id")),
         internal_unclassified=doc.get("internal_unclassified", 0),
     )
@@ -83,6 +83,10 @@ def ingest_collateral(
         )
     executives = json.loads((settings.data_path / "executives.json").read_text(encoding="utf-8"))
     chunks = chunk_layout(layout, detection, executives)
+    chunks.internal_spans.extend(
+        {"paragraph_index": None, "block_id": None, "text": "", "regions": [r], "detected_by": "style"}
+        for r in orphan_regions(layout, detection.orphan_spans)
+    )
 
     pages = render_pages(pdf_bytes, settings.page_image_dpi, chunks.internal_spans)
     search_docs = build_search_documents(chunks.blocks)

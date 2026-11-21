@@ -146,10 +146,11 @@ def test_grey_outside_every_paragraph_is_masked_where_the_word_sits(layout, pdf_
 
 def test_grey_outside_every_paragraph_without_geometry_masks_the_whole_page(layout, pdf_bytes):
     layout = _gap_layout(layout)
-    region = _page_one_region(layout)
     adapters, report = _ingest(layout, pdf_bytes)
     red = adapters.store.get_page_image(report.document_id, 1, "redacted")
-    assert_region_redacted(red["png"], [region["polygon"]], red["dpi"])
+    page = layout["pages"][0]
+    whole = [0, 0, page["width"], 0, page["width"], page["height"], 0, page["height"]]
+    assert_region_redacted(red["png"], [whole], red["dpi"])
     other = adapters.store.get_page_image(report.document_id, 2, "redacted")
     full2 = adapters.store.get_page_image(report.document_id, 2, "full")
     assert other["png"] == full2["png"]
