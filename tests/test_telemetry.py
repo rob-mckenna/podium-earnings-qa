@@ -127,3 +127,99 @@ def test_log_handler_scrub_removes_traceback_text_but_keeps_exception_type():
     (rec,) = seen
     assert rec.exc_info is None and not rec.exc_text
     assert SECRET not in rec.getMessage() and "ValueError" in rec.getMessage()
+
+
+def test_real_distro_path_scrubs_exception_text_from_exported_log_records(monkeypatch):
+    from azure.core.credentials import AccessToken
+    from azure.core.pipeline.transport._requests_basic import RequestsTransport
+    from opentelemetry._logs import get_logger_provider
+    from opentelemetry.sdk._logs import LogRecordProcessor
+    import requests
+
+    class _CaptureProcessor(LogRecordProcessor):
+        def __init__(self) -> None:
+            self.records: list[dict[str, object]] = []
+
+        def on_emit(self, log_record) -> None:
+            attrs = dict(log_record.log_record.attributes or {})
+            self.records.append({"body": str(log_record.log_record.body), "attributes": attrs})
+
+        def shutdown(self) -> None:
+            return None
+
+        def force_flush(self, timeout_millis: int = 30000) -> bool:  # noqa: ARG002
+            return True
+
+    class _Credential:
+        def get_token(self, *_scopes, **_kwargs):
+            return AccessToken("token", 2_147_483_647)
+
+    def _no_network(*_args, **_kwargs):
+        raise AssertionError("unexpected network call")
+
+    class _TrackResponse:
+        errors: list[object] = []
+        items_received = 1
+        items_accepted = 1
+
+    monkeypatch.setenv("APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL", "true")
+    monkeypatch.setenv("APPLICATIONINSIGHTS_SDKSTATS_DISABLED", "true")
+    from azure.monitor.opentelemetry import configure_azure_monitor
+    from azure.monitor.opentelemetry import _configure as distro_config
+    from azure.monitor.opentelemetry.exporter._generated.exporter._operations import _operations as generated_ops
+    from azure.monitor.opentelemetry.exporter.export.logs import _processor as log_processor_module
+
+    def _offline_configure(**kwargs):
+        configure_azure_monitor(disable_offline_storage=True, **kwargs)
+
+    class _NoExportProcessor(LogRecordProcessor):
+        def __init__(self, *_args, **_kwargs) -> None:
+            pass
+
+        def on_emit(self, _log_record) -> None:
+            return None
+
+        def shutdown(self) -> None:
+            return None
+
+        def force_flush(self, timeout_millis: int = 30000) -> bool:  # noqa: ARG002
+            return True
+
+    def _track_no_network(self, body, **kwargs):  # noqa: ARG001
+        cls = kwargs.get("cls")
+        if cls:
+            return cls(None, _TrackResponse(), {})
+        return _TrackResponse()
+
+    monkeypatch.setattr(distro_config, "_setup_tracing", lambda _configs: None)
+    monkeypatch.setattr(distro_config, "_setup_metrics", lambda _configs: None)
+    monkeypatch.setattr(distro_config, "_setup_live_metrics", lambda _configs: None)
+    monkeypatch.setattr(log_processor_module, "_AzureBatchLogRecordProcessor", _NoExportProcessor)
+    monkeypatch.setattr(generated_ops._AzureMonitorClientOperationsMixin, "track", _track_no_network)
+    monkeypatch.setattr(requests.sessions.Session, "send", _no_network)
+    monkeypatch.setattr(RequestsTransport, "send", _no_network)
+    settings = make_settings(mock_azure=False, auth_mode="easyauth", applicationinsights_connection_string=CONN)
+    root = logging.getLogger()
+    original_handlers = list(root.handlers)
+    capture = _CaptureProcessor()
+    assert configure_telemetry(settings, configure=_offline_configure, credential_factory=_Credential) is True
+    provider = get_logger_provider()
+    provider.add_log_record_processor(capture)
+    try:
+        try:
+            raise ValueError(SECRET)
+        except ValueError:
+            logging.getLogger("real-distro-scrub").exception("request failed")
+        provider.force_flush()
+    finally:
+        provider.shutdown()
+        for handler in list(root.handlers):
+            if handler not in original_handlers:
+                root.removeHandler(handler)
+
+    dumped = repr(capture.records)
+    assert SECRET not in dumped
+    assert "exception.message" not in dumped
+    assert "exception.stacktrace" not in dumped
+    assert "Traceback (most recent call last)" not in dumped
+    assert "exception.type" in dumped and "ValueError" in dumped
