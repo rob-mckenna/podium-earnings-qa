@@ -1,6 +1,6 @@
 """Chunker on a real Document Intelligence AnalyzeResult (prebuilt-layout, 2024-11-30) of the sample PDF.
 
-`tests/fixtures/di_layout_real.json` is trimmed to the fields the ingest reads. Real DI output differs from the
+`tests/fixtures/di_layout_real.json` is trimmed to the fields ingest reads. Real DI output differs from the
 hand-made mock layout: heading roles vary (sectionHeading/title/none), the middle dot is read as "." or "·",
 bullets come back as "." or "·", `Section:` and `Speaker:` can share a paragraph, placemat titles use a hyphen
 and carry the subtitle, and several placemat links share one paragraph. Text may also carry OCR slips ("AI" as
@@ -56,7 +56,7 @@ def test_block_counts_and_ids(reference, blocks):
     assert kinds.count("if_pressed") == 30
     assert kinds.count("placemat") == 5
     assert len(blocks) == 67
-    assert MISSING_BEFORE_FIX <= set(blocks)
+    assert set(blocks) >= MISSING_BEFORE_FIX
     assert "FQ-R05" in blocks
     assert {i for i, b in blocks.items() if b["kind"] == "placemat"} == {
         "PM-CEO",
