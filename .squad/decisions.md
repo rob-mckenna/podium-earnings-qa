@@ -194,9 +194,34 @@ GP D2ds_v5 costs noticeably more than Burstable B2s. Scale down or delete after 
 #### Why
 - Portal Logs, Transaction search and Live Metrics need query access for the demo. Keeping route-all on preserves the §9.3 default and the private-endpoint posture. The NAT fallback covers the case where Entra or the package feed is unreachable.
 
+### 2026-11-20: M1 ingestion — collateral parsing, redaction and viewer (PR #21)
+**By:** Backend (implementation); Security (redaction review: approve, non-blocking items); Lead (review rulings on PR #21)
+**What:**
+- Role comes only from the server-side principal. Executive `?variant=full` → 403; an invalid variant → 422. Default variant is `full` for IR/Admin and `redacted` for Executive.
+- **Internal detection (OQ-01):** a paragraph is internal if ≥ 90% of its span lies under a grey DI background style, or it starts with `[Internal]` (union of both). `internal_detection` is `style` when the style path found anything, else `marker`. Stored text has the marker stripped. Validation against real Document Intelligence is still open for M3.
+- **Block `regions`** are per-page bounding boxes of non-internal paragraphs. No internal polygons are exposed through the API. The IR toggle switches the page to the `full` variant and shows `internal_notes` strings only.
+- **Page images:** rendered with pypdfium2 and redacted on the raster (Pillow), never as a client overlay.
+- **Thumbnails** reuse the role-gated full-size page PNGs in M1. A size parameter or thumbnail variant changes §7, so it needs Rob's approval first (#26).
+- **Placemats** key messages are stored as `answer_bullets`. Placemats are never search docs or answer candidates.
+- **Versions:** document version is per filename (a new sha256 gives n+1 and replaces blocks); block version moves only when `content_hash` changes.
+- **Persistence:** M1 has the `Store` Protocol plus an in-memory mock. No PostgreSQL DDL until M3 (`PostgresStore` methods are stubs).
+- **`AUTH_MODE=mock` is required for local mock runs.** Without it the app fails closed (401). `Settings` rejects `mock` unless `MOCK_AZURE=true`. `scripts/run-local.sh` sets `INGEST_ON_STARTUP` to `true` unless overridden.
+- **Deferred:** `python -m app.ingest` (lab Module 3) is not implemented; it lands in M3 as a thin CLI over `ingest_collateral` (#25). Key-point decomposition (`key_point`) is not in issue #2 and moves to M4.
+- The viewer has not yet been checked in a browser. Frontend owes screenshots (navigation, thumbnails, highlights, placemat jump, IR toggle, page 20 as Executive) before issue #2 closes.
+
+**Follow-ups (open):**
+- #22: internal paragraphs spanning pages redact only the first region. Must be fixed before real DI.
+- #23: redaction hardening: fail closed on partly grey paragraphs, lightest greys and mid-paragraph `[Internal]` markers.
+- #24: `Cache-Control: private, no-store` on block JSON that can carry `internal_notes`; decide behaviour for an empty `variant`.
+- #25 (M3): `python -m app.ingest`; Postgres bytea DDL and `PostgresStore` methods; "current document" rule; admin ingest on Azure; placemat `KeyError` message.
+- #26 (M8): thumbnail images (§7 approval) and README note on `AUTH_MODE=mock`.
+
+**Why:** Redaction is done at ingest on the rendered raster, and no internal text reaches search, embeddings, prompts or Executive responses (verified by tests and Security's pixel check). Deferring Postgres and the CLI to M3 keeps M1 offline and matches §10.
+
 ## Open Questions
 
 ### 2026-11-20: OQ-01 — Document Intelligence grey-highlight detection (internal-only text)
+**Status: Resolved for M1** — style detection with marker union fallback, per "M1 ingestion — collateral parsing, redaction and viewer (PR #21)". Live validation against real DI remains open for M3.
 **By:** Lead
 **Question:** Which DI API version / feature returns text background colour for `prebuilt-layout`, and how does the `[Internal]` marker fallback combine with it?
 **Proposed answer:**
@@ -255,6 +280,7 @@ GP D2ds_v5 costs noticeably more than Burstable B2s. Scale down or delete after 
 **Needs human input?** No.
 
 ### 2026-11-20: OQ-05 — Page-image rendering and redaction
+**Status: Partly addressed (M1)** — raster redaction implemented as proposed; see "M1 ingestion — collateral parsing, redaction and viewer (PR #21)". Pin availability on the approved index is still open.
 **By:** Lead
 **Question:** pypdfium2 + Pillow pins, DPI, and redaction approach.
 **Proposed answer:**
