@@ -99,7 +99,8 @@ def test_search_context_boosts_children(mock: Adapters):
 def test_picker_takes_top_candidate_with_score_as_confidence(mock: Adapters):
     cands = [Candidate("FQ-002", 0.4), Candidate("FQ-001", 0.8)]
     res = mock.picker.pick("q", cands)
-    assert (res.block_id, res.confidence) == ("FQ-001", 0.8)
+    assert (res.block_id, res.confidence) == ("FQ-001", 1.0)  # clear winner is lifted by 0.2
+    assert mock.picker.pick("q", [Candidate("FQ-002", 0.75), Candidate("FQ-001", 0.8)]).confidence == 0.8
     assert mock.picker.pick("q", []).block_id is None
 
 
