@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -49,3 +51,17 @@ def test_static_shell_served(client):
     assert "/static/js/main.js" in html
     assert client.get("/static/css/app.css").status_code == 200
     assert client.get("/static/js/main.js").status_code == 200
+
+
+def test_viewer_static_files_served(client):
+    html = client.get("/static/viewer.html").text
+    assert "/static/js/viewer.js" in html and "/static/css/viewer.css" in html
+    assert client.get("/static/js/viewer.js").status_code == 200
+    assert client.get("/static/css/viewer.css").status_code == 200
+
+
+def test_viewer_never_requests_full_variant_for_executives():
+    js = (Path(__file__).resolve().parent.parent / "app/static/js/viewer.js").read_text(encoding="utf-8")
+    # The only place a variant is added is behind the canSeeInternal (IR/Admin) guard.
+    assert js.count("variant=") == 1
+    assert "if (!state.canSeeInternal) return base;" in js.split("variant=")[0]

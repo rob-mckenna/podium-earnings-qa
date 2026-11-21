@@ -1,0 +1,38 @@
+.viewer-page header.viewer-head, .viewer-page main { max-width: none; }
+.viewer-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 24px; }
+.viewer-head h1 { font-size: 1.2em; margin-right: auto; }
+.viewer-head nav { display: flex; flex-wrap: wrap; gap: 8px; }
+.viewer-page button, .viewer-page .btn {
+  min-height: 44px; min-width: 44px; padding: 0 14px; font: inherit;
+  border: 2px solid var(--blue); border-radius: 6px; background: transparent;
+  color: var(--text); cursor: pointer; display: inline-flex; align-items: center; text-decoration: none;
+}
+.viewer-page button[aria-pressed="true"], .viewer-page button.current { background: var(--blue); }
+.toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; }
+.toggle input { width: 28px; height: 28px; }
+.viewer-body { display: grid; grid-template-columns: 150px minmax(0, 1fr) 320px; gap: 16px; padding: 0 24px 24px; align-items: start; }
+#thumbs { max-height: 85vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+#thumbs button { display: block; padding: 4px; min-height: 44px; font-size: 0.7em; }
+#thumbs img { width: 100%; display: block; background: #fff; }
+.stage { min-width: 0; }
+.pager { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.badge { padding: 2px 10px; border-radius: 12px; background: var(--accent); color: var(--navy); font-size: 0.8em; }
+.page-frame { position: relative; width: 100%; background: #fff; line-height: 0; }
+.page-frame img { width: 100%; height: auto; display: block; }
+.overlay { position: absolute; inset: 0; pointer-events: none; }
+.hl {
+  position: absolute; pointer-events: auto; cursor: pointer; border: 2px solid var(--blue);
+  background: rgba(0, 120, 212, 0.15); border-radius: 3px;
+}
+.hl.selected { border-color: #ff8c00; background: rgba(255, 140, 0, 0.25); }
+.detail { font-size: 0.8em; max-height: 85vh; overflow-y: auto; }
+.detail h2, .detail h3 { color: var(--accent); margin: 0 0 8px; font-size: 1.1em; }
+.detail ul { list-style: none; margin: 0 0 16px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.detail li button { width: 100%; justify-content: flex-start; text-align: left; }
+.internal-note { border-left: 4px solid #ff8c00; padding-left: 8px; margin: 8px 0; }
+.internal-note span { font-weight: 600; color: #ffd8a8; }
+@media (max-width: 900px) {
+  .viewer-body { grid-template-columns: 1fr; }
+  #thumbs { flex-direction: row; max-height: none; overflow-x: auto; }
+  #thumbs button { min-width: 90px; }
+}
