@@ -252,3 +252,12 @@ def test_admin_ingest_reports_counts_spans_and_detection_without_internal_text(i
     assert again["status"] == "unchanged" and again["document_id"] == body["document_id"]
     assert len(ex.get("/api/documents").json()) == 1
     assert len(ex.get("/api/blocks").json()) == 67
+
+
+def test_ingest_on_startup_populates_the_mock_store():
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    c = TestClient(create_app(make_settings(ingest_on_startup=True)), headers={"X-Mock-Role": "Executive"})
+    assert len(c.get("/api/blocks").json()) == 67

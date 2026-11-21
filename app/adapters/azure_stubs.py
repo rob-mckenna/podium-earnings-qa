@@ -125,6 +125,39 @@ class PostgresStore:
     def log_match(self, record: Mapping[str, Any]) -> None:
         raise _m3("PostgreSQL store")
 
+    def get_document_by_sha256(self, sha256: str) -> dict[str, Any] | None:
+        raise _m3("PostgreSQL store")
+
+    def save_document(
+        self,
+        *,
+        meta: Mapping[str, Any],
+        pdf_bytes: bytes,
+        pages: Sequence[Mapping[str, Any]],
+        blocks: Sequence[Mapping[str, Any]],
+        internal_spans: Sequence[Mapping[str, Any]],
+        retrieval_docs: Sequence[Mapping[str, Any]],
+    ) -> dict[str, Any]:
+        raise _m3("PostgreSQL store")
+
+    def list_documents(self) -> list[dict[str, Any]]:
+        raise _m3("PostgreSQL store")
+
+    def list_pages(self, document_id: int) -> list[dict[str, Any]]:
+        raise _m3("PostgreSQL store")
+
+    def get_pdf(self, document_id: int) -> bytes | None:
+        raise _m3("PostgreSQL store")
+
+    def get_page_image(self, document_id: int, page_number: int, variant: str) -> dict[str, Any] | None:
+        raise _m3("PostgreSQL store")
+
+    def list_internal_spans(self, document_id: int) -> list[dict[str, Any]]:
+        raise _m3("PostgreSQL store")
+
+    def list_retrieval_docs(self) -> list[dict[str, Any]]:
+        raise _m3("PostgreSQL store")
+
 
 class AzureTranscriber:
     def __init__(self, settings: Settings) -> None:

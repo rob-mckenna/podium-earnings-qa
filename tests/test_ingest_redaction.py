@@ -1,6 +1,7 @@
 """Internal-only detection (OQ-01): DI grey background style, `[Internal]` marker fallback and their union."""
 
 import pytest
+
 from app.ingest.redact import detect_internal, is_grey, strip_marker
 
 EXPECTED_INTERNAL = 12  # 11 block notes + the cover legend example
@@ -106,8 +107,8 @@ def _drop_style_for(layout, index):
 
 @pytest.mark.parametrize(("fraction", "internal"), [(0.5, False), (0.85, False), (0.95, True), (1.0, True)])
 def test_style_must_cover_at_least_90_percent_of_the_paragraph(layout, fraction, internal):
-    _drop_markers(layout)
     index = sorted(_internal_indexes(layout))[3]
+    _drop_markers(layout)
     span = layout["paragraphs"][index]["spans"][0]
     for s in layout["styles"]:
         if s["spans"][0]["offset"] == span["offset"]:

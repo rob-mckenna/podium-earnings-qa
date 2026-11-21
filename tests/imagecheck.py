@@ -20,7 +20,8 @@ def px_box(polygon, dpi, pad=0, size=None):
 
 
 def _pixels(img: Image.Image, box):
-    return list(img.convert("RGB").crop(box).getdata())
+    raw = img.convert("RGB").crop(box).tobytes()
+    return [tuple(raw[i : i + 3]) for i in range(0, len(raw), 3)]
 
 
 def dark_pixels(png: bytes, polygon, dpi) -> int:
