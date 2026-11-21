@@ -24,12 +24,14 @@ class IngestError(ValueError):
 
 _FURNITURE_TEXT = {"continued on next page", "return to index"}
 _FURNITURE_RE = re.compile(r"^(©.*|page\s+\d+)$", re.IGNORECASE)
-_HEADING_RE = re.compile(r"^(FQ-[A-Z0-9]+(?:-[A-Z0-9]+)*)\s+·\s+(.+?)(?:\s+\((\d+) of (\d+)\))?$")
-_PLACEMAT_TITLE = "Executive placemat — "
+# DI reads the middle dot as "." or "·" and may label a heading sectionHeading, title or nothing.
+_HEADING_RE = re.compile(r"^(FQ-[A-Z0-9]+(?:-[A-Z0-9]+)*)\s*[·•.]\s+(.+?)(?:\s+\((\d+) of (\d+)\))?$")
+_PLACEMAT_TITLE_RE = re.compile(r"^Executive placemat\s*[—–\-]\s*")
 _PRESSED_RE = re.compile(r"^If pressed on (.+?):$")
-_LINK_RE = re.compile(r"^(FQ-[A-Z0-9]+(?:-[A-Z0-9]+)*)\s+.*\(p\. (\d+)\)$")
+_LINK_RE = re.compile(r"(FQ-[A-Z0-9]+(?:-[A-Z0-9]+)*)\b[^\n]*?\(p\.\s*(\d+)\)")
 _REDIRECT_RE = re.compile(r"^FQ-R\d+$")
-_BULLET_RE = re.compile(r"^[•\-\u2022]\s*")
+_BULLET_RE = re.compile(r"^(?:[•\u2022\u00b7\u2219▪*\-]\s*|\.\s+)")
+_FIELD_RE = re.compile(r"(?:^|\s)(Section|Speaker|Q):\s*")
 
 
 @dataclass
@@ -123,22 +125,27 @@ def chunk_layout(
         if _is_furniture(p):
             continue
 
-        if text.startswith(_PLACEMAT_TITLE):
-            label = text[len(_PLACEMAT_TITLE) :]
-            if label not in by_label:
+        title = _PLACEMAT_TITLE_RE.match(text)
+        if title:
+            rest = text[title.end() :]
+            label = next((lb for lb in sorted(by_label, key=len, reverse=True) if rest.startswith(lb)), None)
+            if label is None:
                 raise IngestError(
-                    f"placemat title names an executive label not found in executives.json: {label!r}"
+                    f"placemat title names an executive label not found in executives.json: {rest!r}"
                 )
+            subtitle = rest[len(label) :].strip()
             ex = by_label[label]
             placemat = new_block(
                 id=ex["placemat_id"], kind="placemat", executive_id=ex["id"], speaker=ex["label"], links=[]
             )
             parent = current = None
-            pm_mode, pm_subtitle_pending = None, True
+            pm_mode, pm_subtitle_pending = None, not subtitle
+            if subtitle:
+                placemat["topic"] = subtitle
             add(placemat, i)
             continue
 
-        heading = _HEADING_RE.match(text) if p.get("role") == "sectionHeading" else None
+        heading = _HEADING_RE.match(text) if len(text) <= 160 else None
         if heading:
             block_id, topic, part = heading.group(1), heading.group(2), heading.group(3)
             placemat = None
@@ -154,16 +161,17 @@ def chunk_layout(
 
         if placemat is not None:
             add(placemat, i)
-            if pm_subtitle_pending and p.get("role") is None:
+            if pm_subtitle_pending and not text.lower().startswith(("key messages", "topics")):
                 placemat["topic"] = text
                 pm_subtitle_pending = False
-            elif p.get("role") == "sectionHeading":
-                pm_mode = "messages" if text.lower().startswith("key messages") else "links"
+            elif text.lower().startswith("key messages"):
+                pm_mode = "messages"
+            elif text.lower().startswith("topics"):
+                pm_mode = "links"
             elif pm_mode == "messages":
                 placemat["answer_bullets"].append(_BULLET_RE.sub("", text))
             elif pm_mode == "links":
-                m = _LINK_RE.match(text)
-                if m:
+                for m in _LINK_RE.finditer(text):
                     placemat["links"].append({"focus_question_id": m.group(1), "page": int(m.group(2))})
             continue
 
@@ -186,18 +194,14 @@ def chunk_layout(
                 placemat_ref=parent["placemat_ref"],
             )
             add(current, i)
-        elif current is parent and text.startswith("Section:"):
-            parent["section"] = text[len("Section:") :].strip()
-            add(parent, i)
-        elif current is parent and text.startswith("Speaker:"):
-            parent["speaker"] = text[len("Speaker:") :].strip()
-            ex = by_label.get(parent["speaker"])
-            parent["executive_id"] = ex["id"] if ex else None
-            parent["placemat_ref"] = ex["placemat_id"] if ex else None
-            add(parent, i)
-        elif current is parent and text.startswith("Q:"):
-            parent["question"] = text[2:].strip()
-            after_question = True
+        elif current is parent and (fields := _header_fields(text)):
+            if "Section" in fields:
+                parent["section"] = fields["Section"]
+            if "Speaker" in fields:
+                _set_speaker(parent, fields["Speaker"], by_label)
+            if "Q" in fields:
+                parent["question"] = fields["Q"]
+                after_question = True
             add(parent, i)
         elif current is parent and after_question and text == "Approved answer":
             add(parent, i)
@@ -212,6 +216,21 @@ def chunk_layout(
     for block in result.blocks:
         block["content_hash"] = content_hash(block)
     return result
+
+
+def _header_fields(text: str) -> dict[str, str]:
+    """`Section:`, `Speaker:` and `Q:` fields; DI may put several in one paragraph."""
+    if not text.startswith(("Section:", "Speaker:", "Q:")):
+        return {}
+    parts = _FIELD_RE.split(text)
+    return {parts[n]: parts[n + 1].strip() for n in range(1, len(parts) - 1, 2)}
+
+
+def _set_speaker(parent: dict[str, Any], label: str, by_label: Mapping[str, Mapping[str, Any]]) -> None:
+    parent["speaker"] = label.strip()
+    ex = by_label.get(parent["speaker"])
+    parent["executive_id"] = ex["id"] if ex else None
+    parent["placemat_ref"] = ex["placemat_id"] if ex else None
 
 
 def _finish(
