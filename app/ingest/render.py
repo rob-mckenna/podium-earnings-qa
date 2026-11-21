@@ -80,7 +80,8 @@ def render_pages(
 ) -> list[RenderedPage]:
     by_page: dict[int, list[Sequence[float]]] = {}
     for span in internal_spans:
-        by_page.setdefault(span["page"], []).append(span["polygon"])
+        for region in span["regions"]:
+            by_page.setdefault(region["page"], []).append(region["polygon"])
     pdf = pdfium.PdfDocument(pdf_bytes)
     try:
         wanted = list(pages) if pages is not None else list(range(1, len(pdf) + 1))

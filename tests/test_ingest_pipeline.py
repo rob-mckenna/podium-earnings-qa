@@ -76,8 +76,7 @@ def test_block_internal_holds_only_the_twelve_internal_paragraphs(ingested, inte
     assert sum(1 for r in rows if r["block_id"] is None) == 1
     by_text = {r["text"]: r for r in rows}
     for p in internal_paragraphs:
-        assert by_text[p["text"]]["page"] == p["page"]
-        assert by_text[p["text"]]["polygon"] == p["polygon"]
+        assert by_text[p["text"]]["regions"] == [{"page": p["page"], "polygon": p["polygon"]}]
 
 
 def test_blocks_in_store_carry_document_id_and_no_internal_text(ingested, internal_paragraphs):

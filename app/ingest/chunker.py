@@ -42,9 +42,9 @@ def _is_furniture(p: Mapping[str, Any]) -> bool:
     )
 
 
-def _region(p: Mapping[str, Any]) -> tuple[int, list[float]]:
-    r = p["boundingRegions"][0]
-    return r["pageNumber"], list(r["polygon"])
+def _regions(p: Mapping[str, Any]) -> list[tuple[int, list[float]]]:
+    """Every bounding region of a paragraph (DI emits several when one continues onto another page)."""
+    return [(r["pageNumber"], list(r["polygon"])) for r in p["boundingRegions"]]
 
 
 def content_hash(block: Mapping[str, Any]) -> str:
@@ -88,7 +88,7 @@ def chunk_layout(
 
     def add(block: Mapping[str, Any], index: int) -> None:
         members[block["id"]].append(index)
-        pages[block["id"]].add(_region(paragraphs[index])[0])
+        pages[block["id"]].update(page for page, _ in _regions(paragraphs[index]))
 
     parent: dict[str, Any] | None = None
     current: dict[str, Any] | None = None
@@ -100,7 +100,6 @@ def chunk_layout(
 
     for i, p in enumerate(paragraphs):
         text = p["content"].strip()
-        page, polygon = _region(p)
         if i in detection.internal:
             owner = parent["id"] if parent is not None and placemat is None else None
             result.internal_spans.append(
@@ -108,8 +107,7 @@ def chunk_layout(
                     "paragraph_index": i,
                     "block_id": owner,
                     "text": strip_marker(text),
-                    "page": page,
-                    "polygon": polygon,
+                    "regions": [{"page": page, "polygon": polygon} for page, polygon in _regions(p)],
                     "detected_by": "both"
                     if i in detection.by_style and i in detection.by_marker
                     else ("style" if i in detection.by_style else "marker"),
@@ -216,10 +214,10 @@ def _finish(
     block["pages"] = sorted(page_set)
     boxes: dict[int, list[float]] = {}
     for i in indexes:
-        page, poly = _region(paragraphs[i])
-        xs, ys = poly[0::2], poly[1::2]
-        box = boxes.setdefault(page, [min(xs), min(ys), max(xs), max(ys)])
-        box[:] = [min(box[0], *xs), min(box[1], *ys), max(box[2], *xs), max(box[3], *ys)]
+        for page, poly in _regions(paragraphs[i]):
+            xs, ys = poly[0::2], poly[1::2]
+            box = boxes.setdefault(page, [min(xs), min(ys), max(xs), max(ys)])
+            box[:] = [min(box[0], *xs), min(box[1], *ys), max(box[2], *xs), max(box[3], *ys)]
     block["regions"] = [
         {"page": pg, "polygon": [x0, y0, x1, y0, x1, y1, x0, y1]}
         for pg, (x0, y0, x1, y1) in sorted(boxes.items())
