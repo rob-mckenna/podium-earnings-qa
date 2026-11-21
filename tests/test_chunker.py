@@ -4,6 +4,7 @@ file and the reference output `data/focus_questions.json`. The chunker must not 
 import copy
 
 import pytest
+
 from app.ingest.chunker import chunk_layout
 from app.ingest.redact import detect_internal
 
