@@ -412,14 +412,14 @@ analyst names, section names, synonym terms.
 
 | Table | Key columns |
 |---|---|
-| `document` | `id`, `title`, `filename`, `sha256`, `page_count`, `pdf_bytes` (bytea), `version`, `ingested_at`, `di_model`, `internal_detection` (`style`/`marker`) |
+| `document` | `id`, `title`, `filename`, `sha256`, `page_count`, `pdf_bytes` (bytea), `version`, `is_current`, `ingested_at`, `di_model`, `internal_detection` (`style`/`marker`), `internal_unclassified` (int: grey style spans overlapping no paragraph text; counts only) |
 | `page_image` | `document_id`, `page_number`, `variant` (`full`/`redacted`), `width_in`, `height_in`, `dpi`, `png` (bytea) |
 | `block` | `id` (e.g. `FQ-003`, `FQ-003-P1`, `PM-CFO`), `document_id`, `parent_id`, `kind` (`focus_question`/`if_pressed`/`redirect`/`placemat`), `section`, `topic`, `executive_id`, `speaker`, `question`, `trigger`, `answer_bullets` (jsonb), `pages` (int[]), `regions` (jsonb: page + polygon), `placemat_ref`, `links` (jsonb), `content_hash`, `version`, `approved_by`, `approved_on` |
-| `block_internal` | `id`, `block_id`, `text`, `page`, `polygon` — IR/Admin only; never indexed, embedded or prompted |
+| `block_internal` | `id`, `document_id`, `block_id` (null when unlinked), `paragraph_index`, `text`, `page`, `polygon`, `regions` (jsonb: every page + polygon the paragraph covers), `detected_by` — IR/Admin only; never indexed, embedded or prompted |
 | `key_point` | `id` (`FQ-003-KP1`), `block_id`, `text`, `figures` (jsonb), `required`, `source` (`model`/`reference`), `reviewed_by` |
 | `question_variant` | `variant_id`, `focus_question_id`, `block_id`, `text`, `source` |
-| `retrieval_doc` | `id`, `doc_type` (`block`/`variant`), `block_id`, `text`, `tsv` (tsvector), `embedding` vector(`EMBEDDING_DIMENSIONS`) with HNSW cosine index — the pgvector retriever |
-| `ir_rule`, `reminder`, `executive`, `analyst_persona`, `synonym_group` | loaded from `data/` |
+| `retrieval_doc` | `id`, `doc_type` (`block`/`variant`), `block_id`, `parent_id`, `kind`, `section`, `executive_id`, `topic`, `pages`, `text`, `tsv` (tsvector), `embedding` vector(`EMBEDDING_DIMENSIONS`) with HNSW cosine index — the pgvector retriever |
+| `ir_rule`, `reminder`, `executive`, `analyst_persona`, `synonym_group` | `id`, `data` (jsonb: the record from `data/`); loaded by the seed |
 | `match_log` | `id`, `ts`, `mode` (`ask`/`flashcard`/`rehearsal`/`live`/`eval`), `session_id`, `question`, `sub_index`, `retriever`, `result_block_id`, `abstained`, `rule_id`, `confidence`, `candidates` (jsonb), `timings` (jsonb) |
 | `practice_attempt` | `id`, `ts`, `user_oid`, `block_id`, `input_mode`, `answer_text`, `verdicts` (jsonb), `score`, `coaching` (jsonb) |
 | `rehearsal_session` / `rehearsal_turn` | persona, provider, transcript, block_id, scorecard |
@@ -454,7 +454,7 @@ PostgreSQL.
 | GET | `/readyz` | any | Search, PostgreSQL, Foundry (chat, embeddings, DI), voice deployments; per-dependency status + latency |
 | GET | `/api/me` | any | Name, object ID, roles |
 | GET | `/api/diag/network` | Admin | For each dependency host: resolved IPs + `private: true/false` |
-| POST | `/api/admin/ingest` | Admin | Ingest `COLLATERAL_PDF` (idempotent by sha256); returns block counts, internal spans, detection method |
+| POST | `/api/admin/ingest` | Admin | Ingest `COLLATERAL_PDF` (idempotent by sha256); returns block counts, internal spans, `internal_unclassified`, detection method; `document_id`/`version` identify the current version (latest ingest wins: re-ingesting an older PDF creates a new version); 422 with the offending label if the collateral cannot be chunked |
 | POST | `/api/admin/seed` | Admin | Load rules, reminders, personas, executives, variants, synonym map; build/refresh index and pgvector table (idempotent) |
 | GET | `/api/documents` · `/api/documents/{id}/pages/{n}.png` | any (variant by role) | Page images (`redacted` for Executive) |
 | GET | `/api/documents/{id}/pdf` | IR, Admin | Original PDF |
