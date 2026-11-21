@@ -581,3 +581,25 @@ def test_chat_budget_leaves_room_for_reasoning_tokens():
 def test_picker_abstains_when_the_reasoning_budget_returns_empty_content():
     res = AzurePicker(az_settings(), _FakeChat("")).pick("q", CANDS)
     assert res.block_id is None
+
+
+@pytest.mark.parametrize(
+    "quotes",
+    [
+        ["what is the mbr outlook", "and how many stores close"],
+        ["What is the  MBR outlook?", "And how many stores close"],
+        ["What is the MBR outlook", "and how many stores close?"],
+    ],
+)
+def test_splitter_tolerates_case_spacing_and_punctuation_in_quotes(quotes):
+    text = "Thanks. What is the MBR outlook? And how many stores close?"
+    parts = AzureSplitter(az_settings(), _FakeChat(json.dumps({"parts": quotes}))).split(text)
+    assert [p.text for p in parts] == ["What is the MBR outlook", "And how many stores close"]
+    assert all(text[p.start : p.end] == p.text for p in parts)
+
+
+def test_splitter_quotes_must_stay_in_order_and_non_overlapping():
+    text = "What is the MBR outlook? And how many stores close?"
+    quotes = ["And how many stores close", "What is the MBR outlook"]
+    parts = AzureSplitter(az_settings(), _FakeChat(json.dumps({"parts": quotes}))).split(text)
+    assert [p.text for p in parts] == [text]
