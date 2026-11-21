@@ -132,6 +132,30 @@ class Store(Protocol):
 
     def list_retrieval_docs(self) -> list[dict[str, Any]]: ...
 
+    # --- M3: current-version rule, seeded reference data and variant docs
+
+    def get_current_document(self) -> dict[str, Any] | None:
+        """The document whose blocks are live: the most recently ingested one."""
+        ...
+
+    def replace_retrieval_docs(self, doc_type: str, docs: Sequence[Mapping[str, Any]]) -> None: ...
+
+    def replace_reference(self, table: str, rows: Sequence[Mapping[str, Any]]) -> None:
+        """Replace a whole reference table (`ir_rule`, `reminder`, `executive`, `analyst_persona`,
+        `synonym_group`, `question_variant`)."""
+        ...
+
+    def list_reference(self, table: str) -> list[dict[str, Any]]: ...
+
+
+@runtime_checkable
+class IndexWriter(Protocol):
+    """Pushes redacted block/variant documents (with vectors) to the search index. Idempotent."""
+
+    def ensure_index(self) -> None: ...
+
+    def replace_documents(self, docs: Sequence[Mapping[str, Any]]) -> dict[str, int]: ...
+
 
 @runtime_checkable
 class Transcriber(Protocol):

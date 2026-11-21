@@ -16,6 +16,12 @@ from typing import Any
 from app.ingest.redact import InternalDetection, strip_marker
 
 _FURNITURE_ROLES = {"pageHeader", "pageFooter", "pageNumber"}
+
+
+class IngestError(ValueError):
+    """The collateral cannot be chunked as approved; the message names the element, never body text."""
+
+
 _FURNITURE_TEXT = {"continued on next page", "return to index"}
 _FURNITURE_RE = re.compile(r"^(©.*|page\s+\d+)$", re.IGNORECASE)
 _HEADING_RE = re.compile(r"^(FQ-[A-Z0-9]+(?:-[A-Z0-9]+)*)\s+·\s+(.+?)(?:\s+\((\d+) of (\d+)\))?$")
@@ -119,6 +125,10 @@ def chunk_layout(
 
         if text.startswith(_PLACEMAT_TITLE):
             label = text[len(_PLACEMAT_TITLE) :]
+            if label not in by_label:
+                raise IngestError(
+                    f"placemat title names an executive label not found in executives.json: {label!r}"
+                )
             ex = by_label[label]
             placemat = new_block(
                 id=ex["placemat_id"], kind="placemat", executive_id=ex["id"], speaker=ex["label"], links=[]

@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth import require_roles
 from app.retrieval.core import RetrievalCore, UnknownRetrieverError
-from app.retrieval.rules import load_ir_rules
+from app.retrieval.rules import RulesNotSeeded, load_rules_from_store
 
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
 
@@ -29,7 +29,12 @@ def _core(request: Request) -> RetrievalCore:
     state = request.app.state
     rules = getattr(state, "ir_rules", None)
     if rules is None:
-        rules = state.ir_rules = load_ir_rules(state.settings.data_path)
+        try:
+            rules = state.ir_rules = load_rules_from_store(
+                state.adapters.store, state.settings.data_path, allow_files=state.settings.mock_azure
+            )
+        except RulesNotSeeded as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
     return RetrievalCore(state.adapters, state.settings, rules=rules)
 
 

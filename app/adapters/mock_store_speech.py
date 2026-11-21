@@ -8,6 +8,7 @@ import threading
 from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import Any
 
+from app.adapters.pg_schema import REFERENCE_TABLES
 from app.models import VoiceEvent
 
 _CLOSED = object()
@@ -26,6 +27,7 @@ class InMemoryStore:
         self._pages: dict[int, dict[int, dict[str, Any]]] = {}
         self._internal_spans: dict[int, list[dict[str, Any]]] = {}
         self._retrieval_docs: list[dict[str, Any]] = []
+        self._reference: dict[str, list[dict[str, Any]]] = {}
 
     def put_blocks(
         self, blocks: Sequence[Mapping[str, Any]], internal: Mapping[str, Sequence[str]] | None = None
@@ -87,7 +89,9 @@ class InMemoryStore:
                 (d["version"] for d in self._documents.values() if d["filename"] == meta["filename"]),
                 default=0,
             )
-            doc = {**meta, "id": doc_id, "version": version}
+            doc = {**meta, "id": doc_id, "version": version, "is_current": True}
+            for other in self._documents.values():
+                other["is_current"] = False
             self._documents[doc_id] = doc
             self._pdfs[doc_id] = bytes(pdf_bytes)
             self._pages[doc_id] = {
@@ -155,6 +159,28 @@ class InMemoryStore:
     def list_retrieval_docs(self) -> list[dict[str, Any]]:
         with self._lock:
             return copy.deepcopy(self._retrieval_docs)
+
+    def get_current_document(self) -> dict[str, Any] | None:
+        with self._lock:
+            current = [d for d in self._documents.values() if d.get("is_current")]
+            return dict(max(current, key=lambda d: d["id"])) if current else None
+
+    def replace_retrieval_docs(self, doc_type: str, docs: Sequence[Mapping[str, Any]]) -> None:
+        with self._lock:
+            kept = [d for d in self._retrieval_docs if d.get("doc_type") != doc_type]
+            self._retrieval_docs = kept + [copy.deepcopy({**d, "doc_type": doc_type}) for d in docs]
+
+    def replace_reference(self, table: str, rows: Sequence[Mapping[str, Any]]) -> None:
+        if table not in REFERENCE_TABLES and table != "question_variant":
+            raise ValueError(f"unknown reference table: {table}")
+        with self._lock:
+            self._reference[table] = [copy.deepcopy(dict(r)) for r in rows]
+
+    def list_reference(self, table: str) -> list[dict[str, Any]]:
+        if table not in REFERENCE_TABLES and table != "question_variant":
+            raise ValueError(f"unknown reference table: {table}")
+        with self._lock:
+            return copy.deepcopy(self._reference.get(table, []))
 
 
 class MockTranscriber:

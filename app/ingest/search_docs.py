@@ -45,6 +45,8 @@ def build_search_documents(blocks: Sequence[Mapping[str, Any]]) -> list[dict[str
                 "parent_id": b.get("parent_id"),
                 "section": b.get("section"),
                 "executive_id": b.get("executive_id"),
+                "topic": b.get("topic"),
+                "pages": list(b.get("pages") or []),
                 "text": block_text(b),
             }
         )

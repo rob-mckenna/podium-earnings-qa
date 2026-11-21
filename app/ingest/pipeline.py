@@ -10,6 +10,7 @@ from typing import Any
 
 from app.adapters.factory import Adapters
 from app.config import Settings
+from app.index_sync import sync_index
 from app.ingest.chunker import chunk_layout
 from app.ingest.redact import detect_internal
 from app.ingest.render import render_pages
@@ -70,9 +71,9 @@ def ingest_collateral(
     pdf_bytes: bytes, filename: str, adapters: Adapters, settings: Settings
 ) -> IngestReport:
     digest = hashlib.sha256(pdf_bytes).hexdigest()
-    existing = adapters.store.get_document_by_sha256(digest)
-    if existing is not None:
-        return _report("unchanged", existing, adapters)
+    current = adapters.store.get_current_document()
+    if current is not None and current["sha256"] == digest:
+        return _report("unchanged", current, adapters)
 
     layout = adapters.di.analyze_layout(pdf_bytes)
     detection = detect_internal(layout)
@@ -114,5 +115,6 @@ def ingest_collateral(
         retrieval_docs=retrieval_docs,
     )
     report = _report("ingested", doc, adapters)
+    sync_index(adapters)
     log.info("collateral ingested", extra={"document_id": doc["id"], "version": doc["version"]})
     return report

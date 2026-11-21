@@ -19,6 +19,7 @@ from app.auth import (
 from app.collateral_api import REPO_ROOT
 from app.collateral_api import router as collateral_router
 from app.config import ROLES, Settings, get_settings
+from app.diag import ReadinessCache, network_report
 from app.ingest.pipeline import ingest_collateral
 from app.practice.api import router as practice_router
 
@@ -46,6 +47,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
+
+    readiness_cache = ReadinessCache()
+
+    @app.get("/readyz")
+    def readyz(response: Response) -> dict:
+        report = readiness_cache.get(app.state.adapters, settings)
+        if report["status"] != "ready":
+            response.status_code = 503
+        return report
+
+    @app.get("/api/diag/network")
+    def diag_network(_: Principal = Depends(require_roles("Admin"))) -> dict:
+        return network_report(settings)
 
     @app.get("/api/me")
     def me(principal: Principal = Depends(get_principal)) -> dict:
