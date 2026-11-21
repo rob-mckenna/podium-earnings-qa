@@ -30,6 +30,7 @@ class IngestReport:
     block_counts: dict[str, int]
     internal_spans: int
     internal_notes: int
+    internal_unclassified: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         """Counts and metadata only; never any collateral text."""
@@ -43,6 +44,7 @@ class IngestReport:
             "blocks": {**self.block_counts, "total": sum(self.block_counts.values())},
             "internal_spans": self.internal_spans,
             "internal_notes": self.internal_notes,
+            "internal_unclassified": self.internal_unclassified,
         }
 
 
@@ -60,6 +62,7 @@ def _report(status: str, doc: dict[str, Any], adapters: Adapters) -> IngestRepor
         block_counts={k: sum(1 for b in blocks if b["kind"] == k) for k in _KINDS},
         internal_spans=len(spans),
         internal_notes=sum(1 for s in spans if s.get("block_id")),
+        internal_unclassified=doc.get("internal_unclassified", 0),
     )
 
 
@@ -73,6 +76,10 @@ def ingest_collateral(
 
     layout = adapters.di.analyze_layout(pdf_bytes)
     detection = detect_internal(layout)
+    if detection.unclassified_grey:
+        log.warning(
+            "grey style spans overlap no paragraph text", extra={"count": detection.unclassified_grey}
+        )
     executives = json.loads((settings.data_path / "executives.json").read_text(encoding="utf-8"))
     chunks = chunk_layout(layout, detection, executives)
 
@@ -87,6 +94,7 @@ def ingest_collateral(
             "filename": filename,
             "page_count": len(pages),
             "internal_detection": detection.method,
+            "internal_unclassified": detection.unclassified_grey,
             "di_model": f"{layout.get('modelId', 'unknown')}@{layout.get('apiVersion', 'unknown')}",
         },
         pdf_bytes=pdf_bytes,

@@ -1,8 +1,10 @@
 """Internal-only detection (OQ-01).
 
-A paragraph is internal when Document Intelligence reports a grey background style over (almost) all of its
-span, OR it starts with the `[Internal]` marker. The result is the union of both paths, so either alone is
-enough to keep text out of search, embeddings, prompts and Executive responses.
+A paragraph is internal when Document Intelligence reports a grey background style over ANY of its text
+(it fails closed: one grey sentence inside a longer paragraph makes the whole paragraph internal), OR it
+contains the `[Internal]` marker anywhere. The result is the union of both paths, so either alone is enough to
+keep text out of search, embeddings, prompts and Executive responses. Grey style spans that overlap no
+paragraph text are only counted (`unclassified_grey`), never reported with text.
 """
 
 from __future__ import annotations
@@ -13,11 +15,11 @@ from dataclasses import dataclass
 from typing import Any
 
 INTERNAL_MARKER = "[Internal]"
-STYLE_COVERAGE = 0.90
-_MARKER_RE = re.compile(r"^\s*\[internal\]\s*", re.IGNORECASE)
+_MARKER_RE = re.compile(r"\[\s*internal\s*\]", re.IGNORECASE)
+_MARKER_STRIP_RE = re.compile(r"\s*\[\s*internal\s*\]\s*", re.IGNORECASE)
 _HEX_RE = re.compile(r"^#?([0-9a-fA-F]{6})$")
 _GREY_TOLERANCE = 8
-_GREY_MIN, _GREY_MAX = 0xB0, 0xEE
+_GREY_MIN, _GREY_MAX = 0xB0, 0xF2  # up to Word's lightest grey highlight, #F2F2F2
 
 
 @dataclass(frozen=True)
@@ -26,6 +28,7 @@ class InternalDetection:
     by_style: frozenset[int]
     by_marker: frozenset[int]
     method: str  # "style" when the DI style path found anything, otherwise "marker"
+    unclassified_grey: int = 0  # grey style spans that overlap no paragraph text (a count, never text)
 
 
 def is_grey(color: str | None) -> bool:
@@ -39,11 +42,11 @@ def is_grey(color: str | None) -> bool:
 
 
 def has_marker(content: str) -> bool:
-    return _MARKER_RE.match(content) is not None
+    return _MARKER_RE.search(content) is not None
 
 
 def strip_marker(content: str) -> str:
-    return _MARKER_RE.sub("", content, count=1).strip()
+    return _MARKER_STRIP_RE.sub(" ", content).strip()
 
 
 def _grey_intervals(layout: Mapping[str, Any]) -> list[tuple[int, int]]:
@@ -55,31 +58,47 @@ def _grey_intervals(layout: Mapping[str, Any]) -> list[tuple[int, int]]:
     return out
 
 
-def _covered(start: int, end: int, intervals: list[tuple[int, int]]) -> int:
+def _merged(start: int, end: int, intervals: list[tuple[int, int]]) -> list[tuple[int, int]]:
     merged: list[list[int]] = []
     for a, b in sorted((max(a, start), min(b, end)) for a, b in intervals if a < end and b > start):
         if merged and a <= merged[-1][1]:
             merged[-1][1] = max(merged[-1][1], b)
         else:
             merged.append([a, b])
-    return sum(b - a for a, b in merged)
+    return [(a, b) for a, b in merged]
+
+
+def _has_text(content: str, a: int, b: int) -> bool:
+    """True when [a, b) holds a non-whitespace character (every character counts without layout content)."""
+    return bool(content[a:b].strip()) if content else b > a
 
 
 def detect_internal(layout: Mapping[str, Any]) -> InternalDetection:
     intervals = _grey_intervals(layout)
+    content = layout.get("content") or ""
     by_style: set[int] = set()
     by_marker: set[int] = set()
+    touched: set[tuple[int, int]] = set()
     for i, p in enumerate(layout.get("paragraphs") or []):
         if has_marker(p.get("content", "")):
             by_marker.add(i)
-        total = sum(s["length"] for s in p.get("spans") or [])
-        if total and intervals:
-            covered = sum(_covered(s["offset"], s["offset"] + s["length"], intervals) for s in p["spans"])
-            if covered / total >= STYLE_COVERAGE:
-                by_style.add(i)
+        if not intervals:
+            continue
+        for s in p.get("spans") or []:
+            for a, b in _merged(s["offset"], s["offset"] + s["length"], intervals):
+                if _has_text(content, a, b):
+                    by_style.add(i)
+        for g in intervals:
+            if any(
+                _has_text(content, a, b)
+                for s in p.get("spans") or []
+                for a, b in _merged(s["offset"], s["offset"] + s["length"], [g])
+            ):
+                touched.add(g)
     return InternalDetection(
         internal=frozenset(by_style | by_marker),
         by_style=frozenset(by_style),
         by_marker=frozenset(by_marker),
         method="style" if by_style else "marker",
+        unclassified_grey=len(set(intervals) - touched),
     )

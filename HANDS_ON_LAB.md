@@ -381,6 +381,7 @@ az ad app delete --id <appId>        # (human) optional
 | Diagnostics shows a public IP for a host | Private DNS zone link missing (BYO VNet): link the zone or fix `existing_private_dns_zone_ids` |
 | Build fails installing packages / sign-in fails with route-all on | No egress path from `snet-app`: see `infra/README.md` egress notes |
 | Ingest reports detection method `marker` | DI did not return background colour for the API version used; the `[Internal]` fallback is active — expected and safe |
+| Ingest reports `internal_unclassified` > 0 | Grey highlight found that overlaps no paragraph text (a count only, never text); check the PDF for stray highlight. Any grey over paragraph text, or `[Internal]` anywhere in it, hides the whole paragraph (fails closed) |
 | Live view not updating | WebSockets blocked by a proxy: try a hotspot; the views reconnect automatically |
 | No sound in Rehearsal on iPad | Tap the page once (Safari audio unlock); check mic permission |
 | `gpt-live` option missing | `enable_gpt_live = false` or region lacks the model; use `realtime` |
