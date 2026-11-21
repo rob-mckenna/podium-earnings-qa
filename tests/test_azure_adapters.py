@@ -280,9 +280,14 @@ class _FakeConn:
     def __init__(self):
         self.statements: list[tuple[str, list]] = []
         self.row_factory = None
+        self.committed = False
 
     def execute(self, sql, params=None):
         self.statements.append((" ".join(sql.split()), list(params or [])))
+        if "MAX(id)" in sql:
+            return _Result([{"m": 0}])
+        if "FROM document" in sql and "WHERE id >" in sql:
+            return _Result([{"id": 7, "version": 1, "sha256": "s"}] if self.committed else [])
         if "FROM block" in sql and "content_hash" in sql:
             return _Result([])
         if "MAX(version)" in sql:
@@ -295,9 +300,11 @@ class _FakeConn:
 class _FakePool:
     def __init__(self):
         self.conn = _FakeConn()
+        self.timeouts: list = []
 
     @contextmanager
-    def connection(self):
+    def connection(self, timeout=None):
+        self.timeouts.append(timeout)
         yield self.conn
 
 
@@ -614,3 +621,134 @@ def test_splitter_quotes_must_stay_in_order_and_non_overlapping():
     quotes = ["And how many stores close", "What is the MBR outlook"]
     parts = AzureSplitter(az_settings(), _FakeChat(json.dumps({"parts": quotes}))).split(text)
     assert [p.text for p in parts] == [text]
+
+
+# ---------------------------------------------------------------- guardrail 19: SDK retries/timeouts
+
+
+class _Rec:
+    instances: list = []
+
+    def __init__(self, *a, **kw):
+        self.kw = kw
+        type(self).instances.append(self)
+
+    def get_resource_details(self, **kw):
+        return None
+
+
+@pytest.fixture
+def sdk_recorders(monkeypatch):
+    import azure.ai.documentintelligence as di
+    import azure.search.documents as sd
+    import azure.search.documents.indexes as sdi
+
+    from app.adapters import azure_common
+
+    _Rec.instances = []
+    monkeypatch.setattr(azure_common, "credential", lambda: object())
+    for mod in ("app.adapters.azure_search", "app.adapters.azure_di"):
+        monkeypatch.setattr(f"{mod}.credential", lambda: object())
+    monkeypatch.setattr(sd, "SearchClient", _Rec)
+    monkeypatch.setattr(sdi, "SearchIndexClient", _Rec)
+    monkeypatch.setattr(di, "DocumentIntelligenceClient", _Rec)
+    monkeypatch.setattr(di, "DocumentIntelligenceAdministrationClient", _Rec)
+    return _Rec
+
+
+def _assert_no_sdk_retries(kw):
+    assert kw["retry_total"] == 0, "the app wrapper is the only retry layer"
+    assert 0 < kw["connection_timeout"] <= 10
+    assert 0 < kw["read_timeout"] <= 60
+
+
+def test_search_clients_disable_sdk_retries_and_set_timeouts(sdk_recorders):
+    from app.adapters.azure_search import AzureSearchRetriever, SearchIndexWriter
+
+    s = az_settings(search_endpoint="https://s.search.windows.net")
+    AzureSearchRetriever(s)._get_client()
+    writer = SearchIndexWriter(s, DATA_DIR)
+    writer._indexes()
+    writer._docs()
+    assert len(sdk_recorders.instances) == 3
+    for inst in sdk_recorders.instances:
+        _assert_no_sdk_retries(inst.kw)
+
+
+def test_di_clients_disable_sdk_retries_and_set_timeouts(sdk_recorders):
+    adapter = AzureDocumentIntelligence(
+        az_settings(foundry_account_endpoint="https://f.cognitiveservices.azure.com")
+    )
+    adapter._get_client()
+    adapter.ping()
+    assert len(sdk_recorders.instances) == 2
+    for inst in sdk_recorders.instances:
+        _assert_no_sdk_retries(inst.kw)
+
+
+def test_di_initial_request_has_connect_and_read_timeouts():
+    fake = _FakeDI({"modelId": "prebuilt-layout"})
+    AzureDocumentIntelligence(az_settings(), client=fake).analyze_layout(b"%PDF")
+    kw = fake.calls[0][2]
+    assert 0 < kw["connection_timeout"] <= 10 and 0 < kw["read_timeout"] <= 120
+
+
+def test_openai_client_has_no_sdk_retries_and_explicit_connect_timeout(monkeypatch):
+    from app.adapters import azure_common
+
+    class Cred:
+        def get_token(self, *_a, **_k):
+            return SimpleNamespace(token="t", expires_on=9999999999)
+
+    monkeypatch.setattr(azure_common, "credential", lambda: Cred())
+    client = azure_common.openai_client(
+        az_settings(azure_openai_endpoint="https://x.openai.azure.com/openai/v1/")
+    )
+    assert client.max_retries == 0
+    assert client.timeout.connect <= 10 and client.timeout.read <= 60
+
+
+# ---------------------------------------------------------------- PostgreSQL attempt timeout + idempotent save
+
+
+def test_postgres_attempts_are_bounded_by_pool_and_statement_timeout():
+    pool = _FakePool()
+    Database(az_settings(), pool).run("x", lambda c: c.execute("SELECT 1"))
+    assert pool.timeouts and 0 < pool.timeouts[0] <= 60
+    stmts = pool.conn.statements
+    assert any("statement_timeout" in s for s, _ in stmts)
+
+
+class _CommittedThenDropped(_FakePool):
+    """Commit succeeds, then the connection drops before the client sees the result."""
+
+    def __init__(self):
+        super().__init__()
+        self.committed = False
+        self.drops = 1
+
+    @contextmanager
+    def connection(self, timeout=None):
+        self.timeouts.append(timeout)
+        yield self.conn
+        if self.drops:
+            self.drops -= 1
+            self.committed = True
+            self.conn.committed = True
+            raise ConnectionError("server closed the connection")
+
+
+def test_save_document_is_idempotent_when_a_retry_follows_a_committed_attempt(monkeypatch):
+    monkeypatch.setattr("app.resilience.time.sleep", lambda _s: None)
+    pool = _CommittedThenDropped()
+    store = PostgresStore(az_settings(), Database(az_settings(), pool))
+    doc = store.save_document(
+        meta={"sha256": "s", "filename": "f.pdf", "page_count": 1, "internal_detection": "style"},
+        pdf_bytes=b"%PDF",
+        pages=[],
+        blocks=[],
+        internal_spans=[],
+        retrieval_docs=[],
+    )
+    inserts = [s for s, _ in pool.conn.statements if s.startswith("INSERT INTO document")]
+    assert len(inserts) == 1 and doc["id"] == 7
