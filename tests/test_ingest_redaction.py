@@ -247,3 +247,4 @@ def test_mid_paragraph_marker_never_reaches_a_block_or_note_text(layout, pdf_byt
     assert "Hold back the board vote" not in blob and original[2:] not in blob
     notes = [s["text"] for s in adapters.store.list_internal_spans(report.document_id)]
     assert any("Hold back the board vote." in t and "[Internal]" not in t for t in notes)
+    assert "Hold back the board vote" not in str(adapters.store.list_retrieval_docs())
