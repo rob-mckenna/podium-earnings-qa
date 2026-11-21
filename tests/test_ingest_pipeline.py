@@ -6,10 +6,10 @@ import hashlib
 import json
 
 import pytest
-from app.ingest.pipeline import ingest_collateral
-from app.ingest.search_docs import block_to_candidate, build_search_documents
 
 from app.adapters.factory import build_adapters
+from app.ingest.pipeline import ingest_collateral
+from app.ingest.search_docs import block_to_candidate, build_search_documents
 from tests.conftest import make_settings
 
 

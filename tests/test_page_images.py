@@ -4,9 +4,9 @@ import io
 from collections import defaultdict
 
 import pytest
-from app.ingest.render import render_pages
 from PIL import Image
 
+from app.ingest.render import render_pages
 from tests.imagecheck import assert_only_masks_differ, assert_region_redacted, dark_pixels
 
 

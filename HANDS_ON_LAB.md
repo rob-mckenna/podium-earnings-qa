@@ -336,9 +336,9 @@ pip install --index-url <approved-python-index-url> -r requirements.txt
 ./scripts/run-local.sh            # MOCK_AZURE=true AUTH_MODE=mock → http://localhost:8000
 ```
 
-Use the role switcher (Executive / IR / Admin). Ingestion uses `data/collateral_layout.json` (with
-`INGEST_ON_STARTUP=true` the collateral is ingested at start-up in mock mode, or use Admin → `POST /api/admin/ingest`); the voice coach is
-text-driven; SIM-A and SIM-B replay exactly as in Module 7.
+Use the role switcher (Executive / IR / Admin). Ingestion uses `data/collateral_layout.json`; in mock mode
+`./scripts/run-local.sh` defaults `INGEST_ON_STARTUP=true`, so collateral is ingested automatically at startup.
+The voice coach is text-driven; SIM-A and SIM-B replay exactly as in Module 7.
 
 ✅ **Checkpoint:** Modules 3–8 behaviours reproduce offline (mock metrics are reported separately).
 

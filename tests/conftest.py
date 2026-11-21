@@ -83,9 +83,8 @@ def internal_paragraphs(layout_json) -> list[dict]:
 @pytest.fixture(scope="session")
 def ingested():
     """(adapters, report) after one mock-mode ingestion of the synthetic PDF. Treat as read-only."""
-    from app.ingest.pipeline import ingest_collateral
-
     from app.adapters.factory import build_adapters
+    from app.ingest.pipeline import ingest_collateral
 
     settings = make_settings()
     adapters = build_adapters(settings)

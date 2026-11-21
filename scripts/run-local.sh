@@ -27,4 +27,5 @@ fi
 
 export MOCK_AZURE=true AUTH_MODE=mock
 export MOCK_ROLE="${MOCK_ROLE:-Executive}"
+export INGEST_ON_STARTUP="${INGEST_ON_STARTUP:-true}"
 exec "$VENV_PY" -m uvicorn app.main:app --host 127.0.0.1 --port "${PORT:-8000}" --reload
