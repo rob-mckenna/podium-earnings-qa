@@ -42,3 +42,10 @@
 - **NB2:** pick rationale logged at DEBUG only.
 - **N8:** HANDS_ON_LAB.md points to `/readyz`, `/api/diag/network`, `/api/admin/*` and `python -m app.ingest [--force]`
   (no `admin.html`); data/README.md abstain wording is "route to IR" (the app does not alert anyone).
+
+## 2026-11-21 Tester lockout revision (PR #28 telemetry logs)
+- Replaced dead distro-handler wrapping with a distro-supported `log_record_processors` scrubber in
+  `configure_azure_monitor(...)` that removes `exception.message` / `exception.stacktrace` and leaves
+  `exception.type` intact.
+- Added a real-distro offline test that exercises `configure_telemetry` with `azure-monitor-opentelemetry`
+  and proves sentinel exception text does not appear in exported log record body/attributes.

@@ -7,12 +7,12 @@ connection string is never logged.
 
 from __future__ import annotations
 
-import copy
 import logging
 import os
 from collections.abc import Callable
 from typing import Any
 
+from opentelemetry.sdk._logs import LogRecordProcessor
 from opentelemetry.sdk.trace import SpanProcessor
 
 from app.config import Settings
@@ -20,6 +20,7 @@ from app.config import Settings
 log = logging.getLogger(__name__)
 
 _EXCEPTION_ATTRS_KEPT = ("exception.type", "podium.error_code")
+_LOG_EXCEPTION_ATTRS_DROPPED = ("exception.message", "exception.stacktrace")
 
 
 class ExceptionScrubber(SpanProcessor):
@@ -41,27 +42,20 @@ class ExceptionScrubber(SpanProcessor):
             span._status = type(status)(status.status_code)
 
 
-def scrub_handler(handler: logging.Handler) -> None:
-    """Make `handler` emit records without traceback text (it can carry internal text); keep the type."""
-    original = handler.emit
+class ExceptionLogRecordScrubber(LogRecordProcessor):
+    """Drops exception message and stack trace fields from exported log records."""
 
-    def emit(record: logging.LogRecord) -> None:
-        rec = copy.copy(record)
-        if rec.exc_info and rec.exc_info[0] is not None:
-            rec.msg = f"{record.getMessage()} [{rec.exc_info[0].__name__}]"
-            rec.args = None
-        rec.exc_info, rec.exc_text, rec.stack_info = None, None, None
-        original(rec)
+    def on_emit(self, log_record: Any) -> None:
+        attrs = getattr(getattr(log_record, "log_record", None), "attributes", None)
+        if attrs:
+            for key in _LOG_EXCEPTION_ATTRS_DROPPED:
+                attrs.pop(key, None)
 
-    handler.emit = emit  # type: ignore[method-assign]
+    def shutdown(self) -> None:
+        return None
 
-
-def _scrub_distro_log_handlers() -> None:
-    from opentelemetry.sdk._logs import LoggingHandler
-
-    for h in logging.getLogger().handlers:
-        if isinstance(h, LoggingHandler):
-            scrub_handler(h)
+    def force_flush(self, timeout_millis: int = 30000) -> bool:  # noqa: ARG002
+        return True
 
 
 def _distro() -> Callable[..., None]:
@@ -92,9 +86,9 @@ def configure_telemetry(
             connection_string=settings.applicationinsights_connection_string,
             credential=credential_factory(),
             span_processors=[ExceptionScrubber()],
+            log_record_processors=[ExceptionLogRecordScrubber()],
             instrumentation_options={"psycopg2": {"enabled": False}},
         )
-        _scrub_distro_log_handlers()
     except Exception as exc:  # noqa: BLE001 - observability must not take the app down
         log.warning("telemetry not configured", extra={"error_type": type(exc).__name__})
         return False

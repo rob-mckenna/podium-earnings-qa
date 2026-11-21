@@ -55,13 +55,14 @@ SECRET = "DETAIL: Key (text)=(internal pipeline note) already exists"
 
 
 def test_distro_gets_scrubbing_span_processor_and_no_psycopg_instrumentation():
-    from app.telemetry import ExceptionScrubber
+    from app.telemetry import ExceptionLogRecordScrubber, ExceptionScrubber
 
     rec = _Recorder()
     s = make_settings(mock_azure=False, auth_mode="easyauth", applicationinsights_connection_string=CONN)
     configure_telemetry(s, configure=rec, credential_factory=object)
     call = rec.calls[0]
     assert any(isinstance(p, ExceptionScrubber) for p in call["span_processors"])
+    assert any(isinstance(p, ExceptionLogRecordScrubber) for p in call["log_record_processors"])
     assert call["instrumentation_options"]["psycopg2"] == {"enabled": False}
 
 
@@ -106,35 +107,12 @@ def test_scrubber_drops_exception_message_and_stacktrace_from_exported_spans():
     assert any(e.attributes.get("exception.type") == "ValueError" for e in done.events)
 
 
-def test_log_handler_scrub_removes_traceback_text_but_keeps_exception_type():
-    from app.telemetry import scrub_handler
-
-    seen: list[logging.LogRecord] = []
-
-    class H(logging.Handler):
-        def emit(self, record):
-            seen.append(record)
-
-    h = H()
-    scrub_handler(h)
-    log = logging.getLogger("scrub-test")
-    log.propagate = False
-    log.addHandler(h)
-    try:
-        raise ValueError(SECRET)
-    except ValueError:
-        log.exception("request failed")
-    (rec,) = seen
-    assert rec.exc_info is None and not rec.exc_text
-    assert SECRET not in rec.getMessage() and "ValueError" in rec.getMessage()
-
-
 def test_real_distro_path_scrubs_exception_text_from_exported_log_records(monkeypatch):
+    import requests
     from azure.core.credentials import AccessToken
     from azure.core.pipeline.transport._requests_basic import RequestsTransport
     from opentelemetry._logs import get_logger_provider
     from opentelemetry.sdk._logs import LogRecordProcessor
-    import requests
 
     class _CaptureProcessor(LogRecordProcessor):
         def __init__(self) -> None:
@@ -164,9 +142,11 @@ def test_real_distro_path_scrubs_exception_text_from_exported_log_records(monkey
 
     monkeypatch.setenv("APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL", "true")
     monkeypatch.setenv("APPLICATIONINSIGHTS_SDKSTATS_DISABLED", "true")
-    from azure.monitor.opentelemetry import configure_azure_monitor
     from azure.monitor.opentelemetry import _configure as distro_config
-    from azure.monitor.opentelemetry.exporter._generated.exporter._operations import _operations as generated_ops
+    from azure.monitor.opentelemetry import configure_azure_monitor
+    from azure.monitor.opentelemetry.exporter._generated.exporter._operations import (
+        _operations as generated_ops,
+    )
     from azure.monitor.opentelemetry.exporter.export.logs import _processor as log_processor_module
 
     def _offline_configure(**kwargs):
@@ -198,7 +178,9 @@ def test_real_distro_path_scrubs_exception_text_from_exported_log_records(monkey
     monkeypatch.setattr(generated_ops._AzureMonitorClientOperationsMixin, "track", _track_no_network)
     monkeypatch.setattr(requests.sessions.Session, "send", _no_network)
     monkeypatch.setattr(RequestsTransport, "send", _no_network)
-    settings = make_settings(mock_azure=False, auth_mode="easyauth", applicationinsights_connection_string=CONN)
+    settings = make_settings(
+        mock_azure=False, auth_mode="easyauth", applicationinsights_connection_string=CONN
+    )
     root = logging.getLogger()
     original_handlers = list(root.handlers)
     capture = _CaptureProcessor()
