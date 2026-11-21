@@ -22,11 +22,13 @@ def hits(*pairs):
     return [Candidate(b, s, "t", "variant") for b, s in pairs]
 
 
-def ask(adapters, pairs, pick, conf=0.9, context=None, **overrides):
-    adapters.retrievers = {"search": FixedRetriever(hits(*pairs))}
+def ask(
+    adapters, pairs, pick, conf=0.9, context=None, question="a question", retriever="search", **overrides
+):
+    adapters.retrievers = {retriever: FixedRetriever(hits(*pairs))}
     adapters.picker = FixedPicker(pick, conf)
     core = RetrievalCore(adapters, make_settings(**overrides))
-    return core.ask("a question", context_block_id=context).parts[0]
+    return core.ask(question, context_block_id=context, retriever=retriever).parts[0]
 
 
 def test_child_pick_with_parent_candidate_and_no_context_returns_the_parent(adapters):
@@ -61,13 +63,62 @@ def test_min_retrieval_score_abstains_below_the_floor(adapters):
     assert not ok.abstained
 
 
+def test_family_margin_defaults_are_pgvector_0_02_and_everything_else_off():
+    s = make_settings()
+    assert (s.family_margin_pgvector, s.family_margin_search, s.min_retrieval_score) == (0.02, 0.0, 0.0)
+
+
+def test_family_margin_is_per_retriever(adapters):
+    close = [("FQ-001", 0.60), ("FQ-002", 0.595)]
+    assert ask(adapters, close, "FQ-001", retriever="pgvector").abstained
+    assert not ask(adapters, close, "FQ-001", retriever="search").abstained
+    assert not ask(adapters, close, "FQ-001", retriever="pgvector", family_margin_pgvector=0.0).abstained
+    assert ask(adapters, close, "FQ-001", retriever="search", family_margin_search=0.05).abstained
+
+
 def test_family_margin_abstains_when_another_family_is_too_close(adapters):
-    close = ask(adapters, [("FQ-001", 0.60), ("FQ-002", 0.58)], "FQ-001", family_margin=0.05)
+    kw = {"family_margin_search": 0.05}
+    close = ask(adapters, [("FQ-001", 0.60), ("FQ-002", 0.58)], "FQ-001", **kw)
     assert close.abstained
-    apart = ask(adapters, [("FQ-001", 0.60), ("FQ-002", 0.40)], "FQ-001", family_margin=0.05)
+    apart = ask(adapters, [("FQ-001", 0.60), ("FQ-002", 0.40)], "FQ-001", **kw)
     assert not apart.abstained
-    same_family = ask(adapters, [("FQ-001", 0.60), ("FQ-001-P1", 0.59)], "FQ-001", family_margin=0.05)
+    same_family = ask(adapters, [("FQ-001", 0.60), ("FQ-001-P1", 0.59)], "FQ-001", **kw)
     assert not same_family.abstained
+
+
+BUYBACK_Q = "how much buyback is assumed in the guide"
+
+
+def test_topic_match_beats_a_passing_mention_within_the_score_window(adapters):
+    pairs = [("FQ-001", 0.686), ("FQ-013", 0.572)]
+    part = ask(adapters, pairs, "FQ-001", conf=0.98, question=BUYBACK_Q)
+    assert part.match["block_id"] == "FQ-013" and part.match["confidence"] == 0.98
+
+
+def test_topic_rule_is_a_tiebreak_it_cannot_lift_a_low_confidence_pick(adapters):
+    pairs = [("FQ-001", 0.686), ("FQ-013", 0.572)]
+    assert ask(adapters, pairs, "FQ-001", conf=0.6, question=BUYBACK_Q).abstained
+    assert ask(adapters, pairs, None, conf=0.0, question=BUYBACK_Q).abstained
+
+
+def test_topic_rule_ignores_candidates_outside_the_score_window_or_when_the_pick_matches(adapters):
+    far = ask(adapters, [("FQ-001", 0.90), ("FQ-013", 0.40)], "FQ-001", question=BUYBACK_Q)
+    assert far.match["block_id"] == "FQ-001"
+    both = ask(adapters, [("FQ-013", 0.60), ("FQ-001", 0.65)], "FQ-013", question=BUYBACK_Q)
+    assert both.match["block_id"] == "FQ-013"
+    none = ask(adapters, [("FQ-001", 0.65), ("FQ-002", 0.64)], "FQ-001", question="what is the plan")
+    assert none.match["block_id"] == "FQ-001"
+
+
+def test_topic_terms_expand_synonyms_and_match_whole_words():
+    from app.retrieval.topic import topic_concepts, topic_matches
+
+    groups = [["buyback", "buybacks", "share repurchase", "share repurchases"]]
+    concepts = topic_concepts(BUYBACK_Q, groups)
+    assert topic_matches("Capital deployment and share repurchase", concepts)
+    assert not topic_matches("FY2027 EPS guidance", concepts)
+    assert not topic_matches("Rebuybackable things", topic_concepts("buy", groups))
+    assert not topic_matches(None, concepts)
 
 
 def test_match_log_records_candidates_scores_and_the_pickers_choice_without_text(adapters):
