@@ -211,7 +211,7 @@ Click page 5 (Health Benefits placemat) → topic links jump to the detail pages
 
 ## Module 4 — Ask mode (10 min)
 
-Sign in as **exec-demo** on the iPad → **Ask**. Ask each question; compare with the expected result. The
+Sign in as **exec-demo** on the iPad → **Ask a question** (`/static/ask.html`). Type or paste a question and press **Ask** (or Ctrl/⌘+Enter). Ask each question; compare with the expected result. The
 answer text must equal the approved bullets in `data/focus_questions.json`, and the page must be highlighted.
 
 | # | Ask exactly | Expected | Shows |
@@ -222,12 +222,18 @@ answer text must equal the approved bullets in `data/focus_questions.json`, and 
 | 4.4 | `Where did DCP end the year?` | **FQ-003-P2** "If pressed on prior-period development and reserves", page 20 | Synonym + if-pressed child |
 | 4.5 | `Are you looking to sell the retail business?` | **FQ-R01**, badge **Deterministic · RULE-01** | IR rule before any model call |
 | 4.6 | `How is January tracking?` | **FQ-R05**, **RULE-05** | Quiet-period protection |
-| 4.7 | `What is your international expansion strategy in Europe?` | **Abstain** — "No approved answer — IR alerted" | Never guesses |
+| 4.7 | `What is your international expansion strategy in Europe?` | **Abstain** — "No approved answer." (nothing guessed; route to IR) | Never guesses |
 | 4.8 | `Two quick ones on capital - first, how much buyback is assumed in the guide, and second, does that change your path to three times leverage?` | Two parts: **FQ-013** and **FQ-015** | Multi-part split |
 | 4.9 | After 4.1, ask `What would put you at the low end of the EPS guide?` | **FQ-001-P1** (context = FQ-001) | Follow-up → if-pressed child |
 
-Expand **Timings** for 4.2 (`rules_ms`, `embed_ms`, `search_ms`, `pick_ms`, `pg_ms`, `total_ms`). Tap the mic
-and speak 4.2 — transcription runs server-side through the private endpoint.
+Each answer shows the approved bullets verbatim, a **Confidence** badge, the page image with the block
+highlighted (Executives always get the redacted image; IR gets a **Show internal** toggle), **If pressed**
+follow-ups, **See placemat**, and **Alternative candidates** (select one to switch the displayed block; **Back to
+best match** returns). A multi-part question shows one section per part. After an answer, the **Follow-up to …**
+checkbox sends that block as context (4.9). Before the seed has run, Ask shows a "not seeded" message (HTTP 503).
+
+Expand **Timings** for 4.2 (`rules_ms`, `embed_ms`, `search_ms`, `pick_ms`, `pg_ms`, `total_ms`). Voice input
+is not in the Ask page yet (`POST /api/practice/transcribe` exists; the microphone button arrives later).
 
 ✅ **Checkpoint:** 9/9 outcomes; no answer text differs from the approved text; Executive never sees internal text.
 
