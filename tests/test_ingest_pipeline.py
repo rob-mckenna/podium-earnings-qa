@@ -145,9 +145,12 @@ def test_ingestion_is_idempotent_by_sha256_and_new_hash_is_a_new_version(pdf_byt
     # Same approved text -> same block version; only the document version moved.
     assert {b["version"] for b in adapters.store.list_blocks()} == {1}
 
+    # Latest ingest wins: re-ingesting the older PDF is a new version, not "unchanged".
     again = ingest_collateral(pdf_bytes, "focus_questions.pdf", adapters, settings)
-    assert again.status == "unchanged" and again.document_id == first.document_id
-    assert spy.calls == 2
+    assert again.status == "ingested" and again.version == 3 and spy.calls == 3
+    assert {b["document_id"] for b in adapters.store.list_blocks()} == {again.document_id}
+    assert adapters.store.get_current_document()["id"] == again.document_id
+    assert ingest_collateral(pdf_bytes, "focus_questions.pdf", adapters, settings).status == "unchanged"
 
 
 def test_search_documents_are_redacted_and_exclude_placemats(ingested, internal_paragraphs):
