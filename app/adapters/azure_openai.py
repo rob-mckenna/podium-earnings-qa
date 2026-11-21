@@ -23,7 +23,7 @@ from app.retrieval.schemas import (
 )
 
 EMBED_BATCH = 16
-MAX_COMPLETION_TOKENS = 1500
+MAX_COMPLETION_TOKENS = 4000
 
 PICK_SYSTEM = (
     "You match an analyst's question from an earnings call to pre-approved answers. You are given candidate "
@@ -122,7 +122,7 @@ class _OpenAIBase:
             lambda t: client.chat.completions.create(
                 model=self._settings.chat_deployment,
                 messages=[{"role": "user", "content": "ping"}],
-                max_completion_tokens=32,
+                max_completion_tokens=256,
                 timeout=t,
             ),
         )

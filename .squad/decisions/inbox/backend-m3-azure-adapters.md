@@ -31,3 +31,8 @@ Additive only, documented in SQUAD_BOOTSTRAP §6/§7: `block_internal.regions` (
 ## Not verifiable here
 No PostgreSQL/pgvector or Azure access locally: all SQL and SDK calls are unit-tested against fakes only. First Phase 4
 smoke step must run DDL + ingest + seed and an Ask on both retrievers.
+
+## Follow-up (2026-11-20)
+- **Approved by Rob McKenna:** all extra additive items in b39cb90 (document.is_current; block_internal document_id/paragraph_index/detected_by + nullable block_id; retrieval_doc columns; jsonb data tables; ingest response document_id/version, latest-wins rule, 422 naming the label).
+- **Security 1/3/4/5 folded into PR #28** (c61ba51 tests, 2a92008 fix). Orphan grey masked (whole-page fallback when layout has no word/line polygons), marker variants, more grey colour forms.
+- **Guardrail 21 docs verification (mslearn):** all calls match Learn except reasoning-model token budgets (gpt-5.6-luna): max_completion_tokens raised to 4000 (ping 256). Runtime proof of DI backgroundColor, strict json_schema, semantic+vector query still pending Phase 4.
