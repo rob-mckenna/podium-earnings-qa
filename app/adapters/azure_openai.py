@@ -127,7 +127,10 @@ class _OpenAIBase:
                 max_completion_tokens=MAX_COMPLETION_TOKENS,
                 timeout=timeout_s,
             )
-            return resp.choices[0].message.content or ""
+            choice = resp.choices[0]
+            if getattr(choice, "finish_reason", None) == "length":
+                return ""  # reasoning tokens used the whole budget; the truncated JSON is not usable
+            return choice.message.content or ""
 
         return call(f"openai.chat.{name}", op)
 

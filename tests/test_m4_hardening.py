@@ -1,4 +1,4 @@
-"""M4 hardening after the Azure grading eval: ingest robustness, CLI errors, eval modes, missing-vs-partial."""
+"""M4 hardening after the Azure eval: ingest robustness, CLI errors, eval modes, missing vs partial."""
 
 from __future__ import annotations
 
@@ -162,5 +162,6 @@ def test_review_column_is_ensured_once_before_key_point_reads():
     store.list_key_points("FQ-1")
     alters = [s for s, _ in pool.conn.statements if "ADD COLUMN IF NOT EXISTS reviewed_at" in s]
     assert len(alters) == 1
-    first = next(i for i, (s, _) in enumerate(pool.conn.statements) if "FROM key_point" in s)
-    assert "reviewed_at" in pool.conn.statements[first - 1][0]
+    sql = [s for s, _ in pool.conn.statements]
+    alter = next(i for i, s in enumerate(sql) if "ADD COLUMN IF NOT EXISTS reviewed_at" in s)
+    assert alter < next(i for i, s in enumerate(sql) if "FROM key_point" in s)

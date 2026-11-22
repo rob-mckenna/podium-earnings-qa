@@ -225,6 +225,7 @@ class PostgresStore:
     def __init__(self, settings: Settings, db: Database | None = None) -> None:
         self._settings = settings
         self.db = db or Database(settings)
+        self._review_column_ready = False
 
     def ensure_schema(self) -> None:
         self.db.ensure_schema()
@@ -542,7 +543,22 @@ class PostgresStore:
 
         self.db.run("replace_key_points", work)
 
+    def _ensure_review_column(self) -> None:
+        """The app owns its schema (decisions: M3 Postgres auth); this keeps a database created before the
+        review endpoints existed working without waiting for the next ingest or seed."""
+        if self._review_column_ready:
+            return
+        self.db.run(
+            "ensure_key_point_review_column",
+            lambda conn: conn.execute(
+                "ALTER TABLE key_point ADD COLUMN IF NOT EXISTS reviewed_at timestamptz"
+            ),
+        )
+        self._review_column_ready = True
+
     def list_key_points(self, block_id: str) -> list[KeyPoint]:
+        self._ensure_review_column()
+
         def work(conn: Any) -> list[KeyPoint]:
             rows = conn.execute(
                 "SELECT id, text, figures, required, source, reviewed_by, reviewed_at "
@@ -565,6 +581,8 @@ class PostgresStore:
         return self.db.run("list_key_points", work)
 
     def update_key_point(self, block_id: str, key_point: KeyPoint) -> bool:
+        self._ensure_review_column()
+
         def work(conn: Any) -> bool:
             cur = conn.execute(
                 "UPDATE key_point SET text = %s, figures = %s, required = %s, reviewed_by = %s, "

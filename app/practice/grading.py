@@ -7,11 +7,14 @@ Every grader (mock or Azure) goes through `apply_guards`, so the rules below hol
 * the deterministic figure check runs on the evidence quote: a conflicting figure makes the point `incorrect`,
   an approximation within the stated precision is `partial`, and a point with approved figures that were not
   stated cannot be `covered`;
+* missing vs partial: a `partial` needs a verbatim quote that shares a content word with the key point (or an
+  approximate figure), otherwise the point was not addressed and is `missing`;
 * false-incorrect guard: `incorrect` stands only with a figure conflict or a verbatim contradicting quote.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
@@ -30,15 +33,81 @@ class GradedPoint:
     figure_check: FigureCheck = field(default=NO_FIGURES)
 
 
+_WORD = re.compile(r"[a-z]{4,}")
+_STOP = frozenset(
+    [
+        "that",
+        "this",
+        "with",
+        "from",
+        "have",
+        "been",
+        "were",
+        "their",
+        "there",
+        "will",
+        "about",
+        "into",
+        "over",
+        "more",
+        "than",
+        "also",
+        "which",
+        "what",
+        "when",
+        "some",
+        "very",
+        "only",
+        "just",
+        "most",
+        "much",
+        "many",
+        "year",
+        "years",
+        "each",
+        "other",
+        "these",
+        "those",
+        "them",
+        "then",
+        "they",
+        "would",
+        "could",
+        "should",
+        "being",
+        "does",
+        "done",
+        "make",
+        "made",
+        "like",
+        "said",
+    ]
+)
+
+
+def _content_stems(text: str) -> set[str]:
+    return {w[:5] for w in _WORD.findall(text.lower()) if w not in _STOP}
+
+
+def _shares_content_word(key_point_text: str, quote: str) -> bool:
+    return bool(_content_stems(key_point_text) & _content_stems(quote))
+
+
 def _guard(kp: KeyPoint, proposed: PointVerdict | None, answer_text: str) -> GradedPoint:
     if proposed is None or proposed.verdict not in _VERDICTS or proposed.verdict == "missing":
         return GradedPoint(kp.id, "missing", "", check_figures(kp.figures, ""))
     verdict: Verdict = proposed.verdict
     quote = proposed.evidence_quote
     if not quote.strip() or quote not in answer_text:
-        # No verifiable evidence: nothing here can support credit or a contradiction.
-        return GradedPoint(kp.id, "partial", "", check_figures(kp.figures, ""))
+        # No verifiable evidence: nothing here can support credit or a contradiction. Credit the model
+        # claimed becomes at most partial, and a bare partial with no quote is just missing.
+        return GradedPoint(
+            kp.id, "missing" if verdict == "partial" else "partial", "", check_figures(kp.figures, "")
+        )
     check = check_figures(kp.figures, quote)
+    if verdict == "partial" and check.result != "approximate" and not _shares_content_word(kp.text, quote):
+        # Partial credit needs evidence about this key point; an unrelated quote means it was not addressed.
+        return GradedPoint(kp.id, "missing", "", check_figures(kp.figures, ""))
     if check.result == "mismatch":
         verdict = "incorrect"
     elif check.result == "approximate" or check.result == "absent" and verdict == "covered":

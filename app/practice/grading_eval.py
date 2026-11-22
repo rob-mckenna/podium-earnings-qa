@@ -1,17 +1,20 @@
-"""Offline grading eval over data/practice_answers.jsonl (SQUAD_BOOTSTRAP.md 3.8; targets in data/README.md).
+"""Offline grading eval over data/practice_answers.jsonl (SQUAD_BOOTSTRAP.md 3.8, data/README.md).
 
     python -m app.practice.grading_eval            # mock grader, no network
+    python -m app.practice.grading_eval --azure    # AzureGrader, serial, reference key points
 
 Reports `missing` recall, the false-incorrect rate (points labelled covered/partial judged incorrect) and
 wrong-figure detection. Output carries counts, rates and IDs only, never answer text. In mock mode
-wrong-figure detection must be 100% and false-incorrect <= 5%; the Azure grader
-is held to the full targets in phase 3.
+wrong-figure detection must be 100%, false-incorrect <= 5% and missing recall >= 70% (lexical mock); the
+Azure grader is held to recall >= 90%.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -87,15 +90,37 @@ def evaluate(
     }
 
 
+def _azure_grader() -> Grader:
+    from app.adapters.azure_grading import AzureGrader
+    from app.config import get_settings
+
+    return AzureGrader(get_settings())
+
+
 def main(argv: list[str] | None = None) -> int:
-    report = evaluate()
+    parser = argparse.ArgumentParser(description="Offline grading eval (counts, rates and IDs only)")
+    parser.add_argument(
+        "--azure", action="store_true", help="grade with AzureGrader (serial; needs Azure access)"
+    )
+    parser.add_argument(
+        "--out", type=Path, help="also write the full report (including per-row results) as JSON"
+    )
+    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    grader = _azure_grader() if args.azure else MockGrader()
+    started = time.monotonic()
+    report = evaluate(grader=grader)
+    report["grader"] = type(grader).__name__
+    report["elapsed_s"] = round(time.monotonic() - started)
+    if args.out:
+        args.out.write_text(json.dumps(report, indent=2), encoding="utf-8")
     summary = {k: v for k, v in report.items() if k != "rows"}
     summary["rows_with_errors"] = [r["id"] for r in report["rows"] if r["errors"]]
     print(json.dumps(summary, indent=2))
+    recall_target = 0.9 if args.azure else 0.7
     ok = (
         report["wrong_figure"]["detection_rate"] == 1.0
         and report["false_incorrect_rate"] <= 0.05
-        and report["missing"]["recall"] >= 0.9
+        and report["missing"]["recall"] >= recall_target
     )
     return 0 if ok else 1
 

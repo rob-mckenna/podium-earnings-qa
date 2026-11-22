@@ -76,9 +76,12 @@ def _decompose_key_points(adapters: Adapters, blocks, prior_hashes: dict[str, st
         unchanged = prior_hashes.get(block["id"]) == block.get("content_hash")
         if unchanged and adapters.store.list_key_points(block["id"]):
             continue
-        adapters.store.replace_key_points(
-            block["id"], adapters.keypoints.extract(block["id"], block["answer_bullets"])
-        )
+        try:
+            extracted = adapters.keypoints.extract(block["id"], block["answer_bullets"])
+        except Exception as exc:  # noqa: BLE001 - one bad model response must not fail the whole ingest
+            log.warning("key-point extraction skipped for %s (%s)", block["id"], type(exc).__name__)
+            extracted = []  # the card then reports "key points unavailable" instead of grading stale ones
+        adapters.store.replace_key_points(block["id"], extracted)
 
 
 def ingest_collateral(

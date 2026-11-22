@@ -11,3 +11,27 @@
 - Re-ingest keeps key points when block `content_hash` is unchanged.
 - Store/Coach protocol extensions and `practice_attempt` DDL follow §6 (internal, not contract changes).
 - No new speech adapter: M3 transcriber reused for `/api/practice/transcribe`.
+
+## Phase 3 follow-ups (Azure eval: recall 87.5%, false-incorrect 0/154, wrong-figure 15/15, accuracy 95.9%)
+
+- **Key-point extraction failures:** the extractor retries invalid/truncated model output up to 2 more times
+  (`MAX_RETRIES`); if it still fails, ingest logs a warning (block ID + exception class only) and stores no key
+  points for that block, so the card answers 503 "key points are not available" rather than grading stale ones.
+  The rest of the ingest completes (§3.5 requires key points but not that one bad response fails the ingest).
+  The ingest report shape is unchanged; re-run ingest with `--force` to retry skipped blocks.
+- **CLI errors:** `python -m app.ingest` prints `ingest failed: <ExceptionClass> (<module>.<function>)`; never the message.
+- **Schema ownership:** decisions.md (M3 Postgres Entra auth) says the app creates its own schema "at startup/seed";
+  M3 implemented it in ingest, seed and admin ingest, and no startup hook exists. Not adding DB work to startup
+  (the app should boot and report `/readyz` when PG is down). Instead `PostgresStore` runs the idempotent
+  `ALTER TABLE key_point ADD COLUMN IF NOT EXISTS reviewed_at` once before the first key-point read/update.
+- **Missing vs partial (deterministic):** a `partial` needs a verbatim evidence quote that shares a content word
+  (5-letter stem, stop words/numbers excluded) with the key point, or an approximate figure; otherwise `missing`.
+  A bare `partial` with no valid quote is `missing`. Prompt rubric clarified (missing unless the answer states
+  this key point's own claim; repeated numbers/years are not coverage). Reasoning models (gpt-5.6 family) do not
+  support `temperature`/`top_p` (Learn: azure/foundry/openai/how-to/reasoning), so the model cannot be pinned;
+  the guard makes the outcome independent of that variance. `finish_reason == "length"` (reasoning tokens used up
+  `max_completion_tokens`=4000) now yields an unusable response that is retried instead of a silent parse error;
+  the first Azure ingest `ValueError` was most likely an empty/truncated response. Phase 3 re-run should log
+  `completion_tokens_details.reasoning_tokens` to confirm.
+- **Eval:** `python -m app.practice.grading_eval --azure [--out file.json]` (serial, reference key points).
+  Targets: mock recall >= 0.7, Azure >= 0.9.
