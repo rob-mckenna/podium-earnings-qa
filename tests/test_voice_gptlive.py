@@ -7,11 +7,11 @@ import json
 import random
 
 import pytest
-from app.rehearsal.tools import RehearsalTools
-from app.rehearsal.voice_gptlive import GptLiveVoiceSession, TurnDetector
 
 from app.models import VoiceConfig
 from app.practice.figures import extract_figures
+from app.rehearsal.tools import RehearsalTools
+from app.rehearsal.voice_gptlive import GptLiveVoiceSession, TurnDetector
 from app.retrieval.core import RetrievalCore
 from tests.conftest import make_settings
 from tests.rehearsal_fakes import FakeConnector, FakeSocket, drain, no_sleep, settle

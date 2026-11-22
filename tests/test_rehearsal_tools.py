@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 
 import pytest
-from app.rehearsal.tools import RehearsalTools
 
+from app.rehearsal.tools import RehearsalTools
 from app.retrieval.core import RetrievalCore
 from tests.test_flashcards import CORRECT, PA
 

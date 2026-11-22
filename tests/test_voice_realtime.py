@@ -9,10 +9,10 @@ import logging
 import random
 
 import pytest
-from app.rehearsal.tools import RehearsalTools
-from app.rehearsal.voice_realtime import RealtimeVoiceSession
 
 from app.models import VoiceConfig
+from app.rehearsal.tools import RehearsalTools
+from app.rehearsal.voice_realtime import RealtimeVoiceSession
 from app.retrieval.core import RetrievalCore
 from tests.conftest import make_settings
 from tests.rehearsal_fakes import FakeConnector, FakeSocket, drain, no_sleep, settle

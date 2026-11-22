@@ -7,7 +7,6 @@ import random
 
 from app.rehearsal.personas import load_persona, load_personas
 from app.rehearsal.prompts import build_instructions, question_bank
-
 from tests.conftest import DATA_DIR
 
 
