@@ -67,6 +67,20 @@ def _report(status: str, doc: dict[str, Any], adapters: Adapters) -> IngestRepor
     )
 
 
+def _decompose_key_points(adapters: Adapters, blocks, prior_hashes: dict[str, str | None]) -> None:
+    """Key points per focus question, extracted from approved bullets only. A block whose content is
+    unchanged keeps its stored (possibly IR-reviewed) key points; a changed or new block is re-extracted."""
+    for block in blocks:
+        if block["kind"] != "focus_question":
+            continue
+        unchanged = prior_hashes.get(block["id"]) == block.get("content_hash")
+        if unchanged and adapters.store.list_key_points(block["id"]):
+            continue
+        adapters.store.replace_key_points(
+            block["id"], adapters.keypoints.extract(block["id"], block["answer_bullets"])
+        )
+
+
 def ingest_collateral(
     pdf_bytes: bytes, filename: str, adapters: Adapters, settings: Settings, *, force: bool = False
 ) -> IngestReport:
@@ -93,6 +107,8 @@ def ingest_collateral(
     vectors = adapters.embedder.embed([d["text"] for d in search_docs])
     retrieval_docs = [{**d, "embedding": v} for d, v in zip(search_docs, vectors, strict=True)]
 
+    prior_hashes = {b["id"]: b.get("content_hash") for b in adapters.store.list_blocks(kind="focus_question")}
+
     doc = adapters.store.save_document(
         meta={
             "sha256": digest,
@@ -118,6 +134,7 @@ def ingest_collateral(
         internal_spans=chunks.internal_spans,
         retrieval_docs=retrieval_docs,
     )
+    _decompose_key_points(adapters, chunks.blocks, prior_hashes)
     report = _report("ingested", doc, adapters)
     sync_index(adapters)
     log.info("collateral ingested", extra={"document_id": doc["id"], "version": doc["version"]})

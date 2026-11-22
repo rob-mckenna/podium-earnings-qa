@@ -22,6 +22,7 @@ from app.config import ROLES, Settings, get_settings
 from app.diag import ReadinessCache, network_report
 from app.ingest.pipeline import ingest_collateral
 from app.practice.api import router as practice_router
+from app.practice.flashcards import router as flashcards_router
 from app.telemetry import configure_telemetry
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -87,6 +88,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(collateral_router)
     app.include_router(practice_router)
+    app.include_router(flashcards_router)
 
     if settings.ingest_on_startup and settings.mock_azure:
         path = Path(settings.collateral_pdf)

@@ -120,6 +120,18 @@ def ddl_statements(dimensions: int) -> list[str]:
             candidates jsonb,
             timings jsonb
         )""",
+        """CREATE TABLE IF NOT EXISTS practice_attempt (
+            id bigserial PRIMARY KEY,
+            ts timestamptz NOT NULL DEFAULT now(),
+            user_oid text NOT NULL,
+            block_id text NOT NULL,
+            input_mode text NOT NULL CHECK (input_mode IN ('voice', 'text')),
+            answer_text text NOT NULL,
+            verdicts jsonb NOT NULL,
+            score double precision NOT NULL,
+            coaching jsonb NOT NULL DEFAULT '[]'
+        )""",
+        "CREATE INDEX IF NOT EXISTS practice_attempt_user_idx ON practice_attempt (user_oid, block_id, ts)",
     ]
     stmts += [
         f"CREATE TABLE IF NOT EXISTS {t} (id text PRIMARY KEY, data jsonb NOT NULL)" for t in REFERENCE_TABLES

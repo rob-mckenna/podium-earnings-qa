@@ -1,6 +1,7 @@
 """Spoken-number and figure normalisation plus the deterministic figure check (SQUAD_BOOTSTRAP.md 3.5.3)."""
 
 import pytest
+
 from app.practice.figures import check_figures, extract_figures, normalize_spoken_numbers
 
 

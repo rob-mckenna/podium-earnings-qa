@@ -11,7 +11,6 @@ import re
 from collections.abc import Sequence
 from pathlib import Path
 
-from app.adapters.mock_text import tokenize
 from app.models import Candidate, CoachTip, KeyPoint, PickResult, PointVerdict, SubQuestion
 
 _SENTENCE = re.compile(r".+?(?:[.?!]+(?=\s|$)|$)", re.DOTALL)
@@ -69,36 +68,29 @@ class MockSplitter:
         return [SubQuestion(stripped, start, start + len(stripped))]
 
 
-class MockGrader:
-    def grade(self, key_points: Sequence[KeyPoint], answer_text: str) -> list[PointVerdict]:
-        answer_tokens = set(tokenize(answer_text))
-        sentences = [s.strip() for s in _SENTENCE.findall(answer_text) if s.strip()]
-        out: list[PointVerdict] = []
-        for kp in key_points:
-            kp_tokens = set(tokenize(kp.text))
-            coverage = len(kp_tokens & answer_tokens) / len(kp_tokens) if kp_tokens else 0.0
-            if coverage >= 0.7:
-                verdict = "covered"
-            elif coverage >= 0.35:
-                verdict = "partial"
-            else:
-                verdict = "missing"
-            quote = ""
-            if verdict != "missing":
-                quote = max(sentences, key=lambda s: len(kp_tokens & set(tokenize(s))), default="")
-            out.append(PointVerdict(kp.id, verdict, quote))
-        return out
-
-
 class MockCoach:
-    def coach(self, block_id: str, verdicts: Sequence[PointVerdict]) -> list[CoachTip]:
+    """Templated AI coaching: names the gap and points at the approved answer page. No approved wording."""
+
+    def coach(
+        self,
+        block_id: str,
+        verdicts: Sequence[PointVerdict],
+        key_points: Sequence[KeyPoint] = (),
+        pages: Sequence[int] = (),
+    ) -> list[CoachTip]:
+        text = {kp.id: kp.text for kp in key_points}
+        cite: dict[str, object] = {"block_id": block_id}
+        if pages:
+            cite["page"] = pages[0]
+        actions = {
+            "missing": "You did not mention",
+            "partial": "Be more specific on",
+            "incorrect": "Check your wording on",
+        }
         return [
-            CoachTip(
-                tip=f"Revisit key point {v.key_point_id} ({v.verdict}) in the approved answer.",
-                cites=({"block_id": block_id},),
-            )
+            CoachTip(tip=f"{actions[v.verdict]}: {text.get(v.key_point_id, v.key_point_id)}", cites=(cite,))
             for v in verdicts
-            if v.verdict != "covered"
+            if v.verdict in actions
         ]
 
 

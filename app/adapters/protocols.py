@@ -47,7 +47,13 @@ class Grader(Protocol):
 class Coach(Protocol):
     """Generates labelled AI coaching that cites approved blocks (Practice/Rehearsal only)."""
 
-    def coach(self, block_id: str, verdicts: Sequence[PointVerdict]) -> list[CoachTip]: ...
+    def coach(
+        self,
+        block_id: str,
+        verdicts: Sequence[PointVerdict],
+        key_points: Sequence[KeyPoint] = (),
+        pages: Sequence[int] = (),
+    ) -> list[CoachTip]: ...
 
 
 @runtime_checkable
@@ -146,6 +152,20 @@ class Store(Protocol):
         ...
 
     def list_reference(self, table: str) -> list[dict[str, Any]]: ...
+
+    # --- M4: key points (IR-reviewable) and Practice attempts
+
+    def replace_key_points(self, block_id: str, key_points: Sequence[KeyPoint]) -> None: ...
+
+    def list_key_points(self, block_id: str) -> list[KeyPoint]: ...
+
+    def add_attempt(self, record: Mapping[str, Any]) -> None:
+        """Store one graded Practice attempt (`practice_attempt`, SQUAD_BOOTSTRAP.md section 6)."""
+        ...
+
+    def list_attempts(self, user_oid: str, block_id: str | None = None) -> list[dict[str, Any]]:
+        """The user's attempts, oldest first."""
+        ...
 
 
 @runtime_checkable

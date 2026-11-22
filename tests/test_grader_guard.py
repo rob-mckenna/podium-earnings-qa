@@ -1,8 +1,7 @@
 """The false-incorrect guard and evidence checks that wrap every grader (SQUAD_BOOTSTRAP.md 3.5.3-3.5.5)."""
 
-from app.practice.grading import GradedPoint, apply_guards, score
-
 from app.models import KeyPoint, PointVerdict
+from app.practice.grading import GradedPoint, apply_guards, score
 
 MBR = KeyPoint(
     "FQ-003-KP1",

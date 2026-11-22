@@ -6,10 +6,12 @@ from dataclasses import dataclass
 
 from app.adapters import azure_stubs as az
 from app.adapters.azure_di import AzureDocumentIntelligence
+from app.adapters.azure_grading import AzureCoach, AzureGrader, AzureKeyPointExtractor
 from app.adapters.azure_openai import AzureEmbedder, AzurePicker, AzureSplitter, AzureTranscriber
 from app.adapters.azure_search import AzureSearchRetriever, SearchIndexWriter
 from app.adapters.mock_embed_di import MockDocumentIntelligence, MockEmbedder
-from app.adapters.mock_llm import MockCoach, MockGrader, MockKeyPointExtractor, MockPicker, MockSplitter
+from app.adapters.mock_grader import MockGrader
+from app.adapters.mock_llm import MockCoach, MockKeyPointExtractor, MockPicker, MockSplitter
 from app.adapters.mock_search import MockBM25Retriever
 from app.adapters.mock_store_speech import InMemoryStore, MockTranscriber, MockVoiceProvider
 from app.adapters.postgres import Database, PgVectorRetriever, PostgresStore
@@ -72,9 +74,9 @@ def build_adapters(settings: Settings) -> Adapters:
     return Adapters(
         picker=AzurePicker(settings),
         splitter=AzureSplitter(settings),
-        grader=az.AzureGrader(settings),
-        coach=az.AzureCoach(settings),
-        keypoints=az.AzureKeyPointExtractor(settings),
+        grader=AzureGrader(settings),
+        coach=AzureCoach(settings),
+        keypoints=AzureKeyPointExtractor(settings),
         embedder=AzureEmbedder(settings),
         di=AzureDocumentIntelligence(settings),
         retrievers={"search": AzureSearchRetriever(settings), "pgvector": PgVectorRetriever(settings, db)},
