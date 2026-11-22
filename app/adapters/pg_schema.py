@@ -134,6 +134,27 @@ def ddl_statements(dimensions: int) -> list[str]:
             coaching jsonb NOT NULL DEFAULT '[]'
         )""",
         "CREATE INDEX IF NOT EXISTS practice_attempt_user_idx ON practice_attempt (user_oid, block_id, ts)",
+        """CREATE TABLE IF NOT EXISTS rehearsal_session (
+            id text PRIMARY KEY,
+            user_oid text NOT NULL,
+            persona_id text NOT NULL,
+            provider text NOT NULL,
+            sections jsonb NOT NULL DEFAULT '[]',
+            started_at timestamptz NOT NULL DEFAULT now(),
+            ended_at timestamptz
+        )""",
+        "CREATE INDEX IF NOT EXISTS rehearsal_session_user_idx ON rehearsal_session (user_oid, started_at)",
+        """CREATE TABLE IF NOT EXISTS rehearsal_turn (
+            id bigserial PRIMARY KEY,
+            session_id text NOT NULL REFERENCES rehearsal_session (id) ON DELETE CASCADE,
+            idx int NOT NULL,
+            role text NOT NULL CHECK (role IN ('analyst', 'executive', 'coach')),
+            text text NOT NULL,
+            block_id text,
+            scorecard jsonb,
+            ts timestamptz NOT NULL DEFAULT now(),
+            UNIQUE (session_id, idx)
+        )""",
     ]
     stmts += [
         f"CREATE TABLE IF NOT EXISTS {t} (id text PRIMARY KEY, data jsonb NOT NULL)" for t in REFERENCE_TABLES

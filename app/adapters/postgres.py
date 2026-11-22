@@ -635,6 +635,81 @@ class PostgresStore:
 
         return self.db.run("list_attempts", work)
 
+    def add_rehearsal_session(self, record: Mapping[str, Any]) -> None:
+        r = record
+
+        def work(conn: Any) -> None:
+            conn.execute(
+                "INSERT INTO rehearsal_session (id, user_oid, persona_id, provider, sections, started_at) "
+                "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
+                [
+                    r["id"],
+                    r["user_oid"],
+                    r["persona_id"],
+                    r["provider"],
+                    _jsonb(r["sections"]),
+                    r["started_at"],
+                ],
+            )
+
+        self.db.run("add_rehearsal_session", work)
+
+    def end_rehearsal_session(self, session_id: str, ended_at: str) -> bool:
+        def work(conn: Any) -> bool:
+            row = conn.execute(
+                "UPDATE rehearsal_session SET ended_at = %s WHERE id = %s RETURNING id",
+                [ended_at, session_id],
+            ).fetchone()
+            return row is not None
+
+        return self.db.run("end_rehearsal_session", work)
+
+    def get_rehearsal_session(self, session_id: str) -> dict[str, Any] | None:
+        def work(conn: Any) -> dict[str, Any] | None:
+            row = conn.execute(
+                "SELECT id, user_oid, persona_id, provider, sections, started_at, ended_at "
+                "FROM rehearsal_session WHERE id = %s",
+                [session_id],
+            ).fetchone()
+            return _iso_times(dict(row)) if row else None
+
+        return self.db.run("get_rehearsal_session", work)
+
+    def add_rehearsal_turn(self, record: Mapping[str, Any]) -> None:
+        r = record
+
+        def work(conn: Any) -> None:
+            conn.execute(
+                "INSERT INTO rehearsal_turn (session_id, idx, role, text, block_id, scorecard, ts) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (session_id, idx) DO NOTHING",
+                [
+                    r["session_id"],
+                    r["idx"],
+                    r["role"],
+                    r["text"],
+                    r.get("block_id"),
+                    _jsonb(r["scorecard"]) if r.get("scorecard") is not None else None,
+                    r["ts"],
+                ],
+            )
+
+        self.db.run("add_rehearsal_turn", work)
+
+    def list_rehearsal_turns(self, session_id: str) -> list[dict[str, Any]]:
+        def work(conn: Any) -> list[dict[str, Any]]:
+            rows = conn.execute(
+                "SELECT session_id, idx, role, text, block_id, scorecard, ts FROM rehearsal_turn "
+                "WHERE session_id = %s ORDER BY idx",
+                [session_id],
+            ).fetchall()
+            return [_iso_times(dict(r)) for r in rows]
+
+        return self.db.run("list_rehearsal_turns", work)
+
+
+def _iso_times(row: dict[str, Any]) -> dict[str, Any]:
+    return {k: v.isoformat() if hasattr(v, "isoformat") else v for k, v in row.items()}
+
 
 _DOC_SELECT = (
     "SELECT id, title, filename, sha256, page_count, version, is_current, ingested_at, di_model, "

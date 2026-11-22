@@ -23,6 +23,7 @@ from app.diag import ReadinessCache, network_report
 from app.ingest.pipeline import ingest_collateral
 from app.practice.api import router as practice_router
 from app.practice.flashcards import router as flashcards_router
+from app.rehearsal.api import router as rehearsal_router
 from app.telemetry import configure_telemetry
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -38,6 +39,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="Podium", docs_url=None, redoc_url=None)
     app.state.settings = settings
     app.state.adapters = build_adapters(settings)
+    app.state.rehearsals = {}
 
     @app.middleware("http")
     async def api_no_store(request: Request, call_next):
@@ -89,6 +91,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(collateral_router)
     app.include_router(practice_router)
     app.include_router(flashcards_router)
+    app.include_router(rehearsal_router)
 
     if settings.ingest_on_startup and settings.mock_azure:
         path = Path(settings.collateral_pdf)

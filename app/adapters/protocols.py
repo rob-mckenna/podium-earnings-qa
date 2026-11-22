@@ -18,6 +18,7 @@ from app.models import (
     PointVerdict,
     SearchContext,
     SubQuestion,
+    VoiceConfig,
     VoiceEvent,
 )
 
@@ -169,6 +170,24 @@ class Store(Protocol):
         """The user's attempts, oldest first."""
         ...
 
+    # --- M5: rehearsal sessions and their per-turn transcript
+
+    def add_rehearsal_session(self, record: Mapping[str, Any]) -> None:
+        """`id`, `user_oid`, `persona_id`, `provider`, `sections`, `started_at`."""
+        ...
+
+    def end_rehearsal_session(self, session_id: str, ended_at: str) -> bool: ...
+
+    def get_rehearsal_session(self, session_id: str) -> dict[str, Any] | None: ...
+
+    def add_rehearsal_turn(self, record: Mapping[str, Any]) -> None:
+        """`session_id`, `idx`, `role` (analyst|executive|coach), `text`, `block_id`, `scorecard`, `ts`."""
+        ...
+
+    def list_rehearsal_turns(self, session_id: str) -> list[dict[str, Any]]:
+        """The session's turns ordered by `idx`."""
+        ...
+
 
 @runtime_checkable
 class IndexWriter(Protocol):
@@ -201,4 +220,4 @@ class VoiceSession(Protocol):
 
 @runtime_checkable
 class VoiceProvider(Protocol):
-    def open_session(self) -> VoiceSession: ...
+    def open_session(self, config: VoiceConfig | None = None) -> VoiceSession: ...

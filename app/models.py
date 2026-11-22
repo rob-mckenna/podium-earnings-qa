@@ -67,5 +67,20 @@ class CoachTip:
 
 @dataclass
 class VoiceEvent:
+    """Normalised event from a voice session: session.started, transcript.delta|final, audio, audio.clear,
+    figures.panel, scorecard, status, error, session.closed."""
+
     type: str
     data: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class VoiceConfig:
+    """What a voice session needs; `tools` is a `RehearsalTools`, `bank` and `rng` drive the mock persona."""
+
+    persona: dict[str, Any]
+    instructions: str
+    tools: Any
+    provider: str = "realtime"
+    bank: list[dict[str, Any]] = field(default_factory=list)
+    rng: Any = None
