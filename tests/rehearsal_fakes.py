@@ -42,7 +42,7 @@ class FakeSocket:
 
 
 class FakeConnector:
-    """`connect(url, headers)` that hands out the given sockets in order; `fail_first` connects raise OSError."""
+    """`connect(url, headers)` hands out the sockets in order; the first `fail_first` connects raise OSError."""
 
     def __init__(self, *sockets: FakeSocket, fail_first: int = 0) -> None:
         self.sockets = list(sockets)

@@ -1,4 +1,4 @@
-"""M5: gpt-live adapter (OQ-03) against a fake upstream socket: turn inference, delegation, silence padding."""
+"""M5: gpt-live adapter (OQ-03) against a fake socket: turn inference, delegation, silence padding."""
 
 from __future__ import annotations
 
