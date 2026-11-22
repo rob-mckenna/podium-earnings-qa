@@ -1,0 +1,329 @@
+"""Retrieval core in mock mode: IR rules, split, aggregation, threshold/abstain, schema checks, no leaks."""
+
+import copy
+import json
+
+import pytest
+
+from app.models import Candidate, PickResult, SearchContext, SubQuestion
+from app.retrieval.core import RetrievalCore, UnknownRetrieverError
+from app.retrieval.rules import match_rule, parse_rules
+from app.retrieval.schemas import parse_pick, parse_split, valid_spans
+from tests.conftest import DATA_DIR, make_settings
+
+EPS_Q = "What is your adjusted EPS guidance for fiscal 2027 and what are the key assumptions?"
+
+
+class Boom:
+    def pick(self, *_a, **_k):
+        raise AssertionError("model must not be called")
+
+    split = pick
+    embed = pick
+
+
+class FixedPicker:
+    def __init__(self, block_id, confidence):
+        self.result = PickResult(block_id, confidence, "fixed")
+        self.seen: list[list[Candidate]] = []
+
+    def pick(self, question, candidates):
+        self.seen.append(list(candidates))
+        return self.result
+
+
+class FixedRetriever:
+    name = "search"
+
+    def __init__(self, hits):
+        self.hits = hits
+
+    def search(self, query, k, context=None, query_vector=None):
+        return list(self.hits)
+
+
+@pytest.fixture
+def adapters(ingested):
+    base, _ = ingested
+    a = copy.copy(base)
+    a.retrievers = dict(base.retrievers)
+    return a
+
+
+@pytest.fixture
+def settings():
+    return make_settings()
+
+
+def ids(result):
+    return [p.match["block_id"] if p.match else None for p in result.parts]
+
+
+# --- IR rules -------------------------------------------------------------------------------------------
+
+
+def test_rule_priority_lowest_wins_and_ties_by_id():
+    rows = [
+        {
+            "id": "R-B",
+            "name": "b",
+            "action": "redirect",
+            "redirect_to": "X-2",
+            "priority": 10,
+            "keywords": ["sell"],
+        },
+        {
+            "id": "R-A",
+            "name": "a",
+            "action": "redirect",
+            "redirect_to": "X-1",
+            "priority": 10,
+            "keywords": ["sell"],
+        },
+        {
+            "id": "R-C",
+            "name": "c",
+            "action": "redirect",
+            "redirect_to": "X-3",
+            "priority": 5,
+            "keywords": ["retail"],
+        },
+    ]
+    rules = parse_rules(rows)
+    assert match_rule("sell the retail unit", rules).id == "R-C"
+    assert match_rule("sell the unit", rules).id == "R-A"
+    assert match_rule("nothing relevant", rules) is None
+    assert match_rule("resell it", parse_rules(rows[:1])) is None  # whole-word match only
+
+
+def test_rule_hit_is_deterministic_and_never_calls_a_model(adapters, settings):
+    adapters.picker = adapters.embedder = adapters.splitter = Boom()
+    adapters.retrievers = {"search": Boom()}
+    adapters.splitter = type("S", (), {"split": lambda self, t: [SubQuestion(t, 0, len(t))]})()
+    res = RetrievalCore(adapters, settings).ask(
+        "Can you comment on the press report about a sale of the clinics?"
+    )
+    part = res.parts[0]
+    assert part.deterministic and part.rule_id and not part.abstained
+    assert part.match["block_id"] == "FQ-R01" and part.match["kind"] == "redirect"
+    assert part.match["confidence"] == 1.0
+
+
+def test_rule_with_missing_redirect_block_abstains_deterministically(adapters, settings):
+    rules = parse_rules(
+        [
+            {
+                "id": "R",
+                "name": "r",
+                "action": "redirect",
+                "redirect_to": "NOPE",
+                "priority": 1,
+                "keywords": ["zzz"],
+            }
+        ]
+    )
+    res = RetrievalCore(adapters, settings, rules=rules).ask("tell me zzz")
+    assert res.parts[0].deterministic and res.parts[0].abstained and res.parts[0].match is None
+
+
+# --- split ---------------------------------------------------------------------------------------------
+
+
+def test_multi_part_question_is_split_and_spans_are_substrings(adapters, settings):
+    q = (
+        "Thanks. First, how much buyback is assumed in the guide, and second, does that change your path "
+        "to three times leverage?"
+    )
+    res = RetrievalCore(adapters, settings).ask(q)
+    assert len(res.parts) == 2
+    assert res.parts[0].match["block_id"] == "FQ-013"
+
+
+def test_invalid_split_falls_back_to_whole_question(adapters, settings):
+    adapters.splitter = type("S", (), {"split": lambda self, t: [SubQuestion("invented text", 0, 13)]})()
+    res = RetrievalCore(adapters, settings).ask(EPS_Q)
+    assert len(res.parts) == 1 and res.parts[0].text == EPS_Q
+
+
+def test_parse_split_schema():
+    text = "How is A, and how is B?"
+    good = {
+        "parts": [{"text": "How is A", "start": 0, "end": 8}, {"text": "how is B?", "start": 14, "end": 23}]
+    }
+    assert [p.text for p in parse_split(json.dumps(good), text)] == ["How is A", "how is B?"]
+    assert parse_split({"parts": [{"text": "made up", "start": 0, "end": 7}]}, text) is None
+    assert parse_split({"parts": [{"text": "How is A", "start": 0, "end": 8, "x": 1}]}, text) is None
+    assert parse_split("not json", text) is None
+    reversed_parts = {"parts": [good["parts"][1], good["parts"][0]]}
+    assert parse_split(reversed_parts, text) is None
+    assert not valid_spans(text, [])
+
+
+# --- retrieval, aggregation, threshold ---------------------------------------------------------------
+
+
+def test_exact_match_returns_approved_text_verbatim_from_store(adapters, settings):
+    res = RetrievalCore(adapters, settings).ask(EPS_Q)
+    match = res.parts[0].match
+    stored = adapters.store.get_block("FQ-001")
+    assert match["block_id"] == "FQ-001" and match["approved_answer"] == stored["answer_bullets"]
+    assert match["question"] == stored["question"] and not res.abstained
+
+
+def test_synonym_and_follow_up_and_abstain_behaviours(adapters, settings):
+    core = RetrievalCore(adapters, settings)
+    assert ids(core.ask("Was the fourth-quarter MCR in line with expectations?")) == ["FQ-003"]
+    follow = core.ask("What would put you at the low end of the EPS guide?", context_block_id="FQ-001")
+    assert ids(follow) == ["FQ-001-P1"] and follow.parts[0].match["question"] is None
+    out = core.ask("What is your international expansion strategy in Europe?")
+    assert out.abstained and out.parts[0].match is None and out.parts[0].alternatives == []
+
+
+def test_match_includes_if_pressed_children(adapters, settings):
+    match = RetrievalCore(adapters, settings).ask(EPS_Q).parts[0].match
+    assert {c["block_id"] for c in match["if_pressed"]} >= {"FQ-001-P1", "FQ-001-P2"}
+
+
+def test_hits_aggregate_by_block_and_children_of_context_join_the_candidates(adapters, settings):
+    hits = [Candidate("FQ-002", 0.4, "a", "variant"), Candidate("FQ-002", 0.9, "b", "variant")]
+    hits += [Candidate("FQ-003", 0.5, "c", "variant")]
+    adapters.retrievers = {"search": FixedRetriever(hits)}
+    picker = adapters.picker = FixedPicker("FQ-002", 0.95)
+    RetrievalCore(adapters, settings).ask("anything about revenue", context_block_id="FQ-001")
+    seen = picker.seen[0]
+    assert [c.block_id for c in seen].count("FQ-002") == 1
+    assert next(c for c in seen if c.block_id == "FQ-002").score == 0.9
+    assert {"FQ-001-P1", "FQ-001-P2"} <= {c.block_id for c in seen}
+
+
+def test_candidates_are_limited_to_top_k(adapters):
+    settings = make_settings(candidate_top_k=3)
+    blocks = [b["id"] for b in adapters.store.list_blocks(kind="focus_question")][:10]
+    adapters.retrievers = {"search": FixedRetriever([Candidate(b, 0.5, "t", "variant") for b in blocks])}
+    picker = adapters.picker = FixedPicker(None, 0.0)
+    RetrievalCore(adapters, settings).ask("something")
+    assert len(picker.seen[0]) == 3
+
+
+@pytest.mark.parametrize(
+    ("block_id", "confidence", "abstains"),
+    [("FQ-001", 0.70, False), ("FQ-001", 0.6999, True), (None, 0.99, True), ("NOT-A-CANDIDATE", 0.99, True)],
+)
+def test_threshold_and_out_of_set_ids_abstain(adapters, settings, block_id, confidence, abstains):
+    adapters.retrievers = {"search": FixedRetriever([Candidate("FQ-001", 0.9, "q", "variant")])}
+    adapters.picker = FixedPicker(block_id, confidence)
+    part = RetrievalCore(adapters, settings).ask("q about eps").parts[0]
+    assert part.abstained is abstains
+    assert (part.match is None) is abstains
+
+
+def test_parse_pick_schema():
+    cands = {"A", "B"}
+    assert parse_pick('{"block_id":"A","confidence":0.8,"rationale":"r"}', cands).block_id == "A"
+    assert parse_pick({"block_id": None, "confidence": 0.1, "rationale": ""}, cands).block_id is None
+    for bad in (
+        {"block_id": "Z", "confidence": 0.9, "rationale": "r"},
+        {"block_id": "A", "confidence": 1.5, "rationale": "r"},
+        {"block_id": "A", "confidence": "high", "rationale": "r"},
+        {"block_id": "A", "confidence": 0.9, "rationale": "r", "extra": 1},
+        "{broken",
+        [],
+    ):
+        assert parse_pick(bad, cands) == PickResult(None, 0.0, parse_pick(bad, cands).rationale)
+        assert parse_pick(bad, cands).block_id is None
+
+
+def test_unknown_retriever_is_rejected(adapters, settings):
+    with pytest.raises(UnknownRetrieverError):
+        RetrievalCore(adapters, settings).ask("q", retriever="nope")
+
+
+# --- logging, timings, rationale -----------------------------------------------------------------------
+
+
+def test_timings_and_match_log_and_rationale_not_returned(adapters, settings):
+    before = len(adapters.store.match_log)
+    res = RetrievalCore(adapters, settings).ask(EPS_Q, mode="ask", session_id="s1")
+    payload = res.to_dict()
+    assert {"rules_ms", "split_ms", "embed_ms", "search_ms", "pick_ms", "pg_ms", "total_ms"} <= set(
+        payload["parts"][0]["timings"]
+    )
+    assert "rationale" not in json.dumps(payload)
+    entry = adapters.store.match_log[before]
+    assert entry["result_block_id"] == "FQ-001" and entry["session_id"] == "s1" and entry["mode"] == "ask"
+    assert len(adapters.store.match_log) == before + len(res.parts)
+
+
+def test_ask_result_shape_matches_the_api_contract(adapters, settings):
+    payload = RetrievalCore(adapters, settings).ask(EPS_Q).to_dict()
+    assert set(payload) == {"question", "retriever", "abstained", "parts"}
+    assert set(payload["parts"][0]) == {
+        "text", "deterministic", "rule_id", "abstained", "match", "alternatives", "timings",
+    }  # fmt: skip
+    assert set(payload["parts"][0]["match"]) == {
+        "block_id", "kind", "topic", "speaker", "question", "approved_answer", "if_pressed",
+        "pages", "regions", "placemat_ref", "confidence",
+    }  # fmt: skip
+
+
+# --- multi-part eval items and internal text ------------------------------------------------------------
+
+
+def _multi_part_items():
+    rows = [
+        json.loads(line) for line in (DATA_DIR / "eval_set.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    return [r for r in rows if r["kind"] == "multi_part"]
+
+
+@pytest.mark.parametrize("item", _multi_part_items(), ids=lambda r: r["id"])
+def test_multi_part_eval_items_split_into_labelled_parts(adapters, settings, item):
+    res = RetrievalCore(adapters, settings).ask(item["question"])
+    assert len(res.parts) == len(item["parts"])
+    for part, expected in zip(res.parts, item["parts"], strict=True):
+        if expected["expected_id"].startswith("FQ-R"):
+            assert part.deterministic and part.match["block_id"] == expected["expected_id"]
+
+
+def test_multi_part_parts_matched_in_mock_mode(adapters, settings):
+    hits = total = 0
+    for item in _multi_part_items():
+        res = RetrievalCore(adapters, settings).ask(item["question"])
+        for part, expected in zip(res.parts, item["parts"], strict=True):
+            total += 1
+            ok = [expected["expected_id"], *expected.get("acceptable_ids", [])]
+            hits += bool(part.match and part.match["block_id"] in ok)
+    assert hits / total >= 0.6  # lexical mock; the Azure eval holds the real targets
+
+
+def test_internal_text_never_in_candidates_prompts_or_responses(adapters, settings, internal_paragraphs):
+    secrets = [p["text"] for p in internal_paragraphs]
+    assert secrets
+    picker = adapters.picker = FixedPicker("FQ-001", 0.9)
+    prompts: list[str] = []
+    real_embed = adapters.embedder.embed
+    adapters.embedder = type(
+        "E", (), {"dimensions": 1536, "embed": lambda self, t: (prompts.extend(t), real_embed(t))[1]}
+    )()
+    core = RetrievalCore(adapters, settings)
+    for q in (EPS_Q, "What would put you at the low end of the EPS guide?", "medical cost ratio"):
+        res = core.ask(q, context_block_id="FQ-001")
+        blob = json.dumps(res.to_dict())
+        assert not any(s in blob for s in secrets)
+        assert "internal_notes" not in blob
+    seen = json.dumps([[c.__dict__ for c in cs] for cs in picker.seen])
+    assert not any(s in seen or s in " ".join(prompts) for s in secrets)
+    assert not any(s in json.dumps(adapters.store.match_log) for s in secrets)
+
+
+def test_search_context_is_passed_to_the_retriever(adapters, settings):
+    captured = {}
+
+    class Spy(FixedRetriever):
+        def search(self, query, k, context=None, query_vector=None):
+            captured.update(context=context, vector=query_vector)
+            return []
+
+    adapters.retrievers = {"search": Spy([])}
+    RetrievalCore(adapters, settings).ask("anything", context_block_id="FQ-001")
+    assert captured["context"] == SearchContext("FQ-001") and len(captured["vector"]) == 1536

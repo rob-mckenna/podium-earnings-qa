@@ -1,0 +1,127 @@
+"""PostgreSQL schema (SQUAD_BOOTSTRAP.md section 6). Idempotent: safe to run on every seed/ingest/startup.
+
+Reference tables loaded from `data/` keep the whole record in `data` jsonb under a stable `id`. Internal-only
+text lives only in `block_internal`; it is never copied to `retrieval_doc`, so it cannot reach the index,
+embeddings or prompts.
+"""
+
+from __future__ import annotations
+
+REFERENCE_TABLES = ("ir_rule", "reminder", "executive", "analyst_persona", "synonym_group")
+
+
+def ddl_statements(dimensions: int) -> list[str]:
+    dims = int(dimensions)
+    stmts = [
+        "CREATE EXTENSION IF NOT EXISTS vector",
+        """CREATE TABLE IF NOT EXISTS document (
+            id serial PRIMARY KEY,
+            title text,
+            filename text NOT NULL,
+            sha256 text NOT NULL,
+            page_count int NOT NULL,
+            pdf_bytes bytea NOT NULL,
+            version int NOT NULL,
+            is_current boolean NOT NULL DEFAULT false,
+            ingested_at timestamptz NOT NULL DEFAULT now(),
+            di_model text,
+            internal_detection text NOT NULL,
+            internal_unclassified int NOT NULL DEFAULT 0
+        )""",
+        "CREATE INDEX IF NOT EXISTS document_sha256_idx ON document (sha256)",
+        """CREATE TABLE IF NOT EXISTS page_image (
+            document_id int NOT NULL REFERENCES document (id) ON DELETE CASCADE,
+            page_number int NOT NULL,
+            variant text NOT NULL CHECK (variant IN ('full', 'redacted')),
+            width_in double precision NOT NULL,
+            height_in double precision NOT NULL,
+            dpi int NOT NULL,
+            png bytea NOT NULL,
+            PRIMARY KEY (document_id, page_number, variant)
+        )""",
+        """CREATE TABLE IF NOT EXISTS block (
+            id text PRIMARY KEY,
+            document_id int REFERENCES document (id),
+            parent_id text,
+            kind text NOT NULL CHECK (kind IN ('focus_question', 'if_pressed', 'redirect', 'placemat')),
+            section text,
+            topic text,
+            executive_id text,
+            speaker text,
+            question text,
+            trigger text,
+            answer_bullets jsonb NOT NULL DEFAULT '[]',
+            pages int[] NOT NULL DEFAULT '{}',
+            regions jsonb NOT NULL DEFAULT '[]',
+            placemat_ref text,
+            links jsonb,
+            content_hash text NOT NULL,
+            version int NOT NULL DEFAULT 1,
+            approved_by text,
+            approved_on date
+        )""",
+        """CREATE TABLE IF NOT EXISTS block_internal (
+            id serial PRIMARY KEY,
+            document_id int NOT NULL,
+            block_id text,
+            paragraph_index int,
+            text text NOT NULL,
+            page int,
+            polygon jsonb,
+            regions jsonb NOT NULL DEFAULT '[]',
+            detected_by text
+        )""",
+        "CREATE INDEX IF NOT EXISTS block_internal_doc_idx ON block_internal (document_id)",
+        """CREATE TABLE IF NOT EXISTS key_point (
+            id text PRIMARY KEY,
+            block_id text NOT NULL,
+            text text NOT NULL,
+            figures jsonb NOT NULL DEFAULT '[]',
+            required boolean NOT NULL DEFAULT true,
+            source text NOT NULL CHECK (source IN ('model', 'reference')),
+            reviewed_by text
+        )""",
+        """CREATE TABLE IF NOT EXISTS question_variant (
+            variant_id text PRIMARY KEY,
+            focus_question_id text NOT NULL,
+            block_id text NOT NULL,
+            text text NOT NULL,
+            source text NOT NULL
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS retrieval_doc (
+            id text PRIMARY KEY,
+            doc_type text NOT NULL CHECK (doc_type IN ('block', 'variant')),
+            block_id text NOT NULL,
+            parent_id text,
+            kind text,
+            section text,
+            executive_id text,
+            topic text,
+            pages int[] NOT NULL DEFAULT '{{}}',
+            text text NOT NULL,
+            tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED,
+            embedding vector({dims})
+        )""",
+        "CREATE INDEX IF NOT EXISTS retrieval_doc_tsv_idx ON retrieval_doc USING gin (tsv)",
+        "CREATE INDEX IF NOT EXISTS retrieval_doc_embedding_idx ON retrieval_doc "
+        "USING hnsw (embedding vector_cosine_ops)",
+        """CREATE TABLE IF NOT EXISTS match_log (
+            id bigserial PRIMARY KEY,
+            ts timestamptz NOT NULL DEFAULT now(),
+            mode text NOT NULL,
+            session_id text,
+            question text,
+            sub_index int,
+            retriever text,
+            result_block_id text,
+            abstained boolean NOT NULL,
+            rule_id text,
+            confidence double precision,
+            candidates jsonb,
+            timings jsonb
+        )""",
+    ]
+    stmts += [
+        f"CREATE TABLE IF NOT EXISTS {t} (id text PRIMARY KEY, data jsonb NOT NULL)" for t in REFERENCE_TABLES
+    ]
+    return stmts

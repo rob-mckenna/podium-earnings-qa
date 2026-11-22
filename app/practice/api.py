@@ -1,0 +1,67 @@
+"""Practice API: Ask and transcribe (SQUAD_BOOTSTRAP.md section 7). Answers are approved text by block ID."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.auth import require_roles
+from app.retrieval.core import RetrievalCore, UnknownRetrieverError
+from app.retrieval.rules import RulesNotSeeded, load_rules_from_store
+
+MAX_AUDIO_BYTES = 10 * 1024 * 1024
+
+router = APIRouter(prefix="/api/practice")
+_any_role = require_roles("Executive", "IR", "Admin")
+
+
+class AskRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(min_length=1, max_length=2000)
+    context_block_id: str | None = Field(default=None, min_length=1, max_length=64)
+    retriever: str | None = Field(default=None, pattern="^(search|pgvector)$")
+
+
+def _core(request: Request) -> RetrievalCore:
+    state = request.app.state
+    rules = getattr(state, "ir_rules", None)
+    if rules is None:
+        try:
+            rules = state.ir_rules = load_rules_from_store(
+                state.adapters.store, state.settings.data_path, allow_files=state.settings.mock_azure
+            )
+        except RulesNotSeeded as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return RetrievalCore(state.adapters, state.settings, rules=rules)
+
+
+@router.post("/ask")
+def ask(body: AskRequest, request: Request, _principal=Depends(_any_role)) -> dict[str, Any]:
+    if not body.question.strip():
+        raise HTTPException(status_code=422, detail="question must not be blank")
+    try:
+        return _core(request).ask(body.question, body.context_block_id, body.retriever).to_dict()
+    except UnknownRetrieverError as exc:
+        raise HTTPException(status_code=422, detail="unknown retriever") from exc
+
+
+@router.post("/transcribe")
+async def transcribe(request: Request, _principal=Depends(_any_role)) -> dict[str, str]:
+    content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if not content_type.startswith("audio/"):
+        raise HTTPException(status_code=415, detail="send raw audio with an audio/* content type")
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > MAX_AUDIO_BYTES:
+        raise HTTPException(status_code=413, detail="audio too large")
+    audio = b""
+    async for chunk in request.stream():
+        audio += chunk
+        if len(audio) > MAX_AUDIO_BYTES:
+            raise HTTPException(status_code=413, detail="audio too large")
+    if not audio:
+        raise HTTPException(status_code=422, detail="empty audio")
+    text = request.app.state.adapters.transcriber.transcribe(audio, content_type)
+    return {"text": text}

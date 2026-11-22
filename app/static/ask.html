@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Podium &ndash; Ask</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/css/app.css">
+  <link rel="stylesheet" href="/static/css/ask.css">
+</head>
+<body class="ask-page">
+  <header class="ask-head">
+    <h1>Ask</h1>
+    <label id="internal-wrap" class="toggle" hidden>
+      <input type="checkbox" id="internal-toggle"> Show internal (IR only)
+    </label>
+    <a class="btn" href="/static/viewer.html">Viewer</a>
+    <a class="btn" href="/">Home</a>
+  </header>
+  <main class="ask-main">
+    <form id="ask-form" class="ask-form">
+      <label for="question">Question (type or paste)</label>
+      <textarea id="question" name="question" rows="3" maxlength="2000" required
+                aria-describedby="question-hint"></textarea>
+      <p id="question-hint" class="hint">Press Ctrl+Enter (or &#8984;+Enter) to ask. Answers are approved text only.</p>
+      <div class="form-row">
+        <button type="submit" id="submit" class="primary">Ask</button>
+        <label id="context-wrap" class="toggle" hidden>
+          <input type="checkbox" id="context-toggle" checked>
+          <span id="context-label"></span>
+        </label>
+      </div>
+    </form>
+    <p id="status" role="status" aria-live="polite" class="hint"></p>
+    <p id="error" role="alert" hidden></p>
+    <section id="results" aria-label="Results" tabindex="-1" hidden></section>
+  </main>
+  <script type="module" src="/static/js/ask.js"></script>
+</body>
+</html>

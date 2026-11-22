@@ -12,7 +12,9 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from app.auth import Principal, require_roles
+from app.ingest.chunker import IngestError
 from app.ingest.pipeline import ingest_collateral
+from app.seed import ensure_schema, seed
 
 BLOCK_KINDS = ("focus_question", "redirect", "if_pressed", "placemat")
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -125,5 +127,18 @@ def admin_ingest(request: Request, _: Principal = Depends(_admin)) -> dict[str, 
         path = REPO_ROOT / path
     if not path.is_file():
         raise HTTPException(status_code=404, detail="collateral PDF not found")
-    report = ingest_collateral(path.read_bytes(), path.name, request.app.state.adapters, settings)
+    adapters = request.app.state.adapters
+    try:
+        ensure_schema(adapters)
+        report = ingest_collateral(path.read_bytes(), path.name, adapters, settings)
+    except IngestError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return report.to_dict()
+
+
+@router.post("/api/admin/seed")
+def admin_seed(request: Request, _: Principal = Depends(_admin)) -> dict[str, Any]:
+    state = request.app.state
+    counts = seed(state.adapters, state.settings)
+    state.ir_rules = None  # reload the freshly seeded rules on the next Ask
+    return counts

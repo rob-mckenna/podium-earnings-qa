@@ -25,6 +25,7 @@ def _drop_markers(layout):
         ("#D9D9D9", True),
         ("#B0B0B0", True),
         ("#EEEEEE", True),
+        ("#F2F2F2", True),
         ("#d9d9d9", True),
         ("#FFFFFF", False),
         ("#808080", False),
@@ -105,15 +106,72 @@ def _drop_style_for(layout, index):
     layout["styles"] = [s for s in layout["styles"] if s["spans"][0]["offset"] != span["offset"]]
 
 
-@pytest.mark.parametrize(("fraction", "internal"), [(0.5, False), (0.85, False), (0.95, True), (1.0, True)])
-def test_style_must_cover_at_least_90_percent_of_the_paragraph(layout, fraction, internal):
+@pytest.mark.parametrize("fraction", [0.05, 0.3, 0.6, 0.85, 0.95, 1.0])
+def test_partly_grey_paragraphs_fail_closed(layout, fraction):
+    """#23: any meaningful grey overlap makes the paragraph internal; nothing is silently published."""
     index = sorted(_internal_indexes(layout))[3]
     _drop_markers(layout)
     span = layout["paragraphs"][index]["spans"][0]
     for s in layout["styles"]:
         if s["spans"][0]["offset"] == span["offset"]:
-            s["spans"][0]["length"] = int(span["length"] * fraction)
-    assert (index in detect_internal(layout).internal) is internal
+            s["spans"][0]["length"] = max(int(span["length"] * fraction), 4)
+    assert index in detect_internal(layout).by_style
+
+
+def test_grey_in_the_middle_or_tail_of_a_paragraph_is_internal(layout):
+    index = sorted(_internal_indexes(layout))[3]
+    _drop_markers(layout)
+    span = layout["paragraphs"][index]["spans"][0]
+    for s in layout["styles"]:
+        if s["spans"][0]["offset"] == span["offset"]:
+            s["spans"][0] = {"offset": span["offset"] + span["length"] // 2, "length": 6}
+    assert index in detect_internal(layout).internal
+
+
+def test_lightest_word_grey_is_internal(layout):
+    expected = _internal_indexes(layout)
+    _drop_markers(layout)
+    for s in layout["styles"]:
+        s["backgroundColor"] = "#F2F2F2"
+    assert detect_internal(layout).internal == expected
+
+
+def test_grey_over_whitespace_between_paragraphs_does_not_taint_neighbours(layout):
+    layout["styles"] = [{"backgroundColor": "#D9D9D9", "spans": [{"offset": 282, "length": 1}]}]
+    _drop_markers(layout)
+    d = detect_internal(layout)
+    assert d.internal == set()
+    assert d.unclassified_grey == 1
+
+
+def test_grey_touching_a_neighbouring_paragraph_text_marks_it_internal(layout):
+    _drop_markers(layout)
+    layout["styles"] = [{"backgroundColor": "#D9D9D9", "spans": [{"offset": 282, "length": 5}]}]
+    d = detect_internal(layout)
+    assert d.internal == {5}
+    assert d.unclassified_grey == 0
+
+
+def test_unclassified_grey_is_zero_for_the_fixture(layout):
+    assert detect_internal(layout).unclassified_grey == 0
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["Revenue was strong. [Internal] Do not mention the board vote.", "Ends with a marker [INTERNAL]"],
+)
+def test_marker_in_the_middle_of_a_paragraph_is_internal(layout, content):
+    layout["styles"] = []
+    index = 5
+    layout["paragraphs"][index]["content"] = content
+    d = detect_internal(layout)
+    assert index in d.by_marker and index in d.internal
+
+
+def test_strip_marker_removes_a_mid_paragraph_marker():
+    assert strip_marker("Revenue was strong. [Internal] Do not mention it.") == (
+        "Revenue was strong. Do not mention it."
+    )
 
 
 def test_non_grey_background_is_not_internal(layout):
@@ -146,3 +204,47 @@ def test_strip_marker():
     assert strip_marker("[Internal] Board approved the range.") == "Board approved the range."
     assert strip_marker("  [internal]   text") == "text"
     assert strip_marker("No marker here") == "No marker here"
+
+
+def _ingest(layout, pdf_bytes):
+    from app.adapters.factory import build_adapters
+    from app.ingest.pipeline import ingest_collateral
+    from tests.conftest import make_settings
+
+    settings = make_settings()
+    adapters = build_adapters(settings)
+    adapters.di = type("Di", (), {"analyze_layout": lambda self, b: layout})()
+    return adapters, ingest_collateral(pdf_bytes, "focus_questions.pdf", adapters, settings)
+
+
+def test_report_counts_unclassified_grey_without_any_text(layout, pdf_bytes):
+    layout["styles"].append({"backgroundColor": "#D9D9D9", "spans": [{"offset": 282, "length": 1}]})
+    _, report = _ingest(layout, pdf_bytes)
+    body = report.to_dict()
+    assert body["internal_unclassified"] == 1
+    assert body["internal_spans"] == 12 and body["internal_notes"] == 11
+    assert all(not isinstance(v, str) or len(v) < 80 for v in body.values())
+
+
+def test_report_unclassified_is_zero_for_the_fixture_and_when_unchanged(layout, pdf_bytes):
+    adapters, report = _ingest(layout, pdf_bytes)
+    assert report.to_dict()["internal_unclassified"] == 0
+    from app.ingest.pipeline import ingest_collateral
+    from tests.conftest import make_settings
+
+    again = ingest_collateral(pdf_bytes, "focus_questions.pdf", adapters, make_settings())
+    assert again.status == "unchanged" and again.to_dict()["internal_unclassified"] == 0
+
+
+def test_mid_paragraph_marker_never_reaches_a_block_or_note_text(layout, pdf_bytes):
+    layout["styles"] = []
+    index = next(i for i, p in enumerate(layout["paragraphs"]) if p["content"].startswith("•") and i > 100)
+    original = layout["paragraphs"][index]["content"]
+    layout["paragraphs"][index]["content"] = original + " [Internal] Hold back the board vote."
+    adapters, report = _ingest(layout, pdf_bytes)
+    assert report.to_dict()["internal_spans"] == 13
+    blob = str([adapters.store.get_block(b["id"]) for b in adapters.store.list_blocks()])
+    assert "Hold back the board vote" not in blob and original[2:] not in blob
+    notes = [s["text"] for s in adapters.store.list_internal_spans(report.document_id)]
+    assert any("Hold back the board vote." in t and "[Internal]" not in t for t in notes)
+    assert "Hold back the board vote" not in str(adapters.store.list_retrieval_docs())

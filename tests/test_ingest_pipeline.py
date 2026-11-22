@@ -76,8 +76,7 @@ def test_block_internal_holds_only_the_twelve_internal_paragraphs(ingested, inte
     assert sum(1 for r in rows if r["block_id"] is None) == 1
     by_text = {r["text"]: r for r in rows}
     for p in internal_paragraphs:
-        assert by_text[p["text"]]["page"] == p["page"]
-        assert by_text[p["text"]]["polygon"] == p["polygon"]
+        assert by_text[p["text"]]["regions"] == [{"page": p["page"], "polygon": p["polygon"]}]
 
 
 def test_blocks_in_store_carry_document_id_and_no_internal_text(ingested, internal_paragraphs):
@@ -116,6 +115,27 @@ def test_redacted_variant_differs_only_on_pages_with_internal_text(ingested, int
         assert (full != red) is (n in internal_pages), n
 
 
+def test_force_reingests_an_unchanged_pdf_as_a_new_current_version(pdf_bytes):
+    settings = make_settings()
+    adapters = build_adapters(settings)
+    first = ingest_collateral(pdf_bytes, "focus_questions.pdf", adapters, settings)
+    forced = ingest_collateral(pdf_bytes, "focus_questions.pdf", adapters, settings, force=True)
+    assert forced.status == "ingested" and forced.version == first.version + 1
+    assert adapters.store.get_current_document()["id"] == forced.document_id
+    assert forced.to_dict()["blocks"] == first.to_dict()["blocks"]
+
+
+def test_cli_force_flag_reingests(monkeypatch, capsys):
+    from app.config import get_settings
+    from app.ingest.__main__ import main
+
+    monkeypatch.setenv("MOCK_AZURE", "true")
+    get_settings.cache_clear()
+    assert main(["--force"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "ingested"
+    get_settings.cache_clear()
+
+
 def test_ingestion_is_idempotent_by_sha256_and_new_hash_is_a_new_version(pdf_bytes):
     settings = make_settings()
     adapters = build_adapters(settings)
@@ -146,9 +166,12 @@ def test_ingestion_is_idempotent_by_sha256_and_new_hash_is_a_new_version(pdf_byt
     # Same approved text -> same block version; only the document version moved.
     assert {b["version"] for b in adapters.store.list_blocks()} == {1}
 
+    # Latest ingest wins: re-ingesting the older PDF is a new version, not "unchanged".
     again = ingest_collateral(pdf_bytes, "focus_questions.pdf", adapters, settings)
-    assert again.status == "unchanged" and again.document_id == first.document_id
-    assert spy.calls == 2
+    assert again.status == "ingested" and again.version == 3 and spy.calls == 3
+    assert {b["document_id"] for b in adapters.store.list_blocks()} == {again.document_id}
+    assert adapters.store.get_current_document()["id"] == again.document_id
+    assert ingest_collateral(pdf_bytes, "focus_questions.pdf", adapters, settings).status == "unchanged"
 
 
 def test_search_documents_are_redacted_and_exclude_placemats(ingested, internal_paragraphs):

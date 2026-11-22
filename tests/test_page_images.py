@@ -18,7 +18,7 @@ def _by_page(internal_paragraphs):
 
 
 def _spans(internal_paragraphs):
-    return [{"page": p["page"], "polygon": p["polygon"]} for p in internal_paragraphs]
+    return [{"regions": [{"page": p["page"], "polygon": p["polygon"]}]} for p in internal_paragraphs]
 
 
 def test_every_internal_polygon_is_masked_in_the_stored_redacted_images(ingested, internal_paragraphs):

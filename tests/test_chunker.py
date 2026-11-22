@@ -78,7 +78,7 @@ def test_cover_example_is_a_document_level_internal_span(layout_json, chunked):
     unattached = [s for s in chunked.internal_spans if s["block_id"] is None]
     assert len(unattached) == 1
     cover = unattached[0]
-    assert cover["page"] == 1
+    assert [r["page"] for r in cover["regions"]] == [1]
     assert cover["text"].startswith("Example: internal-only text looks like this.")
     assert not cover["text"].startswith("[Internal]")
     assert len(chunked.internal_spans) == 12

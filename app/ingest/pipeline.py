@@ -10,8 +10,9 @@ from typing import Any
 
 from app.adapters.factory import Adapters
 from app.config import Settings
+from app.index_sync import sync_index
 from app.ingest.chunker import chunk_layout
-from app.ingest.redact import detect_internal
+from app.ingest.redact import detect_internal, orphan_regions
 from app.ingest.render import render_pages
 from app.ingest.search_docs import build_search_documents
 
@@ -30,6 +31,7 @@ class IngestReport:
     block_counts: dict[str, int]
     internal_spans: int
     internal_notes: int
+    internal_unclassified: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         """Counts and metadata only; never any collateral text."""
@@ -43,6 +45,7 @@ class IngestReport:
             "blocks": {**self.block_counts, "total": sum(self.block_counts.values())},
             "internal_spans": self.internal_spans,
             "internal_notes": self.internal_notes,
+            "internal_unclassified": self.internal_unclassified,
         }
 
 
@@ -58,23 +61,32 @@ def _report(status: str, doc: dict[str, Any], adapters: Adapters) -> IngestRepor
         page_count=doc["page_count"],
         internal_detection=doc["internal_detection"],
         block_counts={k: sum(1 for b in blocks if b["kind"] == k) for k in _KINDS},
-        internal_spans=len(spans),
+        internal_spans=sum(1 for s in spans if s.get("paragraph_index") is not None),
         internal_notes=sum(1 for s in spans if s.get("block_id")),
+        internal_unclassified=doc.get("internal_unclassified", 0),
     )
 
 
 def ingest_collateral(
-    pdf_bytes: bytes, filename: str, adapters: Adapters, settings: Settings
+    pdf_bytes: bytes, filename: str, adapters: Adapters, settings: Settings, *, force: bool = False
 ) -> IngestReport:
     digest = hashlib.sha256(pdf_bytes).hexdigest()
-    existing = adapters.store.get_document_by_sha256(digest)
-    if existing is not None:
-        return _report("unchanged", existing, adapters)
+    current = adapters.store.get_current_document()
+    if not force and current is not None and current["sha256"] == digest:
+        return _report("unchanged", current, adapters)
 
     layout = adapters.di.analyze_layout(pdf_bytes)
     detection = detect_internal(layout)
+    if detection.unclassified_grey:
+        log.warning(
+            "grey style spans overlap no paragraph text", extra={"count": detection.unclassified_grey}
+        )
     executives = json.loads((settings.data_path / "executives.json").read_text(encoding="utf-8"))
     chunks = chunk_layout(layout, detection, executives)
+    chunks.internal_spans.extend(
+        {"paragraph_index": None, "block_id": None, "text": "", "regions": [r], "detected_by": "style"}
+        for r in orphan_regions(layout, detection.orphan_spans)
+    )
 
     pages = render_pages(pdf_bytes, settings.page_image_dpi, chunks.internal_spans)
     search_docs = build_search_documents(chunks.blocks)
@@ -87,6 +99,7 @@ def ingest_collateral(
             "filename": filename,
             "page_count": len(pages),
             "internal_detection": detection.method,
+            "internal_unclassified": detection.unclassified_grey,
             "di_model": f"{layout.get('modelId', 'unknown')}@{layout.get('apiVersion', 'unknown')}",
         },
         pdf_bytes=pdf_bytes,
@@ -106,5 +119,6 @@ def ingest_collateral(
         retrieval_docs=retrieval_docs,
     )
     report = _report("ingested", doc, adapters)
+    sync_index(adapters)
     log.info("collateral ingested", extra={"document_id": doc["id"], "version": doc["version"]})
     return report

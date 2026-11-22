@@ -43,21 +43,29 @@ def test_factory_returns_mock_adapters_satisfying_protocols(mock: Adapters):
         assert isinstance(r, Retriever)
 
 
-def test_factory_azure_stubs_satisfy_protocols_and_raise_not_implemented():
+def test_factory_azure_adapters_satisfy_protocols_and_fail_fast_when_unconfigured():
     a = build_adapters(make_settings(mock_azure=False, auth_mode="easyauth"))
     assert isinstance(a.embedder, Embedder) and isinstance(a.store, Store)
     assert all(isinstance(r, Retriever) for r in a.retrievers.values())
-    with pytest.raises(NotImplementedError, match="M3"):
+    with pytest.raises(RuntimeError, match="SEARCH_ENDPOINT"):
         a.retriever("search").search("q", 5)
-    with pytest.raises(NotImplementedError, match="M3"):
+    with pytest.raises(RuntimeError, match="FOUNDRY_ACCOUNT_ENDPOINT"):
         a.di.analyze_layout(b"")
 
 
 def test_azure_modules_not_imported_in_mock_mode():
+    import subprocess
     import sys
 
-    build_adapters(make_settings())
-    assert not any(m.startswith(("azure.", "openai", "psycopg")) for m in sys.modules)
+    code = (
+        "import sys\n"
+        "from app.adapters.factory import build_adapters\n"
+        "from app.config import Settings\n"
+        "build_adapters(Settings(_env_file=None, mock_azure=True, auth_mode='mock'))\n"
+        "bad = [m for m in sys.modules if m.startswith(('azure.', 'openai', 'psycopg'))]\n"
+        "sys.exit(1 if bad else 0)\n"
+    )
+    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
 
 
 def test_embedder_is_deterministic_normalised_and_discriminative(mock: Adapters):
@@ -99,7 +107,8 @@ def test_search_context_boosts_children(mock: Adapters):
 def test_picker_takes_top_candidate_with_score_as_confidence(mock: Adapters):
     cands = [Candidate("FQ-002", 0.4), Candidate("FQ-001", 0.8)]
     res = mock.picker.pick("q", cands)
-    assert (res.block_id, res.confidence) == ("FQ-001", 0.8)
+    assert (res.block_id, res.confidence) == ("FQ-001", 1.0)  # clear winner is lifted by 0.2
+    assert mock.picker.pick("q", [Candidate("FQ-002", 0.75), Candidate("FQ-001", 0.8)]).confidence == 0.8
     assert mock.picker.pick("q", []).block_id is None
 
 

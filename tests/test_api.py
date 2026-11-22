@@ -65,6 +65,28 @@ def test_viewer_css_keeps_hidden_elements_hidden(client):
     assert "[hidden] { display: none !important; }" in client.get("/static/css/viewer.css").text
 
 
+def test_ask_static_files_served(client):
+    html = client.get("/static/ask.html").text
+    assert "/static/js/ask.js" in html and "/static/css/ask.css" in html
+    assert 'aria-live="polite"' in html and 'for="question"' in html
+    assert client.get("/static/js/ask.js").status_code == 200
+    css = client.get("/static/css/ask.css").text
+    assert "[hidden] { display: none !important; }" in css
+    assert "/static/ask.html" in client.get("/").text
+
+
+def test_ask_page_never_requests_full_variant_for_executives():
+    js = (Path(__file__).resolve().parent.parent / "app/static/js/ask.js").read_text(encoding="utf-8")
+    assert js.count("variant=") == 1
+    assert "if (!state.canSeeInternal) return base;" in js.split("variant=")[0]
+
+
+def test_ask_page_renders_answers_as_text_only():
+    js = (Path(__file__).resolve().parent.parent / "app/static/js/ask.js").read_text(encoding="utf-8")
+    assert "/api/practice/ask" in js
+    assert "innerHTML" not in js and "insertAdjacentHTML" not in js
+
+
 def test_viewer_never_requests_full_variant_for_executives():
     js = (Path(__file__).resolve().parent.parent / "app/static/js/viewer.js").read_text(encoding="utf-8")
     # The only place a variant is added is behind the canSeeInternal (IR/Admin) guard.
