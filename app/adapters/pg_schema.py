@@ -79,8 +79,10 @@ def ddl_statements(dimensions: int) -> list[str]:
             figures jsonb NOT NULL DEFAULT '[]',
             required boolean NOT NULL DEFAULT true,
             source text NOT NULL CHECK (source IN ('model', 'reference')),
-            reviewed_by text
+            reviewed_by text,
+            reviewed_at timestamptz
         )""",
+        "ALTER TABLE key_point ADD COLUMN IF NOT EXISTS reviewed_at timestamptz",
         """CREATE TABLE IF NOT EXISTS question_variant (
             variant_id text PRIMARY KEY,
             focus_question_id text NOT NULL,
@@ -120,6 +122,18 @@ def ddl_statements(dimensions: int) -> list[str]:
             candidates jsonb,
             timings jsonb
         )""",
+        """CREATE TABLE IF NOT EXISTS practice_attempt (
+            id bigserial PRIMARY KEY,
+            ts timestamptz NOT NULL DEFAULT now(),
+            user_oid text NOT NULL,
+            block_id text NOT NULL,
+            input_mode text NOT NULL CHECK (input_mode IN ('voice', 'text')),
+            answer_text text NOT NULL,
+            verdicts jsonb NOT NULL,
+            score double precision NOT NULL,
+            coaching jsonb NOT NULL DEFAULT '[]'
+        )""",
+        "CREATE INDEX IF NOT EXISTS practice_attempt_user_idx ON practice_attempt (user_oid, block_id, ts)",
     ]
     stmts += [
         f"CREATE TABLE IF NOT EXISTS {t} (id text PRIMARY KEY, data jsonb NOT NULL)" for t in REFERENCE_TABLES

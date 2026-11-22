@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import Any
 
 from app.adapters.pg_schema import REFERENCE_TABLES
-from app.models import VoiceEvent
+from app.models import KeyPoint, VoiceEvent
 
 _CLOSED = object()
 
@@ -28,6 +28,8 @@ class InMemoryStore:
         self._internal_spans: dict[int, list[dict[str, Any]]] = {}
         self._retrieval_docs: list[dict[str, Any]] = []
         self._reference: dict[str, list[dict[str, Any]]] = {}
+        self._key_points: dict[str, list[KeyPoint]] = {}
+        self._attempts: list[dict[str, Any]] = []
 
     def put_blocks(
         self, blocks: Sequence[Mapping[str, Any]], internal: Mapping[str, Sequence[str]] | None = None
@@ -181,6 +183,35 @@ class InMemoryStore:
             raise ValueError(f"unknown reference table: {table}")
         with self._lock:
             return copy.deepcopy(self._reference.get(table, []))
+
+    def replace_key_points(self, block_id: str, key_points: Sequence[KeyPoint]) -> None:
+        with self._lock:
+            self._key_points[block_id] = list(key_points)
+
+    def list_key_points(self, block_id: str) -> list[KeyPoint]:
+        with self._lock:
+            return list(self._key_points.get(block_id, []))
+
+    def update_key_point(self, block_id: str, key_point: KeyPoint) -> bool:
+        with self._lock:
+            points = self._key_points.get(block_id, [])
+            for i, kp in enumerate(points):
+                if kp.id == key_point.id:
+                    points[i] = key_point
+                    return True
+            return False
+
+    def add_attempt(self, record: Mapping[str, Any]) -> None:
+        with self._lock:
+            self._attempts.append(copy.deepcopy(dict(record)))
+
+    def list_attempts(self, user_oid: str, block_id: str | None = None) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                copy.deepcopy(a)
+                for a in self._attempts
+                if a["user_oid"] == user_oid and (block_id is None or a["block_id"] == block_id)
+            ]
 
 
 class MockTranscriber:

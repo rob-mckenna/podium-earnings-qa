@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Podium &ndash; Practice</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/css/app.css">
+  <link rel="stylesheet" href="/static/css/ask.css">
+  <link rel="stylesheet" href="/static/css/practice.css">
+</head>
+<body class="ask-page practice-page">
+  <header class="ask-head">
+    <h1>Practice</h1>
+    <a class="btn" href="/static/ask.html">Ask</a>
+    <a class="btn" href="/static/viewer.html">Viewer</a>
+    <a class="btn" href="/">Home</a>
+  </header>
+  <main class="ask-main">
+    <form id="filters" class="filters" aria-label="Card filters">
+      <div class="field">
+        <label for="f-section">Section</label>
+        <select id="f-section"><option value="">All sections</option></select>
+      </div>
+      <div class="field">
+        <label for="f-exec">Executive</label>
+        <select id="f-exec"><option value="">All executives</option></select>
+      </div>
+      <div class="field">
+        <label for="f-strategy">Order</label>
+        <select id="f-strategy">
+          <option value="random">Random</option>
+          <option value="weakest">Weakest first</option>
+        </select>
+      </div>
+      <button type="submit" id="get-card" class="primary">Get card</button>
+    </form>
+    <p id="status" role="status" aria-live="polite" class="hint"></p>
+    <p id="error" role="alert" hidden></p>
+
+    <section id="card" class="card" aria-labelledby="card-q" hidden>
+      <p id="card-meta" class="meta"></p>
+      <h2 id="card-q" tabindex="-1"></h2>
+      <fieldset class="mode">
+        <legend>Answer by</legend>
+        <label><input type="radio" name="mode" value="text" checked> Typing</label>
+        <label><input type="radio" name="mode" value="voice"> Voice</label>
+      </fieldset>
+      <div id="voice-box" hidden>
+        <button type="button" id="rec" aria-pressed="false">Start recording</button>
+        <span id="rec-state" class="hint"></span>
+      </div>
+      <form id="answer-form">
+        <label for="answer" id="answer-label">Your answer</label>
+        <textarea id="answer" rows="6" maxlength="8000" required aria-describedby="answer-hint"></textarea>
+        <p id="answer-hint" class="hint">Press Ctrl+Enter (or &#8984;+Enter) to grade. After recording, check and edit the transcript before grading.</p>
+        <div class="form-row">
+          <button type="submit" id="grade" class="primary">Grade my answer</button>
+          <button type="button" id="skip">Skip card</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="scorecard" class="scorecard" aria-labelledby="sc-h" tabindex="-1" hidden></section>
+
+    <section id="review" class="review" aria-labelledby="rv-h" hidden>
+      <h2 id="rv-h">Key-point review (IR / Admin)</h2>
+      <p class="hint">Key points drive grading for the card above. Editing or approving records you as reviewer.</p>
+      <div class="form-row">
+        <button type="button" id="rv-load">Load key points for this card</button>
+      </div>
+      <p id="rv-status" role="status" aria-live="polite" class="hint"></p>
+      <ul id="rv-list" class="kp-list"></ul>
+    </section>
+  </main>
+  <script type="module" src="/static/js/practice.js"></script>
+</body>
+</html>

@@ -1,6 +1,9 @@
 """POST /api/practice/ask and /transcribe (mock mode)."""
 
+import asyncio
 import json
+import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -106,3 +109,52 @@ def test_transcribe_rejects_bad_input(role_client):
         c.post("/api/practice/transcribe", content=big, headers={"Content-Type": "audio/wav"}).status_code
         == 413
     )
+
+
+def test_transcribe_does_not_block_other_requests(role_client):
+    from app.practice import api as practice_api
+
+    class SlowTranscriber:
+        def __init__(self):
+            self.started = False
+
+        def transcribe(self, audio: bytes, content_type: str) -> str:
+            self.started = True
+            time.sleep(1.0)
+            return "ok"
+
+    transcriber = SlowTranscriber()
+    fake_request = SimpleNamespace(
+        headers={"content-type": "audio/wav"},
+        app=SimpleNamespace(state=SimpleNamespace(adapters=SimpleNamespace(transcriber=transcriber))),
+    )
+
+    async def stream():
+        yield b"slow"
+
+    fake_request.stream = stream
+
+    async def run_case():
+        task = asyncio.create_task(practice_api.transcribe(fake_request))
+        wait_start = time.perf_counter()
+        while not transcriber.started:
+            await asyncio.sleep(0)
+        elapsed = time.perf_counter() - wait_start
+        response = await task
+        return elapsed, response
+
+    elapsed, response = asyncio.run(run_case())
+    assert elapsed < 0.5
+    assert response == {"text": "ok"}
+
+
+def test_transcribe_upstream_failure_returns_safe_503(role_client):
+    class FailingTranscriber:
+        def transcribe(self, audio: bytes, content_type: str) -> str:
+            raise RuntimeError("secret upstream failure")
+
+    c = role_client("Executive")
+    c.app.state.adapters.transcriber = FailingTranscriber()
+    r = c.post("/api/practice/transcribe", content=b"x", headers={"Content-Type": "audio/wav"})
+    assert r.status_code == 503
+    assert r.json() == {"detail": "transcription is unavailable"}

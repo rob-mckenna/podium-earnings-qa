@@ -114,7 +114,7 @@ podium-az() {   # usage: podium-az [--login]
    cd infra && cp terraform.tfvars.example terraform.tfvars
    ```
    Set `subscription_id`, `entra_auth_client_id`, required `tags`; keep `name_prefix = "podium"`. Set
-   `voice_model` / `transcribe_model` to names and versions preflight listed. Optional: `enable_gpt_live = true`
+   `voice_model` / `transcribe_model` to names and versions preflight listed (`transcribe_model` must be a REST transcription model such as `gpt-transcribe`; `gpt-realtime-whisper` is realtime-only and is the `realtime_transcribe_model` default for live mode). Optional: `enable_gpt_live = true`
    (region must offer `gpt-live-1`), `allowed_ip_cidrs`. If your subnet has no egress path, discuss
    `route_all_outbound_through_vnet` with the squad first (see `infra/README.md`).
 3. **(you or the squad) Deploy:**
@@ -248,8 +248,10 @@ is not in the Ask page yet (`POST /api/practice/transcribe` exists; the micropho
 
 ## Module 5 — Flash cards and answer grading (10 min)
 
-**Flash cards** → section *Health Benefits* → card **FQ-003**. Paste (or speak) each answer from
-`data/practice_answers.jsonl` and compare the scorecard.
+**Practice** (`/static/practice.html`, linked from Home and Ask) → section *Health Benefits* → **Get card** until
+you reach card **FQ-003** (or filter by executive; *Weakest first* serves your lowest-scoring cards). Paste each
+answer from `data/practice_answers.jsonl` and press **Grade my answer** — or choose **Voice**, record, then check and
+edit the transcript before grading — and compare the scorecard. **Next card** loads another.
 
 | Answer | Expected scorecard |
 |---|---|
@@ -263,6 +265,8 @@ incorrect (approximation within precision), and KP2 **incorrect** (contradiction
 cite block IDs/pages.
 
 ✅ **Checkpoint:** wrong figure caught, omission caught, paraphrase accepted.
+
+**IR key-point review (IR or Admin):** the grader scores against each card's stored key points. On the Practice page, switch the mock role to IR on Home, open a card and use **Key-point review** → **Load key points for this card**. Edit the text or **Required** and press **Save changes**, or press **Approve as is**; the reviewer and time are shown. The next grade uses the reviewed text. Executives do not see the section and the API returns 403. (API: `GET /api/flashcards/FQ-003/key-points`; `PATCH .../key-points/FQ-003-KP1` with `{"text": "...", "required": true}`, an empty body approves as is.)
 
 ---
 

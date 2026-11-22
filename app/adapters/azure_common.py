@@ -56,6 +56,36 @@ def openai_client(settings: Settings, timeout_s: float = CALL_TIMEOUT_S) -> Any:
     )
 
 
+TRANSCRIBE_API_VERSION = "2025-04-01-preview"
+
+
+def openai_audio_client(
+    settings: Settings, timeout_s: float = CALL_TIMEOUT_S, http_client: Any = None
+) -> Any:
+    """Deployment-route client: `/openai/deployments/{name}/audio/transcriptions?api-version=...`.
+
+    `gpt-transcribe` answers 404 DeploymentNotFound on `/openai/v1/audio/transcriptions` in this resource, so
+    audio calls use the deployment route (Learn: azure/foundry/openai/whisper-quickstart and the REST
+    reference for 2025-04-01-preview). Same keyless bearer token as the v1 client."""
+    if not settings.azure_openai_endpoint:
+        raise RuntimeError("AZURE_OPENAI_ENDPOINT is not set")
+    from urllib.parse import urlsplit
+
+    import httpx
+    from azure.identity import get_bearer_token_provider
+    from openai import AzureOpenAI
+
+    parts = urlsplit(settings.azure_openai_endpoint)
+    return AzureOpenAI(
+        azure_endpoint=f"{parts.scheme}://{parts.netloc}",
+        api_version=TRANSCRIBE_API_VERSION,
+        azure_ad_token_provider=get_bearer_token_provider(credential(), SCOPE_COGNITIVE),
+        timeout=httpx.Timeout(timeout_s, connect=CONNECT_TIMEOUT_S),
+        max_retries=0,
+        http_client=http_client,
+    )
+
+
 def call[T](name: str, op: Callable[[float], T], timeout_s: float = CALL_TIMEOUT_S) -> T:
     """Timeout, at most 2 jittered retries and an OpenTelemetry span (guardrail 19)."""
     return retry_call(op, name=name, timeout_s=timeout_s)

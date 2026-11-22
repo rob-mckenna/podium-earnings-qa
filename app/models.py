@@ -47,6 +47,8 @@ class KeyPoint:
     required: bool = True
     figures: tuple[dict[str, Any], ...] = ()
     source: Literal["model", "reference"] = "model"
+    reviewed_by: str | None = None
+    reviewed_at: str | None = None
 
 
 @dataclass(frozen=True)

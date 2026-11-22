@@ -17,7 +17,7 @@ from typing import Any
 from app.adapters.azure_common import CALL_TIMEOUT_S, SCOPE_POSTGRES, call, credential
 from app.adapters.pg_schema import REFERENCE_TABLES, ddl_statements
 from app.config import Settings
-from app.models import Candidate, SearchContext
+from app.models import Candidate, KeyPoint, SearchContext
 
 RRF_K = 60
 CONTEXT_BOOST = 0.15
@@ -225,6 +225,7 @@ class PostgresStore:
     def __init__(self, settings: Settings, db: Database | None = None) -> None:
         self._settings = settings
         self.db = db or Database(settings)
+        self._review_column_ready = False
 
     def ensure_schema(self) -> None:
         self.db.ensure_schema()
@@ -529,6 +530,110 @@ class PostgresStore:
             ]
 
         return self.db.run(f"list_{table}", work)
+
+    def replace_key_points(self, block_id: str, key_points: Sequence[KeyPoint]) -> None:
+        def work(conn: Any) -> None:
+            conn.execute("DELETE FROM key_point WHERE block_id = %s", [block_id])
+            for kp in key_points:
+                conn.execute(
+                    "INSERT INTO key_point (id, block_id, text, figures, required, source) "
+                    "VALUES (%s, %s, %s, %s, %s, %s)",
+                    [kp.id, block_id, kp.text, _jsonb(list(kp.figures)), kp.required, kp.source],
+                )
+
+        self.db.run("replace_key_points", work)
+
+    def _ensure_review_column(self) -> None:
+        """The app owns its schema (decisions: M3 Postgres auth); this keeps a database created before the
+        review endpoints existed working without waiting for the next ingest or seed."""
+        if self._review_column_ready:
+            return
+        self.db.run(
+            "ensure_key_point_review_column",
+            lambda conn: conn.execute(
+                "ALTER TABLE key_point ADD COLUMN IF NOT EXISTS reviewed_at timestamptz"
+            ),
+        )
+        self._review_column_ready = True
+
+    def list_key_points(self, block_id: str) -> list[KeyPoint]:
+        self._ensure_review_column()
+
+        def work(conn: Any) -> list[KeyPoint]:
+            rows = conn.execute(
+                "SELECT id, text, figures, required, source, reviewed_by, reviewed_at "
+                "FROM key_point WHERE block_id = %s ORDER BY id",
+                [block_id],
+            ).fetchall()
+            return [
+                KeyPoint(
+                    r["id"],
+                    r["text"],
+                    r["required"],
+                    tuple(r["figures"] or ()),
+                    r["source"],
+                    r["reviewed_by"],
+                    r["reviewed_at"].isoformat() if r["reviewed_at"] else None,
+                )
+                for r in rows
+            ]
+
+        return self.db.run("list_key_points", work)
+
+    def update_key_point(self, block_id: str, key_point: KeyPoint) -> bool:
+        self._ensure_review_column()
+
+        def work(conn: Any) -> bool:
+            cur = conn.execute(
+                "UPDATE key_point SET text = %s, figures = %s, required = %s, reviewed_by = %s, "
+                "reviewed_at = %s WHERE id = %s AND block_id = %s",
+                [
+                    key_point.text,
+                    _jsonb(list(key_point.figures)),
+                    key_point.required,
+                    key_point.reviewed_by,
+                    key_point.reviewed_at,
+                    key_point.id,
+                    block_id,
+                ],
+            )
+            return cur.rowcount > 0
+
+        return self.db.run("update_key_point", work)
+
+    def add_attempt(self, record: Mapping[str, Any]) -> None:
+        r = record
+
+        def work(conn: Any) -> None:
+            conn.execute(
+                "INSERT INTO practice_attempt (user_oid, block_id, input_mode, answer_text, verdicts, score, "
+                "coaching) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                [
+                    r["user_oid"],
+                    r["block_id"],
+                    r["input_mode"],
+                    r["answer_text"],
+                    _jsonb(r["verdicts"]),
+                    r["score"],
+                    _jsonb(r.get("coaching") or []),
+                ],
+            )
+
+        self.db.run("add_attempt", work)
+
+    def list_attempts(self, user_oid: str, block_id: str | None = None) -> list[dict[str, Any]]:
+        def work(conn: Any) -> list[dict[str, Any]]:
+            sql = (
+                "SELECT id, ts, user_oid, block_id, input_mode, score FROM practice_attempt "
+                "WHERE user_oid = %s"
+            )
+            params: list[Any] = [user_oid]
+            if block_id is not None:
+                sql += " AND block_id = %s"
+                params.append(block_id)
+            return [dict(r) for r in conn.execute(sql + " ORDER BY ts, id", params).fetchall()]
+
+        return self.db.run("list_attempts", work)
 
 
 _DOC_SELECT = (

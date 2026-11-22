@@ -40,11 +40,12 @@ locals {
 
   tenant_id = data.azurerm_client_config.current.tenant_id
 
-  chat_deployment       = var.chat_model.name
-  embedding_deployment  = var.embedding_model.name
-  voice_deployment      = var.voice_model.name
-  transcribe_deployment = var.transcribe_model.name
-  gpt_live_deployment   = "gpt-live-1"
+  chat_deployment                = var.chat_model.name
+  embedding_deployment           = var.embedding_model.name
+  voice_deployment               = var.voice_model.name
+  transcribe_deployment          = var.transcribe_model.name
+  realtime_transcribe_deployment = var.realtime_transcribe_model.name
+  gpt_live_deployment            = "gpt-live-1"
 }
 
 resource "azurerm_resource_group" "main" {

@@ -416,7 +416,7 @@ analyst names, section names, synonym terms.
 | `page_image` | `document_id`, `page_number`, `variant` (`full`/`redacted`), `width_in`, `height_in`, `dpi`, `png` (bytea) |
 | `block` | `id` (e.g. `FQ-003`, `FQ-003-P1`, `PM-CFO`), `document_id`, `parent_id`, `kind` (`focus_question`/`if_pressed`/`redirect`/`placemat`), `section`, `topic`, `executive_id`, `speaker`, `question`, `trigger`, `answer_bullets` (jsonb), `pages` (int[]), `regions` (jsonb: page + polygon), `placemat_ref`, `links` (jsonb), `content_hash`, `version`, `approved_by`, `approved_on` |
 | `block_internal` | `id`, `document_id`, `block_id` (null when unlinked), `paragraph_index`, `text`, `page`, `polygon`, `regions` (jsonb: every page + polygon the paragraph covers), `detected_by` — IR/Admin only; never indexed, embedded or prompted |
-| `key_point` | `id` (`FQ-003-KP1`), `block_id`, `text`, `figures` (jsonb), `required`, `source` (`model`/`reference`), `reviewed_by` |
+| `key_point` | `id` (`FQ-003-KP1`), `block_id`, `text`, `figures` (jsonb), `required`, `source` (`model`/`reference`), `reviewed_by`, `reviewed_at` |
 | `question_variant` | `variant_id`, `focus_question_id`, `block_id`, `text`, `source` |
 | `retrieval_doc` | `id`, `doc_type` (`block`/`variant`), `block_id`, `parent_id`, `kind`, `section`, `executive_id`, `topic`, `pages`, `text`, `tsv` (tsvector), `embedding` vector(`EMBEDDING_DIMENSIONS`) with HNSW cosine index — the pgvector retriever |
 | `ir_rule`, `reminder`, `executive`, `analyst_persona`, `synonym_group` | `id`, `data` (jsonb: the record from `data/`); loaded by the seed |
@@ -464,6 +464,8 @@ PostgreSQL.
 | POST | `/api/practice/transcribe` | any | Audio clip (webm/mp4/wav) → `{text}` |
 | GET | `/api/flashcards/next?section=&executive_id=&strategy=` | any | Next card (block ID, question) |
 | POST | `/api/flashcards/{block_id}/grade` | any | `{answer_text, input_mode}` → `Scorecard` |
+| GET | `/api/flashcards/{block_id}/key-points` | IR, Admin | Key points the grader uses for a card (`id`, `text`, `required`, `figures`, `source`, `reviewed_by`, `reviewed_at`); 404 for an unknown card; Executive gets 403 |
+| PATCH | `/api/flashcards/{block_id}/key-points/{key_point_id}` | IR, Admin | `{text?, required?}`; an empty body approves as is. Recomputes `figures` when `text` changes and sets `reviewed_by`/`reviewed_at`; the grader reads the stored (reviewed) key points on the next grade; 404 for an unknown card or key point |
 | POST | `/api/rehearsal/sessions` | any | `{persona_id, sections[], provider?}` → session |
 | WS | `/ws/rehearsal/{session_id}` | owner | Audio frames + control ↔ transcripts, persona audio, `figures.panel`, `scorecard` |
 | POST | `/api/live/sessions` | IR, Admin | `{source: "script"|"microphone", script_id?, speed?, gate: "ir"|"exec"}` |
@@ -512,7 +514,8 @@ PostgreSQL.
 | `CHAT_DEPLOYMENT` | `gpt-5.6-luna` | Picker, splitter, grader, coach, key points |
 | `EMBEDDING_DEPLOYMENT` / `EMBEDDING_DIMENSIONS` | `text-embedding-3-small` / `1536` | |
 | `VOICE_DEPLOYMENT` | from `voice_model` | Realtime voice (verify name at build time) |
-| `TRANSCRIBE_DEPLOYMENT` | from `transcribe_model` | Live + practice transcription (verify at build time) |
+| `TRANSCRIBE_DEPLOYMENT` | from `transcribe_model` | REST transcription for `POST /api/practice/transcribe` (`gpt-transcribe`) |
+| `REALTIME_TRANSCRIBE_DEPLOYMENT` | from `realtime_transcribe_model` | Realtime-only transcription for live mode (M5) |
 | `GPT_LIVE_DEPLOYMENT` | `gpt-live-1` or empty | Set only when `enable_gpt_live = true` |
 | `VOICE_PROVIDER` | `realtime` | `realtime` \| `gpt-live` |
 | `SPEECH_DIARIZATION_ENABLED` / `SPEECH_RESOURCE_ID` | `false` / resource ID | Optional diarization (§3.11) |
@@ -557,7 +560,7 @@ variable and output names listed here, so keep them.
 | Resource group | One per deployment |
 | **Foundry resource** | `azurerm_cognitive_account`: kind `AIServices`, SKU `S0`, `project_management_enabled = true`, `custom_subdomain_name`, system-assigned identity, `public_network_access_enabled = false`, `local_auth_enabled = false`, network ACL default `Deny` |
 | **Foundry project** | `azurerm_cognitive_account_project` under the Foundry resource (display name "Podium earnings Q&A"). **No hub**, no azurerm Foundry hub/project resources, no `Microsoft.MachineLearningServices/*` |
-| Model deployments | `azurerm_cognitive_deployment` on the Foundry resource, created **sequentially** (`depends_on` chain — the service rejects concurrent deployment writes): chat `gpt-5.6-luna` (`2026-07-09`); embeddings `text-embedding-3-small` (`1`); realtime voice (`voice_model`; verify current gpt-realtime name/version at build time); transcription (`transcribe_model`; verify at build time); optional `gpt-live-1` (`2026-09-10`) when `enable_gpt_live = true`. Name, version, SKU (default `GlobalStandard`) and capacity are variables |
+| Model deployments | `azurerm_cognitive_deployment` on the Foundry resource, created **sequentially** (`depends_on` chain — the service rejects concurrent deployment writes): chat `gpt-5.6-luna` (`2026-07-09`); embeddings `text-embedding-3-small` (`1`); realtime voice (`voice_model`; verify current gpt-realtime name/version at build time); REST transcription (`transcribe_model`, `gpt-transcribe` `2026-07-28`: it must support `/audio/transcriptions`; `gpt-realtime-whisper` does not); realtime-only transcription for live mode (`realtime_transcribe_model`, default `gpt-realtime-whisper` `2026-05-06`); optional `gpt-live-1` (`2026-09-10`) when `enable_gpt_live = true`. Name, version, SKU (default `GlobalStandard`) and capacity are variables |
 | Azure AI Search | Basic or Standard (`search_sku`), semantic ranker enabled, `public_network_access_enabled = false`, `local_authentication_enabled = false` (Entra only), system-assigned identity. No indexers, no shared private links needed (the app pushes documents and vectors) |
 | PostgreSQL Flexible Server | `postgres_version` (default `16`), `postgres_sku`; **Entra-only auth** (`active_directory_auth_enabled = true`, `password_auth_enabled = false`); `public_network_access_enabled = false` + private endpoint (`postgresqlServer`); server parameter `azure.extensions` allow-list includes `VECTOR`; database `podium`; the **app's system-assigned identity is an Entra administrator** (`principal_type = ServicePrincipal`, name = app name) so the app creates its own schema |
 | App Service | Linux plan (`app_service_sku`, default `B1`), Python `python_version` (3.12), startup `uvicorn app.main:app --host 0.0.0.0 --port 8000`, HTTPS only, **WebSockets on**, always-on **off** (B1; see decisions inbox `infra-b1-governance`), FTP/basic-auth publishing off, **system-assigned identity**, regional VNet integration, `vnet_route_all_enabled = var.route_all_outbound_through_vnet`, **Easy Auth** (auth v2) with Entra ID using `entra_auth_client_id` (require authentication, redirect to login; no client secret in Terraform — see 9.6), optional inbound IP allow-list from `allowed_ip_cidrs`, all §8 env vars set |
@@ -604,7 +607,8 @@ enabled). **Deployer:** `Foundry User` on the project; `Key Vault Administrator`
 | `chat_model` | `{ name = "gpt-5.6-luna", version = "2026-07-09", sku = "GlobalStandard", capacity = 50 }` | |
 | `embedding_model` | `{ name = "text-embedding-3-small", version = "1", sku = "GlobalStandard", capacity = 50, dimensions = 1536 }` | |
 | `voice_model` | `{ name = "<verify gpt-realtime name>", version = "<verify>", sku = "GlobalStandard", capacity = 1 }` | Verify at build time |
-| `transcribe_model` | `{ name = "<verify transcription model>", version = "<verify>", sku = "GlobalStandard", capacity = 1 }` | Verify at build time |
+| `transcribe_model` | `{ name = "<verify transcription model>", version = "<verify>", sku = "GlobalStandard", capacity = 10 }` | REST (Audio API) model, for example `gpt-transcribe` `2026-07-28`; verify at build time. GlobalStandard quota for `gpt-transcribe` is 10 (so capacity 1 rate-limits and 50 fails with `InsufficientQuota`) |
+| `realtime_transcribe_model` | `{ name = "gpt-realtime-whisper", version = "2026-05-06", sku = "GlobalStandard", capacity = 1 }` | Realtime-only transcription for live mode (M5); not usable for the REST endpoint |
 | `enable_gpt_live` | `false` | Deploys `gpt-live-1` (`2026-09-10`) |
 | `enable_speech_diarization` | `false` | |
 

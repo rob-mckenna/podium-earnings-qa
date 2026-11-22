@@ -228,6 +228,7 @@ resource "azurerm_private_endpoint" "foundry" {
     azurerm_cognitive_deployment.chat,
     azurerm_cognitive_deployment.embedding,
     azurerm_cognitive_deployment.voice,
+    azurerm_cognitive_deployment.realtime_transcribe,
     azurerm_cognitive_deployment.transcribe,
     azurerm_cognitive_deployment.gpt_live,
     azurerm_private_dns_zone_virtual_network_link.this,

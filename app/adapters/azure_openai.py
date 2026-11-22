@@ -12,7 +12,9 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
-from app.adapters.azure_common import call, openai_client
+from opentelemetry import trace
+
+from app.adapters.azure_common import call, openai_audio_client, openai_client
 from app.config import Settings
 from app.models import Candidate, PickResult, SubQuestion
 from app.retrieval.schemas import (
@@ -106,6 +108,20 @@ def locate_parts(text: str, quotes: Sequence[str]) -> dict[str, Any]:
     return {"parts": parts}
 
 
+def _record_usage(resp: Any, finish_reason: Any) -> None:
+    """Counts only (never content) on the call span, so truncation by the reasoning budget is monitorable."""
+    span = trace.get_current_span()
+    if finish_reason is not None:
+        span.set_attribute("podium.finish_reason", str(finish_reason))
+    usage = getattr(resp, "usage", None)
+    completion = getattr(usage, "completion_tokens", None)
+    reasoning = getattr(getattr(usage, "completion_tokens_details", None), "reasoning_tokens", None)
+    if isinstance(completion, int):
+        span.set_attribute("podium.completion_tokens", completion)
+    if isinstance(reasoning, int):
+        span.set_attribute("podium.reasoning_tokens", reasoning)
+
+
 class _OpenAIBase:
     def __init__(self, settings: Settings, client: Any | None = None) -> None:
         self._settings = settings
@@ -127,7 +143,11 @@ class _OpenAIBase:
                 max_completion_tokens=MAX_COMPLETION_TOKENS,
                 timeout=timeout_s,
             )
-            return resp.choices[0].message.content or ""
+            choice = resp.choices[0]
+            _record_usage(resp, getattr(choice, "finish_reason", None))
+            if getattr(choice, "finish_reason", None) == "length":
+                return ""  # reasoning tokens used the whole budget; the truncated JSON is not usable
+            return choice.message.content or ""
 
         return call(f"openai.chat.{name}", op)
 
@@ -204,6 +224,11 @@ class AzureSplitter(_OpenAIBase):
 
 
 class AzureTranscriber(_OpenAIBase):
+    def _get_client(self) -> Any:
+        if self._client is None:
+            self._client = openai_audio_client(self._settings)
+        return self._client
+
     def transcribe(self, audio: bytes, content_type: str, hint_text: str | None = None) -> str:
         if hint_text is not None:
             return hint_text
