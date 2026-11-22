@@ -281,7 +281,15 @@ cite block IDs/pages.
 4. If `gpt-live-1` is deployed: switch provider to **gpt-live** and repeat. Interrupt the analyst mid-question —
    full duplex means it listens while speaking. Transcripts stream; turn ends are inferred by the app.
 
-**Backend API (available now; the Rehearsal page and microphone capture arrive with the M5 UI phase).**
+**Rehearsal page (`/static/rehearsal.html`).** Pick a persona (`GET /api/rehearsal/personas`), sections and
+provider, then start. Answer by typing (Ctrl+Enter) or with the microphone (**Use microphone**; **Push to talk** or
+**Mute**; **Release microphone** frees it). Analyst audio plays when the server sends it; in mock mode tick *Speak
+analyst text aloud* for the browser voice. The transcript labels the analyst **AI analyst (simulated)** and the coach
+**AI coaching**; the side panel shows the approved bullets and figures from the server. A dropped socket is retried
+three times (1 s, 2 s, 4 s); the server discards a session when its socket closes, so this usually ends in *start a
+new rehearsal*. The 30-minute limit and a 409 provider error show a clear message.
+
+**Backend API.**
 `POST /api/rehearsal/sessions` with `{"persona_id": "AN-1", "sections": ["Enterprise"], "provider": "realtime"}`
 returns `{session_id, persona, provider, ws_url, max_minutes}`; `provider` defaults to `VOICE_PROVIDER`. A provider
 that is unknown or not deployed returns `409` with the reason (no silent fallback). Then open the WebSocket

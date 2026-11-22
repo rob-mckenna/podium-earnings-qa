@@ -18,7 +18,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from app.auth import Principal, require_roles
 from app.models import VoiceConfig, VoiceEvent
-from app.rehearsal.personas import load_persona, public_persona
+from app.rehearsal.personas import load_persona, load_personas, public_persona
 from app.rehearsal.prompts import AI_ANALYST_LABEL, AI_COACH_LABEL, build_instructions, question_bank
 from app.rehearsal.session import (
     RehearsalSession,
@@ -43,6 +43,16 @@ class CreateSession(BaseModel):
     persona_id: str
     sections: list[str] = []
     provider: str | None = None
+
+
+@router.get("/api/rehearsal/personas")
+async def list_personas(request: Request, _: Principal = Depends(require_roles(*ANY_ROLE))) -> dict[str, Any]:
+    app = request.app
+    rows = await run_in_threadpool(load_personas, app.state.adapters.store, app.state.settings)
+    return {
+        "personas": [public_persona(p) for p in rows],
+        "default_provider": app.state.settings.voice_provider,
+    }
 
 
 @router.post("/api/rehearsal/sessions", status_code=201)

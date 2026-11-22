@@ -228,3 +228,14 @@ def test_no_frame_to_the_browser_contains_internal_text_or_a_token(make_client):
     dump = json.dumps(seen)
     assert internal and not any(t in dump for t in internal)
     assert "Bearer" not in dump
+
+
+def test_list_personas_returns_public_fields_only(make_client):
+    client, _ = make_client()
+    res = client.get("/api/rehearsal/personas")
+    assert res.status_code == 200
+    personas = res.json()["personas"]
+    assert [p["id"] for p in personas][0] == "AN-1"
+    assert {"id", "name", "firm", "focus_sections"} <= set(personas[0])
+    assert "opener" not in personas[0] and "follow_up_probability" not in personas[0]
+    assert res.json()["default_provider"] == "realtime"
