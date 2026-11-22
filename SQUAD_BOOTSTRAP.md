@@ -606,7 +606,7 @@ enabled). **Deployer:** `Foundry User` on the project; `Key Vault Administrator`
 | `enable_key_vault` | `false` | |
 | `chat_model` | `{ name = "gpt-5.6-luna", version = "2026-07-09", sku = "GlobalStandard", capacity = 50 }` | |
 | `embedding_model` | `{ name = "text-embedding-3-small", version = "1", sku = "GlobalStandard", capacity = 50, dimensions = 1536 }` | |
-| `voice_model` | `{ name = "<verify gpt-realtime name>", version = "<verify>", sku = "GlobalStandard", capacity = 50 }` | Verify at build time |
+| `voice_model` | `{ name = "<verify gpt-realtime name>", version = "<verify>", sku = "GlobalStandard", capacity = 1 }` | Verify at build time |
 | `transcribe_model` | `{ name = "<verify transcription model>", version = "<verify>", sku = "GlobalStandard", capacity = 10 }` | REST (Audio API) model, for example `gpt-transcribe` `2026-07-28`; verify at build time. GlobalStandard quota for `gpt-transcribe` is 10 (so capacity 1 rate-limits and 50 fails with `InsufficientQuota`) |
 | `realtime_transcribe_model` | `{ name = "gpt-realtime-whisper", version = "2026-05-06", sku = "GlobalStandard", capacity = 1 }` | Realtime-only transcription for live mode (M5); not usable for the REST endpoint |
 | `enable_gpt_live` | `false` | Deploys `gpt-live-1` (`2026-09-10`) |

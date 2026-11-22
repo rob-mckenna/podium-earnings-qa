@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from app.auth import require_roles
 from app.retrieval.core import RetrievalCore, UnknownRetrieverError
@@ -63,5 +64,8 @@ async def transcribe(request: Request, _principal=Depends(_any_role)) -> dict[st
             raise HTTPException(status_code=413, detail="audio too large")
     if not audio:
         raise HTTPException(status_code=422, detail="empty audio")
-    text = request.app.state.adapters.transcriber.transcribe(audio, content_type)
+    try:
+        text = await run_in_threadpool(request.app.state.adapters.transcriber.transcribe, audio, content_type)
+    except Exception as exc:  # noqa: BLE001 - never expose upstream errors or internals
+        raise HTTPException(status_code=503, detail="transcription is unavailable") from exc
     return {"text": text}

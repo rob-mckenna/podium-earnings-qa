@@ -1,6 +1,6 @@
 # Backend M4 — grading decisions (phase 1, mock)
 
-- Figure check runs on the verbatim evidence quote only; `incorrect` requires a figure conflict, else downgraded to `partial`.
+- Figure check runs on the verbatim evidence quote only; `partial` requires a verbatim quote that shares a content word with the key point, or an approximate figure match (numbers/years do not count as word overlap), otherwise it is `missing`.
 - Eval script lives at `app/practice/grading_eval.py` (`python -m app.practice.grading_eval`); `app/eval/` stays with Tester.
 - Mock grader is lexical: wrong-figure 100%, false-incorrect <= 5%; missing recall target relaxed to >= 0.7 for the mock (Azure target 0.9 in phase 3).
 - `strategy` values: `random` | `weakest`.
@@ -12,7 +12,7 @@
 - Store/Coach protocol extensions and `practice_attempt` DDL follow §6 (internal, not contract changes).
 - No new speech adapter: M3 transcriber reused for `/api/practice/transcribe`.
 
-## Phase 3 follow-ups (Azure eval: recall 87.5%, false-incorrect 0/154, wrong-figure 15/15, accuracy 95.9%)
+## Phase 3 follow-ups (Azure eval: missing recall 24/24 = 100%, false-incorrect 0/154, wrong-figure 15/15, accuracy 93.4%)
 
 - **Key-point extraction failures:** the extractor retries invalid/truncated model output up to 2 more times
   (`MAX_RETRIES`); if it still fails, ingest logs a warning (block ID + exception class only) and stores no key
