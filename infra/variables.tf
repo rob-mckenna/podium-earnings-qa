@@ -111,9 +111,9 @@ variable "entra_auth_client_id" {
 }
 
 variable "app_service_sku" {
-  description = "App Service plan SKU."
+  description = "App Service plan SKU. B1 does not support always_on; the demo subscription governance resets the plan to B1 nightly."
   type        = string
-  default     = "B2"
+  default     = "B1"
 }
 
 variable "python_version" {

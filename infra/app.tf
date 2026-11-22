@@ -79,7 +79,8 @@ resource "azurerm_linux_web_app" "main" {
   }
 
   site_config {
-    always_on              = true
+    # B1 does not support always_on, and subscription governance resets it nightly (first request after idle is slow).
+    always_on              = false
     websockets_enabled     = true
     ftps_state             = "Disabled"
     http2_enabled          = true
