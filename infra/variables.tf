@@ -218,7 +218,7 @@ variable "transcribe_model" {
     name     = "<verify transcription model>"
     version  = "<verify>"
     sku      = "GlobalStandard"
-    capacity = 50
+    capacity = 10
   }
 
   validation {
