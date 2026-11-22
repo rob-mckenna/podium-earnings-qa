@@ -227,7 +227,7 @@ The §9.3 names are fixed. `pip_index_url` is the one additive variable.
 | `route_all_outbound_through_vnet` | `true` | Sets `vnet_route_all_enabled`. Needs an egress path (see [Egress](#egress-and-route-all-oq-07)) |
 | `allowed_ip_cidrs` | `[]` | Optional inbound allow-list for the main site, on top of Entra sign-in. Empty means no IP restriction |
 | `entra_auth_client_id` | — (required) | GUID of the app registration with the app roles `Executive`, `IR` and `Admin` |
-| `app_service_sku` | `B2` | Linux plan |
+| `app_service_sku` | `B1` | Linux plan. B1 has no always-on, so the site is `always_on = false` and the first request after idle is slow. The demo subscription's governance resets the plan to B1 nightly, so Terraform keeps B1 as the desired state |
 | `python_version` | `3.12` | |
 | `search_sku` | `basic` | `basic` or `standard` |
 | `postgres_sku` | `GP_Standard_D2ds_v5` | General Purpose. Burstable (for example `B_Standard_B2s`) is cheaper where available but was not in westus3 (see [PostgreSQL SKU availability](#postgresql-sku-availability)) |
@@ -264,6 +264,23 @@ If you hit the same error:
   right after the server is created, the server was not ready yet. Run `terraform plan -out tfplan` again and
   apply the new saved plan. The expected plan is add-only (the administrator and the resources that depend on
   it); if it destroys or replaces anything, stop and ask the human.
+
+## Nightly governance job (B1, PostgreSQL stop)
+
+The demo subscription runs an automated governance job every night. Observed in the Activity Log: around 05:05 UTC it
+**stops the PostgreSQL server**, and around 05:37 UTC it **resets the App Service plan to B1** (which also turns off
+always-on). Terraform therefore keeps `app_service_sku = "B1"` and `always_on = false` as the desired state, so a plan
+shows no drift. Consequences for the demo:
+
+- The first request after idle is slow (cold start). Open the app a few minutes before you present.
+- PostgreSQL is stopped overnight. Start it before a demo and wait for `Ready`:
+
+  ```bash
+  az postgres flexible-server start -g <resource group> -n <postgres server name>
+  az postgres flexible-server show -g <resource group> -n <postgres server name> --query state -o tsv
+  ```
+
+Do not work around the job. Any SKU change needs a saved plan and human approval (guardrail 15).
 
 ## Bring your own VNet and DNS
 

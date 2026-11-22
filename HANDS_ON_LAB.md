@@ -185,6 +185,10 @@ cd .. && ./scripts/package-app.sh          # (you or the squad) written by the s
 
 On Windows, run it from your bash shell (not WSL bash or PowerShell).
 
+The demo runs on **B1 without always-on** (the first request after idle is slow), and a nightly governance job stops
+PostgreSQL (~05:05 UTC). Before a demo, start it and wait for `Ready`:
+`az postgres flexible-server start -g <resource group> -n <postgres server name>`.
+
 Sign in as **ir-demo** (Admin role) and call the admin API, or use the CLI from inside the VNet. There is no
 Admin page yet: readiness is `GET <app_url>/readyz`, network diagnostics `GET <app_url>/api/diag/network`,
 and ingest and seed are `POST <app_url>/api/admin/ingest` and `POST <app_url>/api/admin/seed` (diag, ingest and
@@ -386,6 +390,7 @@ az ad app delete --id <appId>        # (human) optional
 | Policy denial during apply | Read the policy name in the error; add required `tags` or adjust the matching variable after a decision |
 | Sign-in loop or 401 | Redirect URI missing (Module 1 step 4), ID tokens not enabled, or the user has no app role |
 | Executive sees "Access denied" on Admin/IR pages | Expected — role-based UI; sign in as ir-demo |
+| App is slow on the first request, or readiness is red for PostgreSQL the morning of a demo | The demo runs on **B1 without always-on** (first request after idle is slow), and a nightly governance job stops PostgreSQL (~05:05 UTC). Start it and wait for `Ready`: `az postgres flexible-server start -g <resource group> -n <postgres server name>`, then `az postgres flexible-server show -g <resource group> -n <postgres server name> --query state -o tsv`. Open the app a few minutes before you present |
 | Readiness red for PostgreSQL right after deploy | Entra admin/role propagation: wait 5 minutes, restart the app |
 | Diagnostics shows a public IP for a host | Private DNS zone link missing (BYO VNet): link the zone or fix `existing_private_dns_zone_ids` |
 | Build fails installing packages / sign-in fails with route-all on | No egress path from `snet-app`: see `infra/README.md` egress notes |
