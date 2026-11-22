@@ -514,7 +514,8 @@ PostgreSQL.
 | `CHAT_DEPLOYMENT` | `gpt-5.6-luna` | Picker, splitter, grader, coach, key points |
 | `EMBEDDING_DEPLOYMENT` / `EMBEDDING_DIMENSIONS` | `text-embedding-3-small` / `1536` | |
 | `VOICE_DEPLOYMENT` | from `voice_model` | Realtime voice (verify name at build time) |
-| `TRANSCRIBE_DEPLOYMENT` | from `transcribe_model` | Live + practice transcription (verify at build time) |
+| `TRANSCRIBE_DEPLOYMENT` | from `transcribe_model` | REST transcription for `POST /api/practice/transcribe` (`gpt-transcribe`) |
+| `REALTIME_TRANSCRIBE_DEPLOYMENT` | from `realtime_transcribe_model` | Realtime-only transcription for live mode (M5) |
 | `GPT_LIVE_DEPLOYMENT` | `gpt-live-1` or empty | Set only when `enable_gpt_live = true` |
 | `VOICE_PROVIDER` | `realtime` | `realtime` \| `gpt-live` |
 | `SPEECH_DIARIZATION_ENABLED` / `SPEECH_RESOURCE_ID` | `false` / resource ID | Optional diarization (§3.11) |
@@ -559,7 +560,7 @@ variable and output names listed here, so keep them.
 | Resource group | One per deployment |
 | **Foundry resource** | `azurerm_cognitive_account`: kind `AIServices`, SKU `S0`, `project_management_enabled = true`, `custom_subdomain_name`, system-assigned identity, `public_network_access_enabled = false`, `local_auth_enabled = false`, network ACL default `Deny` |
 | **Foundry project** | `azurerm_cognitive_account_project` under the Foundry resource (display name "Podium earnings Q&A"). **No hub**, no azurerm Foundry hub/project resources, no `Microsoft.MachineLearningServices/*` |
-| Model deployments | `azurerm_cognitive_deployment` on the Foundry resource, created **sequentially** (`depends_on` chain — the service rejects concurrent deployment writes): chat `gpt-5.6-luna` (`2026-07-09`); embeddings `text-embedding-3-small` (`1`); realtime voice (`voice_model`; verify current gpt-realtime name/version at build time); transcription (`transcribe_model`; verify at build time); optional `gpt-live-1` (`2026-09-10`) when `enable_gpt_live = true`. Name, version, SKU (default `GlobalStandard`) and capacity are variables |
+| Model deployments | `azurerm_cognitive_deployment` on the Foundry resource, created **sequentially** (`depends_on` chain — the service rejects concurrent deployment writes): chat `gpt-5.6-luna` (`2026-07-09`); embeddings `text-embedding-3-small` (`1`); realtime voice (`voice_model`; verify current gpt-realtime name/version at build time); REST transcription (`transcribe_model`, `gpt-transcribe` `2026-07-28`: it must support `/audio/transcriptions`; `gpt-realtime-whisper` does not); realtime-only transcription for live mode (`realtime_transcribe_model`, default `gpt-realtime-whisper` `2026-05-06`); optional `gpt-live-1` (`2026-09-10`) when `enable_gpt_live = true`. Name, version, SKU (default `GlobalStandard`) and capacity are variables |
 | Azure AI Search | Basic or Standard (`search_sku`), semantic ranker enabled, `public_network_access_enabled = false`, `local_authentication_enabled = false` (Entra only), system-assigned identity. No indexers, no shared private links needed (the app pushes documents and vectors) |
 | PostgreSQL Flexible Server | `postgres_version` (default `16`), `postgres_sku`; **Entra-only auth** (`active_directory_auth_enabled = true`, `password_auth_enabled = false`); `public_network_access_enabled = false` + private endpoint (`postgresqlServer`); server parameter `azure.extensions` allow-list includes `VECTOR`; database `podium`; the **app's system-assigned identity is an Entra administrator** (`principal_type = ServicePrincipal`, name = app name) so the app creates its own schema |
 | App Service | Linux plan (`app_service_sku`, default `B1`), Python `python_version` (3.12), startup `uvicorn app.main:app --host 0.0.0.0 --port 8000`, HTTPS only, **WebSockets on**, always-on **off** (B1; see decisions inbox `infra-b1-governance`), FTP/basic-auth publishing off, **system-assigned identity**, regional VNet integration, `vnet_route_all_enabled = var.route_all_outbound_through_vnet`, **Easy Auth** (auth v2) with Entra ID using `entra_auth_client_id` (require authentication, redirect to login; no client secret in Terraform — see 9.6), optional inbound IP allow-list from `allowed_ip_cidrs`, all §8 env vars set |
@@ -606,7 +607,8 @@ enabled). **Deployer:** `Foundry User` on the project; `Key Vault Administrator`
 | `chat_model` | `{ name = "gpt-5.6-luna", version = "2026-07-09", sku = "GlobalStandard", capacity = 50 }` | |
 | `embedding_model` | `{ name = "text-embedding-3-small", version = "1", sku = "GlobalStandard", capacity = 50, dimensions = 1536 }` | |
 | `voice_model` | `{ name = "<verify gpt-realtime name>", version = "<verify>", sku = "GlobalStandard", capacity = 1 }` | Verify at build time |
-| `transcribe_model` | `{ name = "<verify transcription model>", version = "<verify>", sku = "GlobalStandard", capacity = 1 }` | Verify at build time |
+| `transcribe_model` | `{ name = "<verify transcription model>", version = "<verify>", sku = "GlobalStandard", capacity = 1 }` | REST (Audio API) model, for example `gpt-transcribe` `2026-07-28`; verify at build time |
+| `realtime_transcribe_model` | `{ name = "gpt-realtime-whisper", version = "2026-05-06", sku = "GlobalStandard", capacity = 1 }` | Realtime-only transcription for live mode (M5); not usable for the REST endpoint |
 | `enable_gpt_live` | `false` | Deploys `gpt-live-1` (`2026-09-10`) |
 | `enable_speech_diarization` | `false` | |
 

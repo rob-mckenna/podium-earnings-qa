@@ -87,7 +87,7 @@ The resource group is `rg-<name_prefix>-<environment>-<suffix>`.
   It also **registers missing resource providers**, because `providers.tf` sets
   `resource_provider_registrations = "none"` and Terraform never registers providers itself. That registration
   is the only Azure change preflight can make. Set `PREFLIGHT_READ_ONLY=1` to skip it. Use the model names and
-  versions it lists for `voice_model` and `transcribe_model`.
+  versions it lists for `voice_model` and `transcribe_model` (a REST model such as `gpt-transcribe`; `realtime_transcribe_model` defaults to `gpt-realtime-whisper`).
 
 ## Deploy
 
@@ -236,7 +236,8 @@ The §9.3 names are fixed. `pip_index_url` is the one additive variable.
 | `chat_model` | `{ name = "gpt-5.6-luna", version = "2026-07-09", sku = "GlobalStandard", capacity = 50 }` | |
 | `embedding_model` | `{ name = "text-embedding-3-small", version = "1", sku = "GlobalStandard", capacity = 50, dimensions = 1536 }` | `dimensions` sets `EMBEDDING_DIMENSIONS` |
 | `voice_model` | `{ name = "<verify gpt-realtime name>", version = "<verify>", … }` | Validation fails until you set real values from preflight |
-| `transcribe_model` | `{ name = "<verify transcription model>", version = "<verify>", … }` | Validation fails until you set real values from preflight |
+| `transcribe_model` | `{ name = "<verify transcription model>", version = "<verify>", … }` | REST (Audio API) transcription, for example `gpt-transcribe` `2026-07-28`; sets `TRANSCRIBE_DEPLOYMENT`. Must support `/audio/transcriptions` (`gpt-realtime-whisper` does not). Validation fails until you set real values from preflight |
+| `realtime_transcribe_model` | `{ name = "gpt-realtime-whisper", version = "2026-05-06", sku = "GlobalStandard", capacity = 1 }` | Realtime-only transcription for live mode (M5); sets `REALTIME_TRANSCRIBE_DEPLOYMENT`. Existing deployments keep their state through a `moved` block |
 | `enable_gpt_live` | `false` | Deploys `gpt-live-1` (`2026-09-10`) and sets `GPT_LIVE_DEPLOYMENT` |
 | `enable_speech_diarization` | `false` | Sets `SPEECH_DIARIZATION_ENABLED` and `SPEECH_RESOURCE_ID` (the Foundry resource) |
 | **`pip_index_url`** | — (**required**) | Not in §9.3. Sets the `PIP_INDEX_URL` app setting (§8) used by the build-time `pip install`. Must be the `<approved-python-index-url>` as an `https://` URL **with no embedded credentials** (`user:pass@` or `token@` is rejected). Credentials would end up in app settings and Terraform state. There is no default, because an empty value would let the build fall back to public PyPI (guardrail 12) |

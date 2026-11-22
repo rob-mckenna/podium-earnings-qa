@@ -114,7 +114,7 @@ podium-az() {   # usage: podium-az [--login]
    cd infra && cp terraform.tfvars.example terraform.tfvars
    ```
    Set `subscription_id`, `entra_auth_client_id`, required `tags`; keep `name_prefix = "podium"`. Set
-   `voice_model` / `transcribe_model` to names and versions preflight listed. Optional: `enable_gpt_live = true`
+   `voice_model` / `transcribe_model` to names and versions preflight listed (`transcribe_model` must be a REST transcription model such as `gpt-transcribe`; `gpt-realtime-whisper` is realtime-only and is the `realtime_transcribe_model` default for live mode). Optional: `enable_gpt_live = true`
    (region must offer `gpt-live-1`), `allowed_ip_cidrs`. If your subnet has no egress path, discuss
    `route_all_outbound_through_vnet` with the squad first (see `infra/README.md`).
 3. **(you or the squad) Deploy:**

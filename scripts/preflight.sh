@@ -13,7 +13,7 @@
 #
 # Optional environment overrides (defaults are the kit placeholders / defaults):
 #   APPROVED_NPM_REGISTRY, APPROVED_COPILOT_CLI_VERSION, APPROVED_SQUAD_CLI_VERSION
-#   CHAT_MODEL, EMBEDDING_MODEL, VOICE_MODEL, TRANSCRIBE_MODEL, GPT_LIVE_MODEL
+#   CHAT_MODEL, EMBEDDING_MODEL, VOICE_MODEL, TRANSCRIBE_MODEL, REALTIME_TRANSCRIBE_MODEL, GPT_LIVE_MODEL
 #
 # On Windows, run it from a bash shell on Windows: Git Bash or MSYS2 (MINGW64/UCRT64), not WSL bash,
 # so it uses the same az login, Terraform and Python.
@@ -39,7 +39,8 @@ APPROVED_SQUAD_CLI_VERSION="${APPROVED_SQUAD_CLI_VERSION:-<approved-squad-cli-ve
 CHAT_MODEL="${CHAT_MODEL:-gpt-5.6-luna}"
 EMBEDDING_MODEL="${EMBEDDING_MODEL:-text-embedding-3-small}"
 VOICE_MODEL="${VOICE_MODEL:-realtime}"          # substring match; set the exact name once verified
-TRANSCRIBE_MODEL="${TRANSCRIBE_MODEL:-transcribe}"  # substring match; set the exact name once verified
+TRANSCRIBE_MODEL="${TRANSCRIBE_MODEL:-gpt-transcribe}"  # REST /audio/transcriptions model (not gpt-realtime-whisper)
+REALTIME_TRANSCRIBE_MODEL="${REALTIME_TRANSCRIBE_MODEL:-gpt-realtime-whisper}"
 GPT_LIVE_MODEL="${GPT_LIVE_MODEL:-gpt-live-1}"
 
 FAILS=0
@@ -151,7 +152,7 @@ MODELS="$(az cognitiveservices model list --location "$REGION" \
 if [ -z "$MODELS" ]; then
   warn "could not list models; check in the Foundry portal"
 else
-  for m in "chat:$CHAT_MODEL:exact" "embedding:$EMBEDDING_MODEL:exact" "voice:$VOICE_MODEL:sub" "transcribe:$TRANSCRIBE_MODEL:sub" "gpt-live (optional):$GPT_LIVE_MODEL:exact"; do
+  for m in "chat:$CHAT_MODEL:exact" "embedding:$EMBEDDING_MODEL:exact" "voice:$VOICE_MODEL:sub" "transcribe:$TRANSCRIBE_MODEL:exact" "realtime-transcribe:$REALTIME_TRANSCRIBE_MODEL:exact" "gpt-live (optional):$GPT_LIVE_MODEL:exact"; do
     role="${m%%:*}"; rest="${m#*:}"; name="${rest%:*}"; mode="${rest##*:}"
     if [ "$mode" = "exact" ]; then hits="$(echo "$MODELS" | awk -F'\t' -v n="$name" '$1==n')";
     else hits="$(echo "$MODELS" | awk -F'\t' -v n="$name" 'index($1,n)>0')"; fi

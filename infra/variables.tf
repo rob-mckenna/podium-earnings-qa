@@ -207,7 +207,7 @@ variable "voice_model" {
 }
 
 variable "transcribe_model" {
-  description = "Transcription model deployment. Replace the placeholders with the name/version scripts/preflight.sh lists for your region."
+  description = "REST (Audio API) transcription model deployment, for example gpt-transcribe. Must support /audio/transcriptions; gpt-realtime-whisper does not. Replace the placeholders with the name/version scripts/preflight.sh lists for your region."
   type = object({
     name     = string
     version  = string
@@ -224,6 +224,23 @@ variable "transcribe_model" {
   validation {
     condition     = !can(regex("[<>]", var.transcribe_model.name)) && !can(regex("[<>]", var.transcribe_model.version))
     error_message = "transcribe_model still holds the <verify ...> placeholders. Set the real model name and version in terraform.tfvars (see scripts/preflight.sh output)."
+  }
+}
+
+# Not in the original SQUAD_BOOTSTRAP.md 9.3: live mode (M5) streams audio through the Realtime API, which needs a realtime-only transcription model.
+variable "realtime_transcribe_model" {
+  description = "Realtime-only transcription deployment (REALTIME_TRANSCRIBE_DEPLOYMENT) for live mode. Not usable for the REST transcribe endpoint."
+  type = object({
+    name     = string
+    version  = string
+    sku      = string
+    capacity = number
+  })
+  default = {
+    name     = "gpt-realtime-whisper"
+    version  = "2026-05-06"
+    sku      = "GlobalStandard"
+    capacity = 1
   }
 }
 

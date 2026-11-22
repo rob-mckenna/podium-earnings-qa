@@ -89,6 +89,30 @@ resource "azurerm_cognitive_deployment" "voice" {
   depends_on = [azurerm_cognitive_deployment.embedding]
 }
 
+# Realtime transcription (gpt-realtime-whisper is realtime-only: no /audio/transcriptions). Kept for live mode (M5).
+# Formerly address "transcribe". Existing state needs a one-time local rename (no Azure change):
+#   terraform state mv azurerm_cognitive_deployment.transcribe azurerm_cognitive_deployment.realtime_transcribe
+# (a moved block is not possible because "transcribe" now exists again for the REST model).
+
+resource "azurerm_cognitive_deployment" "realtime_transcribe" {
+  name                 = local.realtime_transcribe_deployment
+  cognitive_account_id = azurerm_cognitive_account.foundry.id
+
+  model {
+    format  = "OpenAI"
+    name    = var.realtime_transcribe_model.name
+    version = var.realtime_transcribe_model.version
+  }
+
+  sku {
+    name     = var.realtime_transcribe_model.sku
+    capacity = var.realtime_transcribe_model.capacity
+  }
+
+  depends_on = [azurerm_cognitive_deployment.voice]
+}
+
+# REST (Audio API) transcription used by POST /api/practice/transcribe.
 resource "azurerm_cognitive_deployment" "transcribe" {
   name                 = local.transcribe_deployment
   cognitive_account_id = azurerm_cognitive_account.foundry.id
@@ -104,7 +128,7 @@ resource "azurerm_cognitive_deployment" "transcribe" {
     capacity = var.transcribe_model.capacity
   }
 
-  depends_on = [azurerm_cognitive_deployment.voice]
+  depends_on = [azurerm_cognitive_deployment.realtime_transcribe]
 }
 
 resource "azurerm_cognitive_deployment" "gpt_live" {

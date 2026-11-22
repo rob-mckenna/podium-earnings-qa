@@ -29,6 +29,10 @@ transcribe_model = {
   capacity = 1
 }
 
+# Realtime-only transcription for live mode (M5); this is the default. transcribe_model above must be REST-capable
+# (for example gpt-transcribe), not gpt-realtime-whisper.
+# realtime_transcribe_model = { name = "gpt-realtime-whisper", version = "2026-05-06", sku = "GlobalStandard", capacity = 1 }
+
 # Required. Approved Python index for the build-time pip install (sets PIP_INDEX_URL; guardrail 12).
 # Replace the placeholder with <approved-python-index-url>: an https:// URL with no user:pass@ or token@.
 # Never put feed credentials in this URL (they would land in app settings and Terraform state).
