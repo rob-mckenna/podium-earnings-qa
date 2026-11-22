@@ -45,12 +45,32 @@ class RehearsalSession:
     sections: list[str]
     created: float = field(default_factory=time.monotonic)
     connected: bool = False
+    recorder: TurnRecorder = field(default_factory=lambda: TurnRecorder())
+    tools: Any = None
+    started: float | None = None  # first connection; the 30-minute cap counts from here, across resumes
+    detached_at: float | None = None  # set while the browser is away and the session can be resumed
+    ended: bool = False
+
+    def resumable(self, grace_s: float) -> bool:
+        return not self.ended and (self.detached_at is None or time.monotonic() - self.detached_at < grace_s)
+
+    def remaining_s(self, max_s: float) -> float:
+        return max_s if self.started is None else max_s - (time.monotonic() - self.started)
 
 
-def prune(registry: dict[str, RehearsalSession]) -> None:
-    cutoff = time.monotonic() - SESSION_TTL_S
-    for sid in [s for s, r in registry.items() if r.created < cutoff and not r.connected]:
-        del registry[sid]
+def expired(registry: dict[str, RehearsalSession], grace_s: float) -> list[RehearsalSession]:
+    """Remove and return sessions nobody can resume any more (never attached, or detached past the grace)."""
+    now = time.monotonic()
+    out = []
+    for sid, r in list(registry.items()):
+        if r.connected:
+            continue
+        stale = (
+            now - r.detached_at >= grace_s if r.detached_at is not None else now - r.created >= SESSION_TTL_S
+        )
+        if stale:
+            out.append(registry.pop(sid))
+    return out
 
 
 class TurnRecorder:
@@ -60,6 +80,7 @@ class TurnRecorder:
         self.turns: list[dict[str, Any]] = []
         self._analyst: dict[str, Any] | None = None
         self._executive: dict[str, Any] | None = None
+        self._taken = 0
 
     def _add(
         self, role: str, text: str, block_id: str | None = None, scorecard: Any = None
@@ -114,6 +135,16 @@ class TurnRecorder:
         self._flush_analyst()
         self._flush_executive()
         return self.turns
+
+    def take(self) -> list[dict[str, Any]]:
+        """Turns completed since the last call, for incremental persistence."""
+        new = self.turns[self._taken :]
+        self._taken = len(self.turns)
+        return new
+
+    def history(self, limit: int = 10) -> list[dict[str, Any]]:
+        spoken = [t for t in self.turns if t["role"] in ("analyst", "executive") and t["text"]]
+        return [{"role": t["role"], "text": t["text"], "block_id": t["block_id"]} for t in spoken[-limit:]]
 
 
 def coach_line(card: dict[str, Any]) -> str:

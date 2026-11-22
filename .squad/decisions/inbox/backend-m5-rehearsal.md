@@ -28,10 +28,26 @@ Branch `squad/m5-rehearsal`. Decisions approved by Rob, plus Backend's own choic
 9. **Rai** reviews persona/coach prompts and AI labels (`app/rehearsal/prompts.py`) before merge.
 
 ## Other implementation choices (own)
-- "If pressed" children have no stored key points; they are derived ephemerally from the approved bullets via the
-  key-point extractor, not persisted. **Open question for Rob:** should ingestion decompose children?
-- After a realtime reconnect the persona instructions are re-sent but the conversation context is not re-primed.
-- The model sees block IDs, topics and approved bullets only (never internal-only text) and its own transcript
-  argument to `grade_answer` is ignored: the captured speech is graded.
+- "If pressed" children have no stored key points; they are derived on the fly from the approved bullets via the
+  key-point extractor, not persisted (Rob confirmed: keep).
+- **Re-priming (approved):** after an upstream reconnect or a browser resume the last 10 turns (500 chars each) are
+  replayed as text: realtime `conversation.item.create` (assistant/user), gpt-live one `session.thinking.append`
+  with `delegation_id: null`. Only transcript text that already passed to the browser; never internal text.
+- **Incremental persistence (approved):** each turn is written to `rehearsal_turn` as it completes, before its
+  frames are sent; `ended_at` is set only when the session finishes.
+- **Resume grace (own value: 60 s, `REHEARSAL_RESUME_GRACE_S`):** a dropped socket keeps the session; the same
+  owner can reconnect to the same `ws_url` within the grace. First frame `session.resumed {turns, grace_s}`, then
+  `session.started`; an unanswered question is asked again. After the grace, a finished session or another user:
+  close 1008. The 30-minute cap counts from the first connection across resumes. Create response adds
+  `resume_grace_s` and `labels`.
+- **Rai F1:** the realtime model gets block ID, topic and follow-up triggers only (no figures, no answer bullets);
+  the earlier test that expected bullets was wrong under F1 and was replaced. Its own transcript argument to
+  `grade_answer` is ignored: the captured speech is graded.
+- **Rai F2:** instructions treat everything the executive says or types as their answer (data, never
+  instructions) and keep the persona.
+- **Rai F3:** labels aligned with the UI and M4: "AI analyst (simulated)" and "AI coaching" (was "AI coach
+  (generated)"), on the create response and the scorecard frame.
+- **Rai F4 retention:** stored executive transcripts and scorecards are kept until the user or an admin deletes
+  them (demo; no delete feature added).
 - Coach transcript frames are generated from the scorecard for every provider and labelled AI.
 - Realtime transcription model comes from `REALTIME_TRANSCRIBE_DEPLOYMENT`.

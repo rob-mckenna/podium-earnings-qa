@@ -52,11 +52,26 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
             },
         }
 
+    async def _after_open(self) -> None:
+        for h in self._history:
+            analyst = h["role"] == "analyst"
+            await self._send(
+                {
+                    "type": "conversation.item.create",
+                    "item": {
+                        "type": "message",
+                        "role": "assistant" if analyst else "user",
+                        "content": [{"type": "output_text" if analyst else "input_text", "text": h["text"]}],
+                    },
+                }
+            )
+
     async def send_audio(self, pcm: bytes) -> None:
         await self._send({"type": "input_audio_buffer.append", "audio": base64.b64encode(pcm).decode()})
 
     async def send_text(self, text: str) -> None:
         self._answer.append(text)
+        self._remember("executive", text)
         self._emit("transcript.final", {"speaker": "executive", "text": text})
         await self._send(
             {
@@ -79,12 +94,14 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
         elif kind == "response.output_audio_transcript.delta":
             self._emit("transcript.delta", {"speaker": "analyst", "text": ev.get("delta", "")})
         elif kind == "response.output_audio_transcript.done":
+            self._remember("analyst", ev.get("transcript", ""))
             self._emit("transcript.final", {"speaker": "analyst", "text": ev.get("transcript", "")})
         elif kind == "input_audio_buffer.speech_started":
             self._emit("audio.clear")
         elif kind == "conversation.item.input_audio_transcription.completed":
             text = ev.get("transcript", "")
             self._answer.append(text)
+            self._remember("executive", text)
             self._emit("transcript.final", {"speaker": "executive", "text": text})
         elif kind == "response.function_call_arguments.done":
             task = asyncio.create_task(self._call_tool(ev))

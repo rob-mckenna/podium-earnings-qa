@@ -156,6 +156,13 @@ class GptLiveVoiceSession(UpstreamVoiceSession):
             tasks.append(self._silence_loop())
         return tasks
 
+    async def _after_open(self) -> None:
+        if self._history:
+            lines = [
+                f"{'Analyst' if h['role'] == 'analyst' else 'Executive'}: {h['text']}" for h in self._history
+            ]
+            await self._append("thinking", None, "Earlier in this call (context only):\n" + "\n".join(lines))
+
     async def send_audio(self, pcm: bytes) -> None:
         self._last_audio = time.monotonic()
         await self._send({"type": "session.input_audio.append", "audio": base64.b64encode(pcm).decode()})
@@ -230,6 +237,7 @@ class GptLiveVoiceSession(UpstreamVoiceSession):
                 )
 
     async def _analyst_turn(self, text: str) -> None:
+        self._remember("analyst", text)
         self._emit("transcript.final", {"speaker": "analyst", "text": text})
         result = await asyncio.to_thread(self._tools.doc_search, text)
         for e in result.events:
@@ -248,6 +256,7 @@ class GptLiveVoiceSession(UpstreamVoiceSession):
         await self._append("thinking", None, note)
 
     async def _executive_turn(self, end: TurnEnd) -> None:
+        self._remember("executive", end.text)
         self._emit("transcript.final", {"speaker": "executive", "text": end.text})
         awaiting, self._awaiting = self._awaiting, None
         if awaiting is None:

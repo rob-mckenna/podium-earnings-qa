@@ -19,7 +19,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
     {
         "type": "function",
         "name": "doc_search",
-        "description": "Look up the approved material for the question you just asked. Returns block IDs.",
+        "description": (
+            "Find the block ID for the question you just asked. "
+            "Returns block IDs, topics and follow-up triggers only."
+        ),
         "parameters": {
             "type": "object",
             "properties": {"query": {"type": "string", "description": "The question text."}},
@@ -61,6 +64,11 @@ class RehearsalTools:
         self.current_block: str | None = None
         self._derived: dict[str, list[KeyPoint]] = {}
 
+    def _follow_ups(self, block_id: str) -> list[dict[str, str]]:
+        """Triggers of the block's "if pressed" children: question text for the analyst, never answers."""
+        children = [c for c in self._a.store.list_blocks(kind="if_pressed") if c.get("parent_id") == block_id]
+        return [{"block_id": c["id"], "trigger": c["trigger"]} for c in children if c.get("trigger")]
+
     def doc_search(self, query: str) -> ToolResult:
         result = self._core.ask(query, self.current_block, mode="rehearsal", session_id=self._session_id)
         matches: list[dict[str, Any]] = []
@@ -74,9 +82,7 @@ class RehearsalTools:
                 {
                     "block_id": m["block_id"],
                     "topic": m["topic"],
-                    "bullets": list(m["approved_answer"]),
-                    "if_pressed": list(m["if_pressed"]),
-                    "pages": list(m["pages"]),
+                    "if_pressed": self._follow_ups(m["block_id"]),
                 }
             )
         if not matches:

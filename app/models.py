@@ -84,3 +84,6 @@ class VoiceConfig:
     provider: str = "realtime"
     bank: list[dict[str, Any]] = field(default_factory=list)
     rng: Any = None
+    history: list[dict[str, Any]] = field(
+        default_factory=list
+    )  # recent {role, text, block_id} turns to re-prime

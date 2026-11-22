@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     # are split between this and https://ai.azure.com/.default (see the M5 decision note).
     voice_token_scope: str = "https://cognitiveservices.azure.com/.default"
     rehearsal_max_session_s: float = 1800.0
+    rehearsal_resume_grace_s: float = 60.0
     speech_diarization_enabled: bool = False
     speech_resource_id: str = ""
 

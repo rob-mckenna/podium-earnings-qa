@@ -51,7 +51,37 @@ class MockVoiceSession:
 
     async def start(self, persona_id: str | None = None) -> None:
         self._q.put_nowait(VoiceEvent("session.started", {"provider": "mock"}))
+        history = self._cfg.history
+        self._asked = {h["block_id"] for h in history if h.get("role") == "analyst" and h.get("block_id")}
+        last = history[-1] if history else None
+        if last and last.get("role") == "analyst" and last.get("block_id"):
+            current = self._find(last["block_id"])
+            if current is not None:  # resumed with a question still unanswered: ask it again
+                self._first = False
+                self._current = current
+                self._q.put_nowait(
+                    VoiceEvent("transcript.final", {"speaker": "analyst", "text": last["text"]})
+                )
+                for e in self._tools.select(current["block_id"]).events:
+                    self._q.put_nowait(e)
+                return
+        self._first = not history
         self._ask_next(False)
+
+    def _find(self, block_id: str) -> dict[str, Any] | None:
+        for q in self._cfg.bank:
+            if q["block_id"] == block_id:
+                return {**q, "follow_up": False}
+            for c in q["if_pressed"]:
+                if c["block_id"] == block_id:
+                    return {
+                        "block_id": block_id,
+                        "question": c["trigger"],
+                        "section": q["section"],
+                        "if_pressed": [],
+                        "follow_up": True,
+                    }
+        return None
 
     def _ask_next(self, was_follow_up: bool) -> None:
         nxt = pick_next(

@@ -8,6 +8,7 @@ import binascii
 import contextlib
 import json
 import random
+import time
 import uuid
 from typing import Any
 
@@ -24,9 +25,9 @@ from app.rehearsal.session import (
     RehearsalSession,
     TurnRecorder,
     coach_line,
+    expired,
     now_iso,
     provider_error,
-    prune,
 )
 from app.rehearsal.tools import RehearsalTools
 from app.retrieval.core import RetrievalCore
@@ -73,7 +74,8 @@ async def create_session(
     if problem:
         raise HTTPException(status_code=409, detail=problem)
     registry: dict[str, RehearsalSession] = app.state.rehearsals
-    prune(registry)
+    for old in expired(registry, settings.rehearsal_resume_grace_s):
+        await _end(store, old)
     sid = uuid.uuid4().hex
     registry[sid] = RehearsalSession(sid, principal.oid, persona, provider, sections)
     await run_in_threadpool(
@@ -95,6 +97,8 @@ async def create_session(
         "ws_url": f"/ws/rehearsal/{sid}",
         "max_minutes": round(settings.rehearsal_max_session_s / 60, 2),
         "ai_generated": True,
+        "labels": {"analyst": AI_ANALYST_LABEL, "coach": AI_COACH_LABEL},
+        "resume_grace_s": settings.rehearsal_resume_grace_s,
     }
 
 
@@ -125,7 +129,7 @@ def to_frames(ev: VoiceEvent, rec: TurnRecorder) -> list[dict[str, Any]]:
     if ev.type == "scorecard":
         line = coach_line(d)
         rec.scorecard(d, line)
-        return [{"type": "scorecard", **d}, _transcript("coach", line, True)]
+        return [{"type": "scorecard", **d, "label": AI_COACH_LABEL}, _transcript("coach", line, True)]
     if ev.type == "status":
         return [{"type": "status", **d}]
     if ev.type == "error":
@@ -173,55 +177,88 @@ async def rehearsal_ws(
     if rs is None or rs.user_oid != principal.oid or rs.connected:
         await ws.close(code=1008)
         return
+    if not rs.resumable(settings.rehearsal_resume_grace_s):
+        app.state.rehearsals.pop(session_id, None)
+        await _end(adapters.store, rs)
+        await ws.close(code=1008)
+        return
     rs.connected = True
     await ws.accept()
-    rec = TurnRecorder()
+    rec = rs.recorder
+    resumed = rs.started is not None
+    if not resumed:
+        rs.started = time.monotonic()
+    remaining = rs.remaining_s(settings.rehearsal_max_session_s)
+    rs.detached_at = None
     reason = "disconnected"
     session = None
     try:
-        tools = RehearsalTools(RetrievalCore(adapters, settings), adapters, session_id)
-        bank = await run_in_threadpool(question_bank, adapters.store, rs.sections)
-        config = VoiceConfig(
-            persona=rs.persona,
-            instructions=build_instructions(rs.persona, bank, rs.provider),
-            tools=tools,
-            provider=rs.provider,
-            bank=bank,
-            rng=getattr(app.state, "rehearsal_rng", None) or random.Random(),
-        )
-        session = adapters.voice.open_session(config)
-        if hasattr(session, "_max_s"):
-            session._max_s = settings.rehearsal_max_session_s
-        try:
-            await session.start(rs.persona["id"])
-        except RuntimeError:
-            with contextlib.suppress(Exception):
-                await ws.send_json({"type": "error", "code": "voice_unavailable"})
-            reason = "voice_unavailable"
-            session = None
-        if session is not None:
-            reason = await _run(ws, session, rec, settings.rehearsal_max_session_s)
+        if resumed:
+            await ws.send_json(
+                {
+                    "type": "session.resumed",
+                    "turns": [
+                        {k: t.get(k) for k in ("idx", "role", "text", "block_id", "scorecard")}
+                        for t in rec.turns
+                    ],
+                    "grace_s": settings.rehearsal_resume_grace_s,
+                }
+            )
+        if remaining <= 0:
+            reason = "max_duration"
+        else:
+            tools = RehearsalTools(RetrievalCore(adapters, settings), adapters, session_id)
+            bank = await run_in_threadpool(question_bank, adapters.store, rs.sections)
+            config = VoiceConfig(
+                persona=rs.persona,
+                instructions=build_instructions(rs.persona, bank, rs.provider),
+                tools=tools,
+                provider=rs.provider,
+                bank=bank,
+                rng=getattr(app.state, "rehearsal_rng", None) or random.Random(),
+                history=rec.history() if resumed else [],
+            )
+            session = adapters.voice.open_session(config)
+            if hasattr(session, "_max_s"):
+                session._max_s = remaining
+            try:
+                await session.start(rs.persona["id"])
+            except RuntimeError:
+                with contextlib.suppress(Exception):
+                    await ws.send_json({"type": "error", "code": "voice_unavailable"})
+                reason = "voice_unavailable"
+                session = None
+            if session is not None:
+                reason = await _run(ws, session, rs, adapters.store, remaining)
     finally:
         if session is not None:
             with contextlib.suppress(Exception):
                 await session.close()
-        await _finalise(adapters.store, session_id, rec)
         rs.connected = False
-        app.state.rehearsals.pop(session_id, None)
-        if reason != "disconnected":
+        if reason == "disconnected":
+            rec.finish()
+            await _persist(adapters.store, rs)
+            rs.detached_at = time.monotonic()
+        else:
+            app.state.rehearsals.pop(session_id, None)
+            await _end(adapters.store, rs)
             with contextlib.suppress(Exception):
                 await ws.send_json({"type": "session.closed", "reason": reason})
         with contextlib.suppress(Exception):
             await ws.close()
 
 
-async def _run(ws: WebSocket, session: Any, rec: TurnRecorder, max_s: float) -> str:
+async def _run(ws: WebSocket, session: Any, rs: RehearsalSession, store: Any, max_s: float) -> str:
+    rec = rs.recorder
+
     async def pump() -> str:
         try:
             async for ev in session.events():
                 if ev.type == "session.closed":
                     return str(ev.data.get("reason", "ended"))
-                for frame in to_frames(ev, rec):
+                frames = to_frames(ev, rec)
+                await _persist(store, rs)
+                for frame in frames:
                     await ws.send_json(frame)
         except (WebSocketDisconnect, RuntimeError):
             return "disconnected"
@@ -257,11 +294,19 @@ async def _run(ws: WebSocket, session: Any, rec: TurnRecorder, max_s: float) -> 
     return next(iter(done)).result()
 
 
-async def _finalise(store: Any, session_id: str, rec: TurnRecorder) -> None:
-    """Persist the transcript and end time before the final frame, so a client that sees it can read them."""
+async def _persist(store: Any, rs: RehearsalSession) -> None:
+    """Write turns as they complete, so a dropped connection loses nothing."""
     try:
-        for turn in rec.finish():
-            await run_in_threadpool(store.add_rehearsal_turn, {"session_id": session_id, **turn})
-        await run_in_threadpool(store.end_rehearsal_session, session_id, now_iso())
-    except Exception:  # noqa: BLE001 - never lose the connection teardown to a store error
+        for turn in rs.recorder.take():
+            await run_in_threadpool(store.add_rehearsal_turn, {"session_id": rs.id, **turn})
+    except Exception:  # noqa: BLE001 - a store error must not break the call
         pass
+
+
+async def _end(store: Any, rs: RehearsalSession) -> None:
+    """Persist what is left and the end time before the final frame, so clients can read them."""
+    rs.ended = True
+    rs.recorder.finish()
+    await _persist(store, rs)
+    with contextlib.suppress(Exception):
+        await run_in_threadpool(store.end_rehearsal_session, rs.id, now_iso())

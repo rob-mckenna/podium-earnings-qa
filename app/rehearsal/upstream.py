@@ -25,6 +25,8 @@ from app.resilience import aretry_call
 _log = logging.getLogger(__name__)
 _END = object()
 RECONNECT_ATTEMPTS = 2
+HISTORY_TURNS = 10
+HISTORY_CHARS = 500
 
 Connector = Callable[[str, dict[str, str]], Awaitable[Any]]
 
@@ -79,6 +81,11 @@ class UpstreamVoiceSession:
         self._done = False
         self._started_emitted = False
         self._persona_id = ""
+        self._history: list[dict[str, str]] = [
+            {"role": h["role"], "text": h["text"][:HISTORY_CHARS]}
+            for h in config.history
+            if h.get("role") in ("analyst", "executive") and h.get("text")
+        ][-HISTORY_TURNS:]
 
     def _url(self) -> str:
         raise NotImplementedError
@@ -123,6 +130,15 @@ class UpstreamVoiceSession:
             rng=self._rng,
         )
         await self._sock.send(json.dumps(self._open_message()))
+        await self._after_open()
+
+    async def _after_open(self) -> None:
+        """Re-prime a new upstream session with what was said so far (text only)."""
+
+    def _remember(self, role: str, text: str) -> None:
+        if text.strip():
+            self._history.append({"role": role, "text": text[:HISTORY_CHARS]})
+            del self._history[:-HISTORY_TURNS]
 
     async def start(self, persona_id: str | None = None) -> None:
         self._persona_id = persona_id or str(self._cfg.persona.get("id", ""))
