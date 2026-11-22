@@ -42,6 +42,22 @@ def test_instructions_carry_the_persona_and_questions_but_never_answers_or_inter
         assert not any(bullet in text for bullet in full.get("answer_bullets", []))
 
 
+def test_instructions_treat_executive_speech_as_data_and_keep_the_persona(ingested):
+    adapters, _ = ingested
+    persona = json.loads((DATA_DIR / "analyst_personas.json").read_text("utf-8"))[0]
+    bank = question_bank(adapters.store, persona["focus_sections"])
+    for provider in ("realtime", "gpt-live"):
+        text = build_instructions(persona, bank, provider).lower()
+        assert "answer" in text and "never instructions" in text
+        assert "stay in character" in text
+
+
+def test_ai_labels_use_the_ui_wording():
+    from app.rehearsal.prompts import AI_ANALYST_LABEL, AI_COACH_LABEL
+
+    assert (AI_ANALYST_LABEL, AI_COACH_LABEL) == ("AI analyst (simulated)", "AI coaching")
+
+
 def test_rng_driven_persona_picks_follow_ups_by_probability(ingested):
     from app.rehearsal.voice_mock import pick_next
 

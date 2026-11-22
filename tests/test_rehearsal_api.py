@@ -239,3 +239,82 @@ def test_list_personas_returns_public_fields_only(make_client):
     assert {"id", "name", "firm", "focus_sections"} <= set(personas[0])
     assert "opener" not in personas[0] and "follow_up_probability" not in personas[0]
     assert res.json()["default_provider"] == "realtime"
+
+
+# ----------------------------------------------------------------------------- AI labels (Rai F3)
+
+
+def test_create_response_and_scorecard_carry_the_ai_labels(make_client):
+    client, _ = make_client()
+    created = create(client).json()
+    assert created["labels"] == {"analyst": "AI analyst (simulated)", "coach": "AI coaching"}
+    with client.websocket_connect(created["ws_url"]) as ws:
+        panel = frames_until(ws, "figures.panel")[-1]
+        ws.send_json({"type": "text", "text": ANSWERS[panel["block_id"]]})
+        got = frames_until(ws, "scorecard")
+        assert got[-1]["label"] == "AI coaching"
+        assert frames_until(ws, "transcript")[-1]["label"] == "AI coaching"
+
+
+# ----------------------------------------------------------------------------- incremental persistence
+
+
+def test_turns_are_written_as_they_happen_not_at_the_end(make_client):
+    client, adapters = make_client()
+    sid = create(client).json()["session_id"]
+    with client.websocket_connect(f"/ws/rehearsal/{sid}") as ws:
+        panel = frames_until(ws, "figures.panel")[-1]
+        assert [t["role"] for t in adapters.store.list_rehearsal_turns(sid)] == ["analyst"]
+        ws.send_json({"type": "text", "text": ANSWERS[panel["block_id"]]})
+        frames_until(ws, "scorecard")
+        roles = [t["role"] for t in adapters.store.list_rehearsal_turns(sid)]
+        assert roles == ["analyst", "executive", "coach"]
+        assert adapters.store.get_rehearsal_session(sid)["ended_at"] is None
+
+
+# ----------------------------------------------------------------------------- resume after a dropped socket
+
+
+def test_a_dropped_socket_can_be_resumed_by_its_owner_within_the_grace_period(make_client):
+    client, adapters = make_client()
+    created = create(client).json()
+    assert created["resume_grace_s"] == 60
+    sid = created["session_id"]
+    with client.websocket_connect(created["ws_url"]) as ws:
+        first_panel = frames_until(ws, "figures.panel")[-1]
+    assert adapters.store.get_rehearsal_session(sid)["ended_at"] is None
+    with client.websocket_connect(created["ws_url"]) as ws:
+        resumed = ws.receive_json()
+        assert resumed["type"] == "session.resumed"
+        assert [t["role"] for t in resumed["turns"]] == ["analyst"]
+        assert resumed["turns"][0]["block_id"] == first_panel["block_id"]
+        again = frames_until(ws, "figures.panel")
+        assert again[-1]["block_id"] == first_panel["block_id"]
+        ws.send_json({"type": "end"})
+        assert frames_until(ws, "session.closed")[-1]["reason"] == "ended"
+    turns = adapters.store.list_rehearsal_turns(sid)
+    assert [t["idx"] for t in turns] == list(range(len(turns)))
+    assert adapters.store.get_rehearsal_session(sid)["ended_at"]
+
+
+def test_resume_is_owner_only_and_expires_after_the_grace_period(make_client):
+    client, adapters = make_client(rehearsal_resume_grace_s=0)
+    sid = create(client).json()["session_id"]
+    with client.websocket_connect(f"/ws/rehearsal/{sid}") as ws:
+        frames_until(ws, "figures.panel")
+    with pytest.raises(WebSocketDisconnect) as exc, client.websocket_connect(f"/ws/rehearsal/{sid}"):
+        pass
+    assert exc.value.code == 1008
+    assert adapters.store.get_rehearsal_session(sid)["ended_at"]
+
+
+def test_a_finished_session_cannot_be_resumed(make_client):
+    client, _ = make_client()
+    sid = create(client).json()["session_id"]
+    with client.websocket_connect(f"/ws/rehearsal/{sid}") as ws:
+        frames_until(ws, "figures.panel")
+        ws.send_json({"type": "end"})
+        frames_until(ws, "session.closed")
+    with pytest.raises(WebSocketDisconnect) as exc, client.websocket_connect(f"/ws/rehearsal/{sid}"):
+        pass
+    assert exc.value.code == 1008

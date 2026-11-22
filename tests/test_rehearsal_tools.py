@@ -27,13 +27,20 @@ def _internal_texts(adapters) -> list[str]:
     return out
 
 
-def test_doc_search_returns_block_ids_topic_and_approved_bullets(tools, ingested):
+def test_doc_search_returns_only_block_ids_topic_and_follow_up_triggers(tools, ingested):
+    # Rai F1: the model gets no approved bullets, figures or pages; the screen gets them via figures.panel.
     adapters, _ = ingested
     res = tools.doc_search(Q)
     assert res.output["abstained"] is False
     top = res.output["matches"][0]
-    assert top["block_id"] == "FQ-001"
-    assert top["topic"] and top["bullets"] == adapters.store.get_block("FQ-001")["answer_bullets"]
+    assert set(top) == {"block_id", "topic", "if_pressed"}
+    assert top["block_id"] == "FQ-001" and top["topic"]
+    children = [c for c in adapters.store.list_blocks(kind="if_pressed") if c["parent_id"] == "FQ-001"]
+    assert top["if_pressed"] == [{"block_id": c["id"], "trigger": c["trigger"]} for c in children]
+    dump = json.dumps(res.output)
+    block = adapters.store.get_block("FQ-001")
+    assert not any(b in dump for b in block["answer_bullets"])
+    assert not any(f["text"] in dump for f in tools.panel("FQ-001").data["figures"])
     assert "FQ-001" in tools.candidate_ids
 
 

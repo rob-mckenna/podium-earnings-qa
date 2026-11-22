@@ -273,6 +273,28 @@ def test_an_answer_before_any_question_is_transcribed_but_not_graded(setup):
     run(go())
 
 
+def test_history_is_replayed_as_quiet_context_after_the_session_start(setup):
+    import dataclasses
+
+    adapters, settings, tools, config = setup
+    history = [
+        {"role": "analyst", "text": "Thanks for taking my question on guidance.", "block_id": "FQ-001"},
+        {"role": "executive", "text": "We reaffirm our range.", "block_id": "FQ-001"},
+    ]
+
+    async def go():
+        session, sock, _ = make((adapters, settings, tools, dataclasses.replace(config, history=history)))
+        await session.start("AN-1")
+        [thinking] = sock.of_type("session.thinking.append")
+        assert thinking["delegation_id"] is None and len(thinking["content"]) <= 1800
+        assert "Thanks for taking my question on guidance." in thinking["content"]
+        assert "We reaffirm our range." in thinking["content"]
+        assert [e["type"] for e in sock.sent][:2] == ["session.start", "session.thinking.append"]
+        await session.close()
+
+    run(go())
+
+
 def test_append_acks_are_not_shown_as_coach_speech(setup):
     async def go():
         session, sock, _ = make(setup)
