@@ -374,6 +374,68 @@ Added app/telemetry.py (credential=DefaultAzureCredential, no-op in mock mode, n
 - Added a real-distro offline test that exercises `configure_telemetry` with `azure-monitor-opentelemetry`
   and proves sentinel exception text does not appear in exported log record body/attributes.
 
+### 2026-11-22: M4 grading decisions (phase 1, mock; phase 3 follow-ups)
+**By:** Backend
+
+- Figure check runs on the verbatim evidence quote only; `partial` requires a verbatim quote that shares a content word with the key point, or an approximate figure match (numbers/years do not count as word overlap), otherwise it is `missing`.
+- Eval script lives at `app/practice/grading_eval.py` (`python -m app.practice.grading_eval`); `app/eval/` stays with Tester.
+- Mock grader is lexical: wrong-figure 100%, false-incorrect <= 5%; missing recall target relaxed to >= 0.7 for the mock (Azure target 0.9 in phase 3).
+- `strategy` values: `random` | `weakest`.
+- "AI coaching" label is carried by `generated: true` on coaching items; the UI renders the label.
+- Per-point `page` is the block's first page.
+- No key-point IR review endpoint existed in §7; **Rob approved adding one in M4**: `GET /api/flashcards/{block_id}/key-points` and `PATCH /api/flashcards/{block_id}/key-points/{key_point_id}` (IR/Admin only, Executive 403). PATCH `{text?, required?}` (empty body = approve) recomputes figures, sets `reviewed_by`/`reviewed_at` (new `key_point.reviewed_at` column) and the grader reads the stored key points. §6/§7 and HANDS_ON_LAB.md updated.
+- Rob approved: mock missing-recall >= 0.7 offline; >= 0.9 checked on Azure in phase 3. strategy random|weakest, `generated: true` coaching, first-page links, reused transcriber, no new packages all accepted.
+- Re-ingest keeps key points when block `content_hash` is unchanged.
+- Store/Coach protocol extensions and `practice_attempt` DDL follow §6 (internal, not contract changes).
+- No new speech adapter: M3 transcriber reused for `/api/practice/transcribe`.
+
+#### Phase 3 follow-ups (Azure eval: missing recall 24/24 = 100%, false-incorrect 0/154, wrong-figure 15/15, accuracy 93.4%)
+
+- **Key-point extraction failures:** the extractor retries invalid/truncated model output up to 2 more times
+  (`MAX_RETRIES`); if it still fails, ingest logs a warning (block ID + exception class only) and stores no key
+  points for that block, so the card answers 503 "key points are not available" rather than grading stale ones.
+  The rest of the ingest completes (§3.5 requires key points but not that one bad response fails the ingest).
+  The ingest report shape is unchanged; re-run ingest with `--force` to retry skipped blocks.
+- **CLI errors:** `python -m app.ingest` prints `ingest failed: <ExceptionClass> (<module>.<function>)`; never the message.
+- **Schema ownership:** decisions.md (M3 Postgres Entra auth) says the app creates its own schema "at startup/seed";
+  M3 implemented it in ingest, seed and admin ingest, and no startup hook exists. Not adding DB work to startup
+  (the app should boot and report `/readyz` when PG is down). Instead `PostgresStore` runs the idempotent
+  `ALTER TABLE key_point ADD COLUMN IF NOT EXISTS reviewed_at` once before the first key-point read/update.
+- **Missing vs partial (deterministic):** a `partial` needs a verbatim evidence quote that shares a content word
+  (5-letter stem, stop words/numbers excluded) with the key point, or an approximate figure; otherwise `missing`.
+  A bare `partial` with no valid quote is `missing`. Prompt rubric clarified (missing unless the answer states
+  this key point's own claim; repeated numbers/years are not coverage). Reasoning models (gpt-5.6 family) do not
+  support `temperature`/`top_p` (Learn: azure/foundry/openai/how-to/reasoning), so the model cannot be pinned;
+  the guard makes the outcome independent of that variance. `finish_reason == "length"` (reasoning tokens used up
+  `max_completion_tokens`=4000) now yields an unusable response that is retried instead of a silent parse error;
+  the first Azure ingest `ValueError` was most likely an empty/truncated response. Phase 3 re-run should log
+  `completion_tokens_details.reasoning_tokens` to confirm.
+- **Eval:** `python -m app.practice.grading_eval --azure [--out file.json]` (serial, reference key points).
+  Targets: mock recall >= 0.7, Azure >= 0.9.
+
+### 2026-11-22: Accept B1 / always_on=false (governance resets nightly)
+**By:** Infra
+**Date:** 2026-11-22 · **Branch:** `squad/infra-b1-governance` · **Approved by:** Rob McKenna
+
+#### Deviation from SQUAD_BOOTSTRAP §9
+`app_service_sku` default changes `B2` -> `B1` and the web app's `always_on` changes `true` -> `false` (B1 does not support it).
+Variable and output names are unchanged.
+
+#### Why
+A nightly governance job in the demo subscription stops PostgreSQL (~05:05 UTC) and resets the App Service plan to B1
+(~05:37 UTC), each day in the Activity Log. Terraform's desired state now matches what the platform enforces.
+
+#### Consequences
+First request after idle is slow. PostgreSQL must be started before a demo. `SQUAD_BOOTSTRAP.md` §9, `infra/README.md` and
+`HANDS_ON_LAB.md` are updated. The saved plan is posted in the PR and is not applied by this PR.
+
+### 2026-11-22: REST gpt-transcribe + realtime split
+**By:** Infra
+
+Rob approved option (ii). New deployment gpt-transcribe (2026-07-28, GlobalStandard) backs TRANSCRIBE_DEPLOYMENT (REST /audio/transcriptions). gpt-realtime-whisper kept as realtime_transcribe_model / REALTIME_TRANSCRIBE_DEPLOYMENT for M5. Existing state address renamed with one-time local `terraform state mv` (moved block impossible). New §9 names added.
+
+gpt-transcribe GlobalStandard quota is 10, deployment capacity 10 (Lead #34 item).
+
 ## Open Questions
 
 ### 2026-11-20: OQ-01 — Document Intelligence grey-highlight detection (internal-only text)
