@@ -328,6 +328,7 @@ smoke step must run DDL + ingest + seed and an Ask on both retrievers.
   `app.telemetry.ExceptionScrubber` (span processor passed to the distro) strips `exception.message`,
   `exception.stacktrace` and status descriptions from every exported span (FastAPI/ASGI records 500s itself).
   Log handlers added by the distro are wrapped (`scrub_handler`) so exported log records carry no traceback text.
+  **Superseded (2026-11-22):** log-record scrubbing is done via `configure_azure_monitor` `log_record_processors`; see the Tester telemetry entry below.
   Also set: `instrumentation_options={"psycopg2": {"enabled": False}}`, and `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT`
   / `AZURE_TRACING_GEN_AI_CONTENT_RECORDING_ENABLED` default to `false` (setdefault, an explicit env wins).
 - **H2/N3 guardrail 19:** one retry layer. Search/Search index/DI/DI admin clients: `retry_total=0`,
