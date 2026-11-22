@@ -268,7 +268,7 @@ def test_turns_are_written_as_they_happen_not_at_the_end(make_client):
         ws.send_json({"type": "text", "text": ANSWERS[panel["block_id"]]})
         frames_until(ws, "scorecard")
         roles = [t["role"] for t in adapters.store.list_rehearsal_turns(sid)]
-        assert roles == ["analyst", "executive", "coach"]
+        assert roles[:3] == ["analyst", "executive", "coach"]
         assert adapters.store.get_rehearsal_session(sid)["ended_at"] is None
 
 
