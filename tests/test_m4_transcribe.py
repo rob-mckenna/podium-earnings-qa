@@ -1,13 +1,16 @@
-"""M4 transcription route and grader telemetry (Learn: azure/foundry/openai/how-to/... audio transcriptions)."""
+"""M4 transcription route and grader telemetry (Learn: whisper-quickstart)."""
 
 from __future__ import annotations
 
+import functools
+from types import SimpleNamespace
+
 import httpx
+import openai
 import pytest
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
-from types import SimpleNamespace
 
 from app import resilience
 from app.adapters import azure_common
@@ -33,9 +36,15 @@ def fake_credential(monkeypatch):
     monkeypatch.setattr(azure_common, "credential", lambda: cred)
 
 
+def _patch_sleep(monkeypatch, sleep):
+    monkeypatch.setattr(azure_common, "retry_call", functools.partial(resilience.retry_call, sleep=sleep))
+
+
 def _transcriber(handler, **kw):
     settings = az_settings(transcribe_deployment="gpt-transcribe", **kw)
-    client = azure_common.openai_audio_client(settings, http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    client = azure_common.openai_audio_client(
+        settings, http_client=httpx.Client(transport=httpx.MockTransport(handler))
+    )
     return AzureTranscriber(settings, client)
 
 
@@ -51,26 +60,29 @@ def test_transcribe_uses_the_deployment_route_with_a_pinned_api_version(fake_cre
     assert url.path == "/openai/deployments/gpt-transcribe/audio/transcriptions"
     assert url.params["api-version"] == "2025-04-01-preview"
     assert seen[0].headers["authorization"] == "Bearer tok"
-    assert b"filename=\"clip.wav\"" in seen[0].content
+    assert b'filename="clip.wav"' in seen[0].content
 
 
 def test_transcribe_retries_429_honouring_retry_after_and_then_succeeds(fake_credential, monkeypatch):
     sleeps = []
-    monkeypatch.setattr(resilience.time, "sleep", sleeps.append)
-    answers = [httpx.Response(429, headers={"retry-after": "3"}, json={}), httpx.Response(200, json={"text": "ok"})]
+    _patch_sleep(monkeypatch, sleeps.append)
+    answers = [
+        httpx.Response(429, headers={"retry-after": "3"}, json={}),
+        httpx.Response(200, json={"text": "ok"}),
+    ]
     assert _transcriber(lambda r: answers.pop(0)).transcribe(b"x", "audio/webm") == "ok"
     assert sleeps and sleeps[0] >= 3
 
 
 def test_transcribe_does_not_retry_a_404(fake_credential, monkeypatch):
     calls = []
-    monkeypatch.setattr(resilience.time, "sleep", lambda s: None)
+    _patch_sleep(monkeypatch, lambda s: None)
 
     def handler(request):
         calls.append(1)
         return httpx.Response(404, json={"error": {"code": "DeploymentNotFound"}})
 
-    with pytest.raises(Exception):
+    with pytest.raises(openai.NotFoundError):
         _transcriber(handler).transcribe(b"x", "audio/webm")
     assert len(calls) == 1
 

@@ -42,6 +42,18 @@ def _retryable(exc: BaseException) -> bool:
     return code is None or not (400 <= code < 500) or code in (408, 429)
 
 
+MAX_RETRY_AFTER_S = 10.0
+
+
+def _retry_after(exc: BaseException) -> float:
+    """Seconds a 429/503 asks us to wait, capped so a request never stalls; 0 when absent or not numeric."""
+    headers = getattr(getattr(exc, "response", None), "headers", None)
+    try:
+        return min(max(float(headers.get("retry-after")), 0.0), MAX_RETRY_AFTER_S) if headers else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _record_failure(span: trace.Span, exc: BaseException) -> None:
     """Exception messages can echo internal text (e.g. SQL DETAIL lines): record only type and a safe code."""
     code = _status(exc)
@@ -72,7 +84,7 @@ def retry_call[T](
                     _record_failure(span, exc)
                     raise
                 _log.warning("%s failed (%s); retry %d/%d", name, type(exc).__name__, attempt + 1, retries)
-                sleep(_backoff(attempt, rng))
+                sleep(max(_backoff(attempt, rng), _retry_after(exc)))
     raise AssertionError("unreachable")
 
 
@@ -99,5 +111,5 @@ async def aretry_call[T](
                     _record_failure(span, exc)
                     raise
                 _log.warning("%s failed (%s); retry %d/%d", name, type(exc).__name__, attempt + 1, retries)
-                await sleep(_backoff(attempt, rng))
+                await sleep(max(_backoff(attempt, rng), _retry_after(exc)))
     raise AssertionError("unreachable")
