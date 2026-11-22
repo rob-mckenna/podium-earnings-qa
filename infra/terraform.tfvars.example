@@ -26,7 +26,7 @@ transcribe_model = {
   name     = "<replace with the transcription model name>"
   version  = "<replace>"
   sku      = "GlobalStandard"
-  capacity = 1
+  capacity = 50
 }
 
 # Realtime-only transcription for live mode (M5); this is the default. transcribe_model above must be REST-capable
