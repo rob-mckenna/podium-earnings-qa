@@ -281,6 +281,18 @@ cite block IDs/pages.
 4. If `gpt-live-1` is deployed: switch provider to **gpt-live** and repeat. Interrupt the analyst mid-question —
    full duplex means it listens while speaking. Transcripts stream; turn ends are inferred by the app.
 
+**Backend API (available now; the Rehearsal page and microphone capture arrive with the M5 UI phase).**
+`POST /api/rehearsal/sessions` with `{"persona_id": "AN-1", "sections": ["Enterprise"], "provider": "realtime"}`
+returns `{session_id, persona, provider, ws_url, max_minutes}`; `provider` defaults to `VOICE_PROVIDER`. A provider
+that is unknown or not deployed returns `409` with the reason (no silent fallback). Then open the WebSocket
+`/ws/rehearsal/{session_id}` (owner only; Admin cannot join someone else's session; one connection at a time; 30
+minutes maximum). Browser frames: `audio` (base64 PCM16 mono 24 kHz), `text` (a typed answer, used in mock mode
+and tests) and `end`. Server frames: `transcript` (analyst and coach frames are labelled **AI**), `figures.panel`,
+`scorecard`, `status`, `audio`/`audio.clear`, `error` and `session.closed`. The transcript and scorecards are
+stored per session (`rehearsal_session`, `rehearsal_turn`). In mock mode the analyst is driven by typed text:
+it picks questions from the question bank and the real grader scores each answer. The `gpt-live` provider is built
+and tested offline against a fake server only; it is not deployed.
+
 ✅ **Checkpoint:** persona voice works through the app (browser holds no Azure token), figures on screen come
 from the approved block, feedback cites pages.
 
