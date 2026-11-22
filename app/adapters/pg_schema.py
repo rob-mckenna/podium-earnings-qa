@@ -79,8 +79,10 @@ def ddl_statements(dimensions: int) -> list[str]:
             figures jsonb NOT NULL DEFAULT '[]',
             required boolean NOT NULL DEFAULT true,
             source text NOT NULL CHECK (source IN ('model', 'reference')),
-            reviewed_by text
+            reviewed_by text,
+            reviewed_at timestamptz
         )""",
+        "ALTER TABLE key_point ADD COLUMN IF NOT EXISTS reviewed_at timestamptz",
         """CREATE TABLE IF NOT EXISTS question_variant (
             variant_id text PRIMARY KEY,
             focus_question_id text NOT NULL,

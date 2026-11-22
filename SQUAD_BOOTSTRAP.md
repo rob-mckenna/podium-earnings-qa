@@ -416,7 +416,7 @@ analyst names, section names, synonym terms.
 | `page_image` | `document_id`, `page_number`, `variant` (`full`/`redacted`), `width_in`, `height_in`, `dpi`, `png` (bytea) |
 | `block` | `id` (e.g. `FQ-003`, `FQ-003-P1`, `PM-CFO`), `document_id`, `parent_id`, `kind` (`focus_question`/`if_pressed`/`redirect`/`placemat`), `section`, `topic`, `executive_id`, `speaker`, `question`, `trigger`, `answer_bullets` (jsonb), `pages` (int[]), `regions` (jsonb: page + polygon), `placemat_ref`, `links` (jsonb), `content_hash`, `version`, `approved_by`, `approved_on` |
 | `block_internal` | `id`, `document_id`, `block_id` (null when unlinked), `paragraph_index`, `text`, `page`, `polygon`, `regions` (jsonb: every page + polygon the paragraph covers), `detected_by` — IR/Admin only; never indexed, embedded or prompted |
-| `key_point` | `id` (`FQ-003-KP1`), `block_id`, `text`, `figures` (jsonb), `required`, `source` (`model`/`reference`), `reviewed_by` |
+| `key_point` | `id` (`FQ-003-KP1`), `block_id`, `text`, `figures` (jsonb), `required`, `source` (`model`/`reference`), `reviewed_by`, `reviewed_at` |
 | `question_variant` | `variant_id`, `focus_question_id`, `block_id`, `text`, `source` |
 | `retrieval_doc` | `id`, `doc_type` (`block`/`variant`), `block_id`, `parent_id`, `kind`, `section`, `executive_id`, `topic`, `pages`, `text`, `tsv` (tsvector), `embedding` vector(`EMBEDDING_DIMENSIONS`) with HNSW cosine index — the pgvector retriever |
 | `ir_rule`, `reminder`, `executive`, `analyst_persona`, `synonym_group` | `id`, `data` (jsonb: the record from `data/`); loaded by the seed |
@@ -464,6 +464,8 @@ PostgreSQL.
 | POST | `/api/practice/transcribe` | any | Audio clip (webm/mp4/wav) → `{text}` |
 | GET | `/api/flashcards/next?section=&executive_id=&strategy=` | any | Next card (block ID, question) |
 | POST | `/api/flashcards/{block_id}/grade` | any | `{answer_text, input_mode}` → `Scorecard` |
+| GET | `/api/flashcards/{block_id}/key-points` | IR, Admin | Key points the grader uses for a card (`id`, `text`, `required`, `figures`, `source`, `reviewed_by`, `reviewed_at`); 404 for an unknown card; Executive gets 403 |
+| PATCH | `/api/flashcards/{block_id}/key-points/{key_point_id}` | IR, Admin | `{text?, required?}`; an empty body approves as is. Recomputes `figures` when `text` changes and sets `reviewed_by`/`reviewed_at`; the grader reads the stored (reviewed) key points on the next grade; 404 for an unknown card or key point |
 | POST | `/api/rehearsal/sessions` | any | `{persona_id, sections[], provider?}` → session |
 | WS | `/ws/rehearsal/{session_id}` | owner | Audio frames + control ↔ transcripts, persona audio, `figures.panel`, `scorecard` |
 | POST | `/api/live/sessions` | IR, Admin | `{source: "script"|"microphone", script_id?, speed?, gate: "ir"|"exec"}` |

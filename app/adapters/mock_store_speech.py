@@ -192,6 +192,15 @@ class InMemoryStore:
         with self._lock:
             return list(self._key_points.get(block_id, []))
 
+    def update_key_point(self, block_id: str, key_point: KeyPoint) -> bool:
+        with self._lock:
+            points = self._key_points.get(block_id, [])
+            for i, kp in enumerate(points):
+                if kp.id == key_point.id:
+                    points[i] = key_point
+                    return True
+            return False
+
     def add_attempt(self, record: Mapping[str, Any]) -> None:
         with self._lock:
             self._attempts.append(copy.deepcopy(dict(record)))

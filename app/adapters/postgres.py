@@ -545,15 +545,43 @@ class PostgresStore:
     def list_key_points(self, block_id: str) -> list[KeyPoint]:
         def work(conn: Any) -> list[KeyPoint]:
             rows = conn.execute(
-                "SELECT id, text, figures, required, source FROM key_point WHERE block_id = %s ORDER BY id",
+                "SELECT id, text, figures, required, source, reviewed_by, reviewed_at "
+                "FROM key_point WHERE block_id = %s ORDER BY id",
                 [block_id],
             ).fetchall()
             return [
-                KeyPoint(r["id"], r["text"], r["required"], tuple(r["figures"] or ()), r["source"])
+                KeyPoint(
+                    r["id"],
+                    r["text"],
+                    r["required"],
+                    tuple(r["figures"] or ()),
+                    r["source"],
+                    r["reviewed_by"],
+                    r["reviewed_at"].isoformat() if r["reviewed_at"] else None,
+                )
                 for r in rows
             ]
 
         return self.db.run("list_key_points", work)
+
+    def update_key_point(self, block_id: str, key_point: KeyPoint) -> bool:
+        def work(conn: Any) -> bool:
+            cur = conn.execute(
+                "UPDATE key_point SET text = %s, figures = %s, required = %s, reviewed_by = %s, "
+                "reviewed_at = %s WHERE id = %s AND block_id = %s",
+                [
+                    key_point.text,
+                    _jsonb(list(key_point.figures)),
+                    key_point.required,
+                    key_point.reviewed_by,
+                    key_point.reviewed_at,
+                    key_point.id,
+                    block_id,
+                ],
+            )
+            return cur.rowcount > 0
+
+        return self.db.run("update_key_point", work)
 
     def add_attempt(self, record: Mapping[str, Any]) -> None:
         r = record

@@ -7,6 +7,7 @@ answer with the approved key points and returns a Scorecard. Coaching is AI-gene
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -14,13 +15,16 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth import Principal, require_roles
-from app.models import PointVerdict
+from app.models import KeyPoint, PointVerdict
+from app.practice.figures import figure_items
 from app.practice.grading import GradedPoint, grade_answer, score
 
 router = APIRouter(prefix="/api/flashcards")
 _any_role = require_roles("Executive", "IR", "Admin")
+_reviewer = require_roles("IR", "Admin")
 
 MAX_ANSWER_CHARS = 8000
+MAX_KEY_POINT_CHARS = 1000
 
 
 class GradeRequest(BaseModel):
@@ -100,6 +104,72 @@ def _scorecard(block: dict[str, Any], key_points, graded: list[GradedPoint], coa
         "points": points,
         "coaching": [{"tip": c.tip, "cites": list(c.cites), "generated": True} for c in coaching],
     }
+
+
+class KeyPointReview(BaseModel):
+    """Editing or approving a key point; an empty body approves it as it stands."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: str | None = Field(default=None, min_length=1, max_length=MAX_KEY_POINT_CHARS)
+    required: bool | None = None
+
+
+def _key_point_view(kp: KeyPoint) -> dict[str, Any]:
+    return {
+        "id": kp.id,
+        "text": kp.text,
+        "required": kp.required,
+        "figures": list(kp.figures),
+        "source": kp.source,
+        "reviewed_by": kp.reviewed_by,
+        "reviewed_at": kp.reviewed_at,
+    }
+
+
+def _focus_block(store: Any, block_id: str) -> dict[str, Any]:
+    block = store.get_block(block_id)
+    if block is None or block.get("kind") != "focus_question":
+        raise HTTPException(status_code=404, detail="unknown flash card")
+    return block
+
+
+@router.get("/{block_id}/key-points")
+def list_key_points(
+    block_id: str, request: Request, principal: Principal = Depends(_reviewer)
+) -> dict[str, Any]:
+    store = request.app.state.adapters.store
+    _focus_block(store, block_id)
+    return {"block_id": block_id, "key_points": [_key_point_view(k) for k in store.list_key_points(block_id)]}
+
+
+@router.patch("/{block_id}/key-points/{key_point_id}")
+def review_key_point(
+    block_id: str,
+    key_point_id: str,
+    body: KeyPointReview,
+    request: Request,
+    principal: Principal = Depends(_reviewer),
+) -> dict[str, Any]:
+    store = request.app.state.adapters.store
+    _focus_block(store, block_id)
+    current = next((k for k in store.list_key_points(block_id) if k.id == key_point_id), None)
+    if current is None:
+        raise HTTPException(status_code=404, detail="unknown key point")
+    text = body.text.strip() if body.text is not None else current.text
+    if not text:
+        raise HTTPException(status_code=422, detail="text must not be blank")
+    updated = replace(
+        current,
+        text=text,
+        required=current.required if body.required is None else body.required,
+        figures=tuple(figure_items(text)) if text != current.text else current.figures,
+        reviewed_by=principal.name or principal.oid,
+        reviewed_at=datetime.now(UTC).isoformat(),
+    )
+    if not store.update_key_point(block_id, updated):
+        raise HTTPException(status_code=404, detail="unknown key point")
+    return _key_point_view(updated)
 
 
 @router.post("/{block_id}/grade")

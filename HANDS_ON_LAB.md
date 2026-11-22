@@ -264,6 +264,11 @@ cite block IDs/pages.
 
 ✅ **Checkpoint:** wrong figure caught, omission caught, paraphrase accepted.
 
+**IR key-point review (IR or Admin):** the grader scores against each card's stored key points. Review them with
+`GET /api/flashcards/FQ-003/key-points` and approve or edit one with
+`PATCH /api/flashcards/FQ-003/key-points/FQ-003-KP1` (body `{"text": "...", "required": true}`; an empty body
+approves as is). The next grade uses the reviewed text; Executives get 403. (The review UI is not in the app yet.)
+
 ---
 
 ## Module 6 — Rehearsal voice simulation (10 min)
