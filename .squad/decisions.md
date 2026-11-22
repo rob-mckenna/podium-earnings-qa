@@ -218,6 +218,162 @@ GP D2ds_v5 costs noticeably more than Burstable B2s. Scale down or delete after 
 
 **Why:** Redaction is done at ingest on the rendered raster, and no internal text reaches search, embeddings, prompts or Executive responses (verified by tests and Security's pixel check). Deferring Postgres and the CLI to M3 keeps M1 offline and matches §10.
 
+### 2026-11-20: M3 Phase 1 — retrieval core and Ask API (mock mode)
+**By:** Backend
+
+- **Pipeline:** normalise, split (invalid spans fall back to the whole question), IR rules per sub-question
+  (lowest priority number wins, ties by id; hit = `deterministic: true` + `rule_id`, no model call), embed,
+  retrieve `CANDIDATE_TOP_K * 3`, aggregate by block_id (max score), add children of `context_block_id`, keep
+  top K, rebuild every candidate from the store (internal/placemat blocks refused), pick, threshold 0.70.
+- **Abstain** returns `alternatives: []` (never guess). A picker ID outside the candidate set abstains.
+  `AskResult.abstained` is true only when every part abstained. `match.question` is null for if_pressed children
+  (§7 has no trigger key; no keys added).
+- **Contract change (additive, internal):** `Retriever.search(query, k, context=None, query_vector=None)`.
+  The core embeds once and passes the vector so pgvector can reuse it. Phase 2 Search/pgvector retrievers must
+  accept it.
+- **Schema validation:** `app/retrieval/schemas.py` (`parse_pick`, `parse_split`, JSON schemas). Phase 2 Azure
+  chat adapters must route raw model output through these.
+- **Mock calibration:** mock retriever score = IDF-weighted share of query concepts found in the variant
+  (synonym groups count as one concept). Mock picker lifts confidence by 0.2 for a clear lexical winner
+  (score >= 0.5 and margin >= 0.1). Splitter also splits on "second/separately/then/finally".
+  Mock results: redirect 12/12 and out-of-scope 10/10 abstain; paraphrase/follow-up/synonym recall is low
+  (lexical only) and not an Azure target. Multi-part items E-115..E-123 all split into the labelled number of
+  parts; redirect parts are deterministic; >= 60% of parts match (E-117/E-118/E-119/E-115b still miss).
+- **API:** `POST /api/practice/ask` (any role, 422 on bad input/unknown retriever, no-store). `POST
+  /api/practice/transcribe` takes a raw `audio/*` body (no multipart, so no `python-multipart`), 10 MB cap,
+  415/422/413, no audio logged.
+- **Phase 2 needs:** `block_internal.regions` jsonb (#22), `document.internal_unclassified` int (#23), IR rules
+  loaded from the DB, Search + pgvector retrievers, Azure adapters using `parse_pick`/`parse_split`, add #25 to
+  the PR body.
+
+### 2026-11-20: M3 Phase 2 — Azure adapters, schema, seed, readiness
+**By:** Backend
+**Branch:** `squad/m3-azure-ask` (PR #28)
+
+#### Contract changes (approved by Rob 2026-11-20)
+Additive only, documented in SQUAD_BOOTSTRAP §6/§7: `block_internal.regions` (jsonb), `document.internal_unclassified`
+(int) and `internal_unclassified` in the `POST /api/admin/ingest` response. Also additive, same spirit: `document.is_current`,
+`block_internal.document_id/paragraph_index/detected_by`, extra denormalised `retrieval_doc` columns. Reference tables
+(`ir_rule`, ...) are `(id, data jsonb)`.
+
+#### Decisions
+- **Current-version rule (#25):** latest ingest wins. `document.is_current` marks one document; `unchanged` only when the
+  current document has the same sha256. Re-ingesting an older PDF is a new version. Blocks/internal spans/block retrieval
+  docs are replaced wholesale in one transaction (block versions keep continuity via `content_hash`).
+- **Placemat KeyError:** `IngestError` names the unknown executive label; endpoint returns 422, CLI exits 1.
+- **IR rules from the DB** (`ir_rule`); mock mode falls back to `data/` when unseeded, Azure mode returns 503 until seeded.
+  `POST /api/admin/seed` invalidates the cached rules.
+- **Seed:** idempotent; replaces reference tables, builds `variant` retrieval docs (embeddings) for variants whose block
+  exists (run ingest first; `variants_without_block` reports the rest), then syncs the Search index.
+- **Search sync:** after ingest and seed the index is created/updated and documents replaced (merge-or-upload + delete
+  stale). Documents are built through an allow-list; placemats and internal text cannot be indexed.
+- **Postgres auth:** Entra token fetched per new pooled connection (OQ-04), pool max lifetime 45 min.
+- **/readyz** caches 30 s (probes call paid deployments); failures expose the exception class only. Voice deployments are
+  reported as configured/not_configured (no cheap call exists). `/api/diag/network` is Admin only.
+- **DI background colour (#25 §3.2):** docs and SDK model (`DocumentStyle.background_color`, `styleFont` add-on) say it is
+  returned; NOT yet confirmed at runtime. Proof = ingest report `internal_detection == "style"` on Azure in Phase 4.
+  If it is `marker`, report back; do not loosen redaction.
+- Deviation: tests were written together with the SDK-boundary code (fakes pin request shapes); committed tests-first
+  in history order but could not be red-first for adapter wiring.
+
+#### Not verifiable here
+No PostgreSQL/pgvector or Azure access locally: all SQL and SDK calls are unit-tested against fakes only. First Phase 4
+smoke step must run DDL + ingest + seed and an Ask on both retrievers.
+
+#### Follow-up (2026-11-20)
+- **Approved by Rob McKenna:** all extra additive items in b39cb90 (document.is_current; block_internal document_id/paragraph_index/detected_by + nullable block_id; retrieval_doc columns; jsonb data tables; ingest response document_id/version, latest-wins rule, 422 naming the label).
+- **Security 1/3/4/5 folded into PR #28** (c61ba51 tests, 2a92008 fix). Orphan grey masked (whole-page fallback when layout has no word/line polygons), marker variants, more grey colour forms.
+- **Guardrail 21 docs verification (mslearn):** all calls match Learn except reasoning-model token budgets (gpt-5.6-luna): max_completion_tokens raised to 4000 (ping 256). Runtime proof of DI backgroundColor, strict json_schema, semantic+vector query still pending Phase 4.
+
+### 2026-11-20: M3 redaction hardening (#22, #23) and Cache-Control policy (#24)
+**By:** Backend
+
+**#22 (multi-region internal paragraphs).** Chosen design: one `internal_spans` entry per paragraph with a single `text` and a `regions: [{page, polygon}]` list (not one row per region), so `internal_notes` is never duplicated. The old `page`/`polygon` span keys are removed (a reader of only those keys would reintroduce the bug). `render_pages` masks every region on every page. Block `pages` and `regions` now include every bounding region of every member paragraph. Phase 2's PostgreSQL `block_internal` must store the region list (jsonb `regions`) rather than a single `page`/`polygon`; §6 needs that column change (flag for Lead; no §7 change).
+
+**#23 (fail closed) — supersedes the OQ-01 detection rule.** A paragraph is internal if ANY non-whitespace character of it lies under a grey DI background style, OR `[Internal]` (case-insensitive, any bracket spacing) appears ANYWHERE in it. The 90% coverage threshold is removed (partly grey paragraphs were published). Chosen option: "treat any grey overlap as internal" (whole paragraph hidden); the split/sub-span and fail-the-ingest options were rejected because they add complexity or break ingest on a conservative reading. The grey band is widened to `#B0B0B0`–`#F2F2F2`; white and coloured highlights stay non-grey. Grey over whitespace only (e.g. the newline between paragraphs) does not taint a neighbour. Grey style spans that overlap no paragraph text are reported as `internal_unclassified` (count only, in the ingest report and the document meta; logged as a warning count). Phase 2 PostgreSQL `document` needs an `internal_unclassified` int column (additive to the §7 ingest response). Stored note text has every marker removed. Ground truth is unchanged (12 spans, 11 notes, method `style`, 32/30/11/5 blocks).
+
+**#24 (Cache-Control, empty variant).** One policy: every response under /api/ (JSON, errors, Ask results, page images, PDF) carries `Cache-Control: private, no-store` (app-level middleware, `setdefault` so route-specific values win). Empty `?variant=` is kept as 422 for every role (documented here; Executive behaviour unchanged: never `full`).
+
+### 2026-11-20: M3 retrieval guards (approved by Rob McKenna)
+**By:** Backend
+
+- **Guard 1** (approved): picker prompt prefers the main block over its if-pressed child and the block whose topic
+  is the question's subject over a passing mention (unverified offline). Code guard: no `context_block_id`, picked
+  child with its parent among the candidates, child score - parent score < `CHILD_OVER_PARENT_MARGIN` (0.10) ->
+  answer the parent. Cold children (parent not a candidate, e.g. lab 4.4) and children asked in their parent's
+  context are untouched.
+- **Guard 2** (approved as settings): `MIN_RETRIEVAL_SCORE` (0 = off) and per-retriever `FAMILY_MARGIN_SEARCH` (0 = off)
+  / `FAMILY_MARGIN_PGVECTOR` (0.02, enabled by Rob below). 0.70 threshold and abstain semantics unchanged.
+- **Guard 3** (approved): `match_log.candidates` jsonb entries gain `picked` (the model's choice, before Guard 1).
+  Block IDs and scores only; no schema change.
+- **`--force`** (approved, CLI only): `python -m app.ingest --force` skips the unchanged-sha256 shortcut and creates a
+  new current version. No API/schema change.
+- **pgvector lexical side**: multi-word synonyms are now phrase terms (`days <-> claims <-> payable`) in the tsquery
+  (lab 4.4 fix attempt; needs Azure re-check).
+
+#### Rob's follow-up decisions (approved by Rob McKenna)
+- **Guard 2 enabled for pgvector only:** `FAMILY_MARGIN_PGVECTOR` = 0.02 (default). `FAMILY_MARGIN_SEARCH` = 0 (off),
+  `MIN_RETRIEVAL_SCORE` = 0 (off). The single `FAMILY_MARGIN` setting was replaced by the two per-retriever ones.
+- **Topic-match tiebreak (lab 4.8):** after the model picks, a focus_question pick whose topic names none of the
+  question's synonym-group concepts is swapped for a candidate (within `TOPIC_SCORE_WINDOW` = 0.15 of its score) whose
+  topic does, provided that candidate covers at least as many question concepts (topic + canonical question +
+  bullets) as the pick. Confidence is the model's and unchanged, so it cannot lift a pick over 0.70; the result is
+  always a candidate ID. A broader rule (any topic word) broke correct answers in the replay (E-007, E-028, E-053,
+  E-118), so synonym groups only plus the coverage condition.
+- **Demo default retriever:** `RETRIEVER=search` (code default already `search`; set the app setting to `search`).
+
+#### Final review fix-up (Lead + Security reviews on PR #28)
+- **H1 span hygiene:** `app.resilience` no longer calls `record_exception`; it adds an `exception` event with only
+  `exception.type` and `podium.error_code` (`http_<n>` or `error`), error status without description.
+  `app.telemetry.ExceptionScrubber` (span processor passed to the distro) strips `exception.message`,
+  `exception.stacktrace` and status descriptions from every exported span (FastAPI/ASGI records 500s itself).
+  Log handlers added by the distro are wrapped (`scrub_handler`) so exported log records carry no traceback text.
+  **Superseded (2026-11-22):** log-record scrubbing is done via `configure_azure_monitor` `log_record_processors`; see the Tester telemetry entry below.
+  Also set: `instrumentation_options={"psycopg2": {"enabled": False}}`, and `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT`
+  / `AZURE_TRACING_GEN_AI_CONTENT_RECORDING_ENABLED` default to `false` (setdefault, an explicit env wins).
+- **H2/N3 guardrail 19:** one retry layer. Search/Search index/DI/DI admin clients: `retry_total=0`,
+  `connection_timeout=10`, `read_timeout=30`; DI `begin_analyze_document` per-request connect 10 s / read 60 s;
+  OpenAI `max_retries=0` with `httpx.Timeout(30, connect=10)`. PostgreSQL attempts use `pool.connection(timeout=)` and
+  `set_config('statement_timeout', ..., true)` (120 s for `save_document`). 4xx other than 408/429 are not retried.
+  `save_document` remembers `MAX(document.id)` on its first attempt; a retry that finds a matching row above it
+  (same sha256 + filename) returns it instead of inserting a second version. No schema change.
+- **NB2:** pick rationale logged at DEBUG only.
+- **N8:** HANDS_ON_LAB.md points to `/readyz`, `/api/diag/network`, `/api/admin/*` and `python -m app.ingest [--force]`
+  (no `admin.html`); data/README.md abstain wording is "route to IR" (the app does not alert anyone).
+
+### 2026-11-21: M3 Phase 4 findings (real-Azure eval)
+**By:** Backend
+
+**Date:** 2026-11-21 · PR #28
+
+#### Ingest root cause
+Real DI output differs from the hand-made mock layout: heading role is sectionHeading/title/none; the middle dot
+is read as "." ; bullets are "." or "·"; `Section:`/`Speaker:`/`Q:` can share one paragraph; placemat titles use
+"-" and carry the subtitle (which may itself be a sectionHeading); several placemat links share one paragraph.
+The chunker keyed on role and exact glyphs, so 9 FQs, FQ-R05 and all placemats were dropped. Fixed test-first
+against a trimmed real layout (tests/fixtures/di_layout_real.json): 26 FQ / 6 redirects / 30 if-pressed / 5 placemats.
+Remaining OCR slip, not auto-corrected (approved text): "AI" read as "Al" in FQ-018 (topic + 2 bullets). IR must
+review approved text after each ingest, or the PDF font/scan quality should be improved.
+
+#### Wrong-match analysis (see PR comment for numbers)
+Roughly half the failures were caused by the missing blocks; the rest are picker behaviour (parent vs if-pressed
+child at 0.96-0.99 confidence, synonym items abstained, one out-of-scope answered at 0.86). Guard proposals are
+NOT applied; they need Rob's approval (threshold and abstain semantics unchanged).
+
+#### Telemetry
+`azure-monitor-opentelemetry` was pinned but `configure_azure_monitor` was never called, and the Python distro does
+not read APPLICATIONINSIGHTS_AUTHENTICATION_STRING, so even a configured exporter would have used no Entra token.
+Added app/telemetry.py (credential=DefaultAzureCredential, no-op in mock mode, never logs the connection string).
+
+### 2026-11-21: Telemetry log-record scrubbing (PR #28 Tester lockout revision)
+**By:** Tester
+
+- Replaced dead distro-handler wrapping with a distro-supported `log_record_processors` scrubber in
+  `configure_azure_monitor(...)` that removes `exception.message` / `exception.stacktrace` and leaves
+  `exception.type` intact.
+- Added a real-distro offline test that exercises `configure_telemetry` with `azure-monitor-opentelemetry`
+  and proves sentinel exception text does not appear in exported log record body/attributes.
+
 ## Open Questions
 
 ### 2026-11-20: OQ-01 — Document Intelligence grey-highlight detection (internal-only text)
