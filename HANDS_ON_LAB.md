@@ -248,8 +248,10 @@ is not in the Ask page yet (`POST /api/practice/transcribe` exists; the micropho
 
 ## Module 5 — Flash cards and answer grading (10 min)
 
-**Flash cards** → section *Health Benefits* → card **FQ-003**. Paste (or speak) each answer from
-`data/practice_answers.jsonl` and compare the scorecard.
+**Practice** (`/static/practice.html`, linked from Home and Ask) → section *Health Benefits* → **Get card** until
+you reach card **FQ-003** (or filter by executive; *Weakest first* serves your lowest-scoring cards). Paste each
+answer from `data/practice_answers.jsonl` and press **Grade my answer** — or choose **Voice**, record, then check and
+edit the transcript before grading — and compare the scorecard. **Next card** loads another.
 
 | Answer | Expected scorecard |
 |---|---|
@@ -264,10 +266,7 @@ cite block IDs/pages.
 
 ✅ **Checkpoint:** wrong figure caught, omission caught, paraphrase accepted.
 
-**IR key-point review (IR or Admin):** the grader scores against each card's stored key points. Review them with
-`GET /api/flashcards/FQ-003/key-points` and approve or edit one with
-`PATCH /api/flashcards/FQ-003/key-points/FQ-003-KP1` (body `{"text": "...", "required": true}`; an empty body
-approves as is). The next grade uses the reviewed text; Executives get 403. (The review UI is not in the app yet.)
+**IR key-point review (IR or Admin):** the grader scores against each card's stored key points. On the Practice page, switch the mock role to IR on Home, open a card and use **Key-point review** → **Load key points for this card**. Edit the text or **Required** and press **Save changes**, or press **Approve as is**; the reviewer and time are shown. The next grade uses the reviewed text. Executives do not see the section and the API returns 403. (API: `GET /api/flashcards/FQ-003/key-points`; `PATCH .../key-points/FQ-003-KP1` with `{"text": "...", "required": true}`, an empty body approves as is.)
 
 ---
 

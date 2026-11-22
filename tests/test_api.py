@@ -92,3 +92,23 @@ def test_viewer_never_requests_full_variant_for_executives():
     # The only place a variant is added is behind the canSeeInternal (IR/Admin) guard.
     assert js.count("variant=") == 1
     assert "if (!state.canSeeInternal) return base;" in js.split("variant=")[0]
+
+
+def test_practice_static_files_served_and_linked(client):
+    html = client.get("/static/practice.html").text
+    assert "/static/js/practice.js" in html and "/static/css/practice.css" in html
+    assert 'aria-live="polite"' in html and 'for="answer"' in html
+    assert 'id="review" class="review" aria-labelledby="rv-h" hidden' in html
+    assert client.get("/static/js/practice.js").status_code == 200
+    assert "[hidden] { display: none !important; }" in client.get("/static/css/ask.css").text
+    assert client.get("/static/css/practice.css").status_code == 200
+    assert "/static/practice.html" in client.get("/").text
+    assert "/static/practice.html" in client.get("/static/ask.html").text
+
+
+def test_practice_page_is_text_only_and_labels_ai_coaching():
+    root = Path(__file__).resolve().parent.parent / "app/static/js"
+    js = (root / "practice.js").read_text(encoding="utf-8")
+    assert "innerHTML" not in js and "insertAdjacentHTML" not in js and "console." not in js
+    assert "AI coaching" in js
+    assert "/api/flashcards/" in js and "/api/practice/transcribe" in js
