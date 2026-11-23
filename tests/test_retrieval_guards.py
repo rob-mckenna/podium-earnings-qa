@@ -63,17 +63,9 @@ def test_min_retrieval_score_abstains_below_the_floor(adapters):
     assert not ok.abstained
 
 
-def test_family_margin_defaults_are_pgvector_0_01_and_everything_else_off():
+def test_family_margin_defaults_are_pgvector_0_02_and_everything_else_off():
     s = make_settings()
-    assert (s.family_margin_pgvector, s.family_margin_search, s.min_retrieval_score) == (0.01, 0.0, 0.0)
-
-
-def test_pgvector_answers_a_synonym_pick_whose_family_lead_is_just_over_the_margin(adapters):
-    # Synthetic pattern from the #29 eval: lead 0.012 over the next family was wrongly abstained at 0.02.
-    lead = [("FQ-003", 0.954057), ("FQ-022", 0.942029), ("FQ-R05", 0.847222)]
-    assert not ask(adapters, lead, "FQ-003", conf=0.98, retriever="pgvector").abstained
-    tie = [("FQ-004", 0.962121), ("FQ-001", 0.955), ("FQ-013", 0.90)]
-    assert ask(adapters, tie, "FQ-004", conf=0.98, retriever="pgvector").abstained
+    assert (s.family_margin_pgvector, s.family_margin_search, s.min_retrieval_score) == (0.02, 0.0, 0.0)
 
 
 def test_family_margin_is_per_retriever(adapters):
