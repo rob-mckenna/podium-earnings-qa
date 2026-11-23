@@ -3,6 +3,7 @@
 normalise -> split -> per sub-question: IR rules (no model call) | embed -> retrieve -> aggregate by block ID
 (+ children of the context block) -> top K -> picker chooses among candidate IDs -> threshold -> approved
 block text read verbatim from the store by ID. Models only split and pick IDs; answer text is never generated.
+IR rules also run on the full question: a hit that no split part carries answers the whole question.
 """
 
 from __future__ import annotations
@@ -142,6 +143,7 @@ class RetrievalCore:
         t = time.perf_counter()
         parts = self._split(text)
         split_ms = (time.perf_counter() - t) * 1000
+        parts = self._rule_on_full_question(text, parts)
         results = [
             self._answer(part, question, i, context_block_id, name, split_ms, mode, session_id)
             for i, part in enumerate(parts)
@@ -157,6 +159,18 @@ class RetrievalCore:
         except ValueError:
             return whole
         return parts if valid_spans(text, parts) else whole
+
+    def _rule_on_full_question(self, text: str, parts: list[SubQuestion]) -> list[SubQuestion]:
+        """A rule hit on the full question that no part carries (dropped or cut by the split) wins."""
+        rule = match_rule(text, self._rules) if text else None
+        if rule is None:
+            return parts
+        part_rules = {r.id for p in parts if (r := match_rule(p.text, self._rules)) is not None}
+        if rule.id in part_rules:
+            return parts
+        # Flag only: the question and the rule's keywords may carry sensitive text.
+        trace.get_current_span().set_attribute("podium.ir_rule_full_question", True)
+        return [SubQuestion(text, 0, len(text))]
 
     def _answer(
         self,
@@ -174,7 +188,9 @@ class RetrievalCore:
         candidates: list[Candidate] = []
         rationale = ""
         confidence = 0.0
+        picker_confidence: float | None = None
         picked_id: str | None = None
+        final_id: str | None = None
 
         with clock.stage("rules_ms"):
             rule = match_rule(part.text, self._rules) if part.text else None
@@ -191,7 +207,7 @@ class RetrievalCore:
                 with clock.stage("pick_ms"):
                     pick = self._pick(part.text, candidates)
                 rationale, confidence = pick.rationale, _safe_confidence(pick.confidence)
-                picked_id = pick.block_id
+                picked_id, picker_confidence = pick.block_id, confidence
                 final_id = self._guarded(picked_id, candidates, blocks, context_id, part.text, retriever_name)
                 if final_id is not None and confidence >= self._s.match_confidence_threshold:
                     with clock.stage("pg_ms"):
@@ -215,6 +231,8 @@ class RetrievalCore:
             mode,
             session_id,
             picked_id,
+            final_id,
+            picker_confidence,
         )
         return result
 
@@ -354,7 +372,24 @@ class RetrievalCore:
         mode: str,
         session_id: str | None,
         picked_id: str | None = None,
+        final_id: str | None = None,
+        picker_confidence: float | None = None,
     ) -> None:
+        # Per candidate: `picked` = the model's choice, `final` = the block after the guards (set even
+        # when the part then abstains), `picker_confidence` on the picked entry. With `score` (the swapped
+        # block's score on the final entry) and `confidence` (effective), a swap is auditable from IDs and
+        # numbers alone, without a schema change.
+        entries = []
+        for c in candidates:
+            entry: dict[str, Any] = {
+                "block_id": c.block_id,
+                "score": c.score,
+                "picked": c.block_id == picked_id,
+                "final": c.block_id == final_id,
+            }
+            if c.block_id == picked_id and picker_confidence is not None:
+                entry["picker_confidence"] = round(picker_confidence, 4)
+            entries.append(entry)
         record = {
             "ts": datetime.now(UTC).isoformat(),
             "mode": mode,
@@ -366,10 +401,7 @@ class RetrievalCore:
             "abstained": result.abstained,
             "rule_id": result.rule_id,
             "confidence": round(confidence, 4),
-            "candidates": [
-                {"block_id": c.block_id, "score": c.score, "picked": c.block_id == picked_id}
-                for c in candidates
-            ],
+            "candidates": entries,
             "timings": result.timings,
         }
         try:

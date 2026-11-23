@@ -136,8 +136,8 @@ def test_match_log_records_candidates_scores_and_the_pickers_choice_without_text
     ask(adapters, [("FQ-001", 0.80), ("FQ-002", 0.40)], "FQ-001", conf=0.8)
     record = adapters.store.match_log[-1]
     assert record["candidates"] == [
-        {"block_id": "FQ-001", "score": 0.8, "picked": True},
-        {"block_id": "FQ-002", "score": 0.4, "picked": False},
+        {"block_id": "FQ-001", "score": 0.8, "picked": True, "final": True, "picker_confidence": 0.8},
+        {"block_id": "FQ-002", "score": 0.4, "picked": False, "final": False},
     ]
     assert record["confidence"] == 0.8
 
@@ -158,3 +158,16 @@ def test_family_margin_groups_candidates_with_the_shared_family_key(adapters, mo
     assert ask(adapters, pairs, "FQ-001", **kw).abstained
     monkeypatch.setattr(core, "family_id", lambda block_id: "one-family")
     assert not ask(adapters, pairs, "FQ-001", **kw).abstained
+
+
+def test_match_log_exposes_each_swap_as_ids_and_numbers(adapters):
+    """For the follow-up N1 issue: picked/final block, picker confidence, swapped score, final confidence."""
+    ask(adapters, [("FQ-001-P1", 0.70), ("FQ-001", 0.65)], "FQ-001-P1", conf=0.95)
+    record = adapters.store.match_log[-1]
+    picked = next(c for c in record["candidates"] if c["picked"])
+    final = next(c for c in record["candidates"] if c["final"])
+    assert (picked["block_id"], final["block_id"]) == ("FQ-001-P1", "FQ-001")
+    assert (picked["picker_confidence"], final["score"], record["confidence"]) == (0.95, 0.65, 0.95)
+    assert record["result_block_id"] == "FQ-001"  # confidence after a swap is still the picker's
+    allowed = {"block_id", "score", "picked", "final", "picker_confidence"}
+    assert all(set(c) <= allowed for c in record["candidates"])
