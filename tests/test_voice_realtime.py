@@ -446,9 +446,20 @@ def test_the_analyst_opens_the_call_after_session_updated(setup):
         sock.push({"type": "session.updated", "session": {}})
         await settle()
         [create] = sock.of_type("response.create")
-        text = create["response"]["instructions"]
+        assert "response" not in create  # a plain response keeps the session instructions in force
+        assert [e["type"] for e in sock.sent] == [
+            "session.update",
+            "conversation.item.create",
+            "response.create",
+        ]
+        [item] = _items(sock)
+        text = item["content"][0]["text"]
+        assert item["role"] == "system"
         assert "Hi, good morning." in text and "Can you walk us through guidance?" in text
-        assert [e["type"] for e in sock.sent] == ["session.update", "response.create"]
+        assert sock.of_type("session.update")[0]["session"]["instructions"] == "PERSONA PROMPT"
+        events = await drain(session, 2)
+        assert [e.type for e in events] == ["session.started", "figures.panel"]
+        assert events[1].data["block_id"] == "FQ-001"
         await session.close()
 
     run(go())
