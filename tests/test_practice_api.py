@@ -94,6 +94,45 @@ def test_transcribe_returns_text_from_raw_audio_body(role_client):
     assert r.headers["cache-control"] == "private, no-store"
 
 
+class _CapturingTranscriber:
+    def __init__(self):
+        self.types = []
+
+    def transcribe(self, audio: bytes, content_type: str) -> str:
+        self.types.append(content_type)
+        return "ok"
+
+
+@pytest.mark.parametrize(
+    ("header", "base"),
+    [
+        ("audio/webm", "audio/webm"),
+        ("audio/webm;codecs=opus", "audio/webm"),
+        ('Audio/WebM; codecs="opus"', "audio/webm"),
+        ("audio/mp4", "audio/mp4"),
+        ("audio/ogg;codecs=opus", "audio/ogg"),
+        ("audio/mpeg", "audio/mpeg"),
+        ("audio/wav", "audio/wav"),
+        ("audio/x-wav", "audio/x-wav"),
+    ],
+)
+def test_transcribe_accepts_allow_listed_audio_types(role_client, monkeypatch, header, base):
+    c = role_client("Executive")
+    capture = _CapturingTranscriber()
+    monkeypatch.setattr(c.app.state.adapters, "transcriber", capture)
+    r = c.post("/api/practice/transcribe", content=b"x", headers={"Content-Type": header})
+    assert r.status_code == 200 and capture.types == [base]
+
+
+@pytest.mark.parametrize("header", ["audio/flac", "video/webm", "audio/webm-x", "audio/", "audio/aac"])
+def test_transcribe_rejects_audio_types_outside_the_allow_list(role_client, monkeypatch, header):
+    c = role_client("Executive")
+    capture = _CapturingTranscriber()
+    monkeypatch.setattr(c.app.state.adapters, "transcriber", capture)
+    r = c.post("/api/practice/transcribe", content=b"x", headers={"Content-Type": header})
+    assert r.status_code == 415 and capture.types == []
+
+
 def test_transcribe_rejects_bad_input(role_client):
     c = role_client("Executive")
     assert (

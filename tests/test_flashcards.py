@@ -12,6 +12,7 @@ from app.adapters.factory import build_adapters
 from app.adapters.postgres import Database, PostgresStore
 from app.ingest.pipeline import ingest_collateral
 from app.models import KeyPoint, PointVerdict
+from app.practice.figures import extract_figures
 from app.practice.grading import grade_answer
 from tests.conftest import DATA_DIR, make_settings
 from tests.test_azure_adapters import _FakeChat, _FakePool, az_settings
@@ -72,6 +73,21 @@ def test_coaching_is_labelled_generated_and_cites_block_and_page(exec_client):
     for tip in card["coaching"]:
         assert tip["generated"] is True
         assert tip["cites"][0]["block_id"] == "FQ-011" and isinstance(tip["cites"][0]["page"], int)
+
+
+def test_mock_coaching_names_the_gap_by_topic_and_page_without_key_point_text_or_figures(
+    exec_client, ingested
+):
+    card = grade(exec_client, "FQ-011", PA["PA-026"]["answer"]).json()
+    topic = ingested[0].store.get_block("FQ-011")["topic"]
+    key_point_text = [p["text"] for p in card["points"]]
+    assert card["coaching"]
+    for tip in card["coaching"]:
+        text = tip["tip"]
+        page_ref = f"page {tip['cites'][0]['page']}"
+        assert topic in text and page_ref in text
+        assert not extract_figures(text.replace(page_ref, ""))
+        assert not any(kp.lower() in text.lower() for kp in key_point_text)
 
 
 def test_attempt_is_stored_with_input_mode(role_client, ingested):
