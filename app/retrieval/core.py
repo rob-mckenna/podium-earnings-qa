@@ -251,11 +251,12 @@ class RetrievalCore:
         picked_id = self._topic_tiebreak(picked_id, scores, blocks, text)
         block = blocks[picked_id]
         parent_id = block.get("parent_id")
+        child_margin = getattr(self._s, f"child_over_parent_margin_{retriever_name}", 0.0)
         if (
             block.get("kind") == "if_pressed"
             and not context_id
             and parent_id in scores
-            and scores[picked_id] - scores[parent_id] < self._s.child_over_parent_margin
+            and scores[picked_id] - scores[parent_id] < child_margin
         ):
             picked_id = parent_id
         if self._s.min_retrieval_score > 0 and scores[picked_id] < self._s.min_retrieval_score:

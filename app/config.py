@@ -61,7 +61,11 @@ class Settings(BaseSettings):
     match_confidence_threshold: float = 0.70
     candidate_top_k: int = 5
     # Guard 1: an if-pressed child must beat its own parent by this retrieval score when no context block.
-    child_over_parent_margin: float = 0.10
+    # Per retriever, in each retriever's own score units. search = semantic reranker score / 4, so 0.25 is one
+    # documented relevance band (learn.microsoft.com/azure/search/semantic-search-overview); pgvector scores
+    # sit within a few hundredths of each other, so 0.10 already covers its spread (#47).
+    child_over_parent_margin_search: float = 0.25
+    child_over_parent_margin_pgvector: float = 0.10
     # Guard 2: abstain when another family is within the margin (0 = off); min score 0 = off.
     min_retrieval_score: float = 0.0
     family_margin_search: float = 0.0
