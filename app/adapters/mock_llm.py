@@ -69,7 +69,7 @@ class MockSplitter:
 
 
 class MockCoach:
-    """Templated AI coaching: names the gap and points at the approved answer page. No approved wording."""
+    """Templated AI coaching: names the gap by topic and page only. No key-point wording, no figures."""
 
     def coach(
         self,
@@ -77,21 +77,21 @@ class MockCoach:
         verdicts: Sequence[PointVerdict],
         key_points: Sequence[KeyPoint] = (),
         pages: Sequence[int] = (),
+        topic: str | None = None,
     ) -> list[CoachTip]:
-        text = {kp.id: kp.text for kp in key_points}
         cite: dict[str, object] = {"block_id": block_id}
+        where = "the approved answer"
         if pages:
             cite["page"] = pages[0]
+            where += f" on page {pages[0]}"
+        subject = topic or "this question"
         actions = {
-            "missing": "You did not mention",
-            "partial": "Be more specific on",
-            "incorrect": "Check your wording on",
+            "missing": f"You left out a key point on {subject}. Review {where}.",
+            "incorrect": f"Something you said on {subject} does not match {where}. Check it there.",
+            "partial": f"Be more specific on {subject}. Review {where}.",
         }
-        return [
-            CoachTip(tip=f"{actions[v.verdict]}: {text.get(v.key_point_id, v.key_point_id)}", cites=(cite,))
-            for v in verdicts
-            if v.verdict in actions
-        ]
+        kinds = dict.fromkeys(v.verdict for v in verdicts if v.verdict in actions)
+        return [CoachTip(tip=actions[kind], cites=(cite,)) for kind in kinds]
 
 
 class MockKeyPointExtractor:

@@ -14,10 +14,10 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from app.adapters.azure_common import call
 from app.adapters.azure_openai import _OpenAIBase
 from app.models import CoachTip, KeyPoint, PointVerdict
 from app.practice.figures import figure_items
-from app.resilience import MAX_RETRIES
 
 MAX_KEY_POINTS = 12
 MAX_TIPS = 5
@@ -193,6 +193,7 @@ class AzureCoach(_OpenAIBase):
         verdicts: Sequence[PointVerdict],
         key_points: Sequence[KeyPoint] = (),
         pages: Sequence[int] = (),
+        topic: str | None = None,
     ) -> list[CoachTip]:
         text = {kp.id: kp.text for kp in key_points}
         gaps = [v for v in verdicts if v.verdict != "covered" and v.key_point_id in text]
@@ -210,11 +211,7 @@ class AzureCoach(_OpenAIBase):
 class AzureKeyPointExtractor(_OpenAIBase):
     def extract(self, block_id: str, answer_bullets: Sequence[str]) -> list[KeyPoint]:
         user = "\n".join(f"- {b}" for b in answer_bullets)
-        for attempt in range(MAX_RETRIES + 1):
-            raw = self._chat_json("keypoints", EXTRACT_SYSTEM, user, EXTRACT_JSON_SCHEMA)
-            try:
-                return parse_extract(raw, block_id)
-            except ValueError:
-                if attempt == MAX_RETRIES:
-                    raise
-        raise AssertionError("unreachable")
+        chat = self._chat_op("keypoints", EXTRACT_SYSTEM, user, EXTRACT_JSON_SCHEMA)
+        # Invalid JSON raises ValueError inside the attempt, so transport and schema failures share one
+        # budget: 1 call plus at most 2 retries (guardrail 19), never retries nested inside retries.
+        return call("openai.chat.keypoints", lambda timeout_s: parse_extract(chat(timeout_s), block_id))
