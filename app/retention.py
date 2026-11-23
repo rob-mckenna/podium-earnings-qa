@@ -48,8 +48,14 @@ def purge_expired(store: Any, days: int, now: datetime | None = None) -> dict[st
 
 def purge_safely(store: Any, days: int, now: datetime | None = None) -> dict[str, int] | None:
     """`purge_expired` that never raises: errors are logged by type only (messages can echo row data)."""
+    return _purge_current(lambda: store, days, now)
+
+
+def _purge_current(
+    store_fn: Callable[[], Any], days: int, now: datetime | None = None
+) -> dict[str, int] | None:
     try:
-        return purge_expired(store, days, now)
+        return purge_expired(store_fn(), days, now)
     except Exception as exc:  # noqa: BLE001 - a failed purge must not stop the app; the next run retries
         _log.warning("retention purge failed (%s); retrying at the next scheduled run", type(exc).__name__)
         return None
@@ -61,7 +67,9 @@ async def run_retention(
     interval_s: float = PURGE_INTERVAL_S,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> None:
-    """Purge now, then every `interval_s`, until cancelled. The purge runs in a worker thread."""
+    """Purge now, then every `interval_s`, until cancelled. The purge (and the store lookup) runs in a worker
+    thread inside the error guard, so no failure ends the loop. Shutdown can wait up to about 3 x 60 s
+    (PostgreSQL attempts x PURGE_TIMEOUT_S, plus backoff) for a purge that is already running."""
     while True:
-        await asyncio.to_thread(purge_safely, store_fn(), days)
+        await asyncio.to_thread(_purge_current, store_fn, days)
         await sleep(interval_s)
