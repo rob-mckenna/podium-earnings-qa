@@ -131,6 +131,17 @@ podium-az() {   # usage: podium-az [--login]
    ```
    Entra admin center → Enterprise applications → podium-earnings-qa → Users and groups: assign
    exec-demo → Executive, ir-demo → IR and Admin.
+5. **(tenant admin) Grant admin consent once.** Assignment is required on the enterprise app
+   (`appRoleAssignmentRequired=true`), so users can't consent for themselves. Without this step, sign-in stops at
+   Entra's **"Need admin approval"** page (AADSTS90094). A user with **Application Administrator**, **Cloud
+   Application Administrator** or **Privileged Role Administrator** runs one of:
+   ```bash
+   az ad app permission admin-consent --id <app-client-id>
+   ```
+   or Entra admin center → Enterprise applications → podium-earnings-qa → Permissions → **Grant admin consent**,
+   or opens `https://login.microsoftonline.com/<tenant-id>/adminconsent?client_id=<app-client-id>`.
+   See [Unexpected error when performing consent](https://learn.microsoft.com/entra/identity/enterprise-apps/application-sign-in-unexpected-user-consent-error)
+   and [Grant tenant-wide admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent).
 
 ✅ **Checkpoint:** `terraform output` shows `app_url`, `foundry_project_endpoint`, `postgres_fqdn`,
 `private_endpoint_ips` (foundry, search, postgres) and `storage_accounts_created = 0`.
@@ -420,6 +431,7 @@ az ad app delete --id <appId>        # (human) optional
 | Someone suggests creating a hub to unlock a Foundry feature | Don't: hubs are the legacy model and bring a storage account the policy blocks. Use the Foundry project; log the gap |
 | Policy denial during apply | Read the policy name in the error; add required `tags` or adjust the matching variable after a decision |
 | Sign-in loop or 401 | Redirect URI missing (Module 1 step 4), ID tokens not enabled, or the user has no app role |
+| Entra shows "Need admin approval" at sign-in | No tenant-wide admin consent yet while assignment is required — a tenant admin completes Module 1 step 5 |
 | Executive sees "Access denied" on Admin/IR pages | Expected — role-based UI; sign in as ir-demo |
 | App is slow on the first request, or readiness is red for PostgreSQL the morning of a demo | The demo runs on **B1 without always-on** (first request after idle is slow), and a nightly governance job stops PostgreSQL (~05:05 UTC). Start it and wait for `Ready`: `az postgres flexible-server start -g <resource group> -n <postgres server name>`, then `az postgres flexible-server show -g <resource group> -n <postgres server name> --query state -o tsv`. Open the app a few minutes before you present |
 | Readiness red for PostgreSQL right after deploy | Entra admin/role propagation: wait 5 minutes, restart the app |
