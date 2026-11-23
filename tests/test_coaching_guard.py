@@ -143,8 +143,9 @@ def test_mock_coach_cannot_emit_figures_for_any_card():
     data = json.loads((grading_eval.DEFAULT_DATA_DIR / "focus_questions.json").read_text("utf-8"))
     verdicts = [PointVerdict("X", v, "") for v in ("missing", "partial", "incorrect")]
     for fq in data["focus_questions"]:
-        for tip in MockCoach().coach(fq["id"], verdicts, (), fq.get("pages") or [], topic=fq.get("topic")):
-            assert not tip_figures(tip.tip), fq["id"]
+        tips = MockCoach().coach(fq["id"], verdicts, (), fq.get("pages") or [], topic=fq.get("topic"))
+        assert tips and not any(tip_figures(t.tip) for t in tips), fq["id"]
+        assert guard_tips(tips, (), "drop_all", fq.get("topic")) == tips, fq["id"]
 
 
 def test_grade_api_returns_no_coaching_when_every_tip_has_an_unapproved_figure(

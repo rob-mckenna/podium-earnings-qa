@@ -212,7 +212,9 @@ async def rehearsal_ws(
         if remaining <= 0:
             reason = "max_duration"
         else:
-            tools = RehearsalTools(RetrievalCore(adapters, settings), adapters, session_id)
+            tools = RehearsalTools(
+                RetrievalCore(adapters, settings), adapters, session_id, settings.coaching_figure_policy
+            )
             bank = await run_in_threadpool(question_bank, adapters.store, rs.sections)
             config = VoiceConfig(
                 persona=rs.persona,

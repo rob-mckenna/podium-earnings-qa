@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth import Principal, require_roles
 from app.models import KeyPoint, PointVerdict
+from app.practice.coaching import coach_with_guard
 from app.practice.figures import figure_items
 from app.practice.grading import GradedPoint, grade_answer, score
 
@@ -190,12 +191,8 @@ def grade(
     except Exception as exc:  # noqa: BLE001 - never return a guessed scorecard
         raise HTTPException(status_code=503, detail="grading is unavailable") from exc
     verdicts = [PointVerdict(g.key_point_id, g.verdict, g.evidence_quote) for g in graded]
-    try:
-        coaching = adapters.coach.coach(
-            block_id, verdicts, key_points, block.get("pages") or [], topic=block.get("topic")
-        )
-    except Exception:  # noqa: BLE001 - coaching is optional
-        coaching = []
+    policy = request.app.state.settings.coaching_figure_policy
+    coaching = coach_with_guard(adapters.coach, block, verdicts, key_points, policy)
     card = build_scorecard(block, key_points, graded, coaching)
     adapters.store.add_attempt(
         {

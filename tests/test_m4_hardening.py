@@ -124,10 +124,12 @@ def test_shared_number_or_year_alone_is_not_overlap():
     ].verdict == ("missing")
 
 
-def test_covered_is_not_downgraded_by_the_overlap_rule():
+def test_covered_paraphrase_without_a_shared_content_word_is_capped_at_partial():
+    # #34 L1 (Rob): a `covered` on a point without figures needs content-word overlap, like `partial` does.
+    # A paraphrase with no shared word is the accepted cost: it is partial, never missing.
     answer = "We make money at a healthy clip."
     verdict = PointVerdict("B-KP1", "covered", answer)
-    assert apply_guards([_kp("Margin expansion continues")], [verdict], answer)[0].verdict == "covered"
+    assert apply_guards([_kp("Margin expansion continues")], [verdict], answer)[0].verdict == "partial"
 
 
 class _CountingGrader:

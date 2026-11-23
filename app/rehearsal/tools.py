@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.models import KeyPoint, PointVerdict, VoiceEvent
+from app.practice.coaching import coach_with_guard
 from app.practice.figures import extract_figures
 from app.practice.flashcards import build_scorecard
 from app.practice.grading import grade_answer as run_grader
@@ -56,9 +57,12 @@ class ToolResult:
 
 
 class RehearsalTools:
-    def __init__(self, core: Any, adapters: Any, session_id: str) -> None:
+    def __init__(
+        self, core: Any, adapters: Any, session_id: str, coaching_figure_policy: str = "approved_only"
+    ) -> None:
         self._core = core
         self._a = adapters
+        self._coaching_figure_policy = coaching_figure_policy
         self._session_id = session_id
         self.candidate_ids: set[str] = set()
         self.current_block: str | None = None
@@ -147,12 +151,7 @@ class RehearsalTools:
         except Exception:  # noqa: BLE001 - never return a guessed grade
             return ToolResult({"error": "grading_unavailable"})
         verdicts = [PointVerdict(g.key_point_id, g.verdict, g.evidence_quote) for g in graded]
-        try:
-            coaching = self._a.coach.coach(
-                block_id, verdicts, key_points, block.get("pages") or [], topic=block.get("topic")
-            )
-        except Exception:  # noqa: BLE001 - coaching is optional
-            coaching = []
+        coaching = coach_with_guard(self._a.coach, block, verdicts, key_points, self._coaching_figure_policy)
         card = build_scorecard(block, key_points, graded, coaching)
         output = {
             "block_id": block_id,
