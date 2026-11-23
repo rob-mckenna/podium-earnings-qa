@@ -9,6 +9,7 @@ from pathlib import Path
 
 from app.adapters.factory import build_adapters
 from app.config import get_settings
+from app.index_sync import IndexSyncError
 from app.ingest.chunker import IngestError
 from app.ingest.pipeline import ingest_collateral
 from app.seed import ensure_schema
@@ -39,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
         adapters = build_adapters(settings)
         ensure_schema(adapters)
         report = ingest_collateral(path.read_bytes(), path.name, adapters, settings, force=force)
-    except IngestError as exc:
+    except (IngestError, IndexSyncError) as exc:
         print(f"ingest failed: {exc}", file=sys.stderr)
         return 1
     except Exception as exc:  # noqa: BLE001 - CLI boundary: error class only, never collateral text

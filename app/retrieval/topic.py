@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 from collections.abc import Sequence
@@ -14,12 +15,14 @@ def _contains(text: str, term: str) -> bool:
     return re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", text) is not None
 
 
-def load_synonym_terms(data_dir: Path) -> list[list[str]]:
+@functools.lru_cache(maxsize=8)
+def load_synonym_terms(data_dir: Path) -> tuple[tuple[str, ...], ...]:
+    """Lower-cased synonym groups; read once per process per data directory (the file is static data)."""
     path = data_dir / "synonyms.json"
     if not path.is_file():
-        return []
+        return ()
     groups = json.loads(path.read_text(encoding="utf-8")).get("groups", [])
-    return [[t.lower() for t in g.get("terms", [])] for g in groups]
+    return tuple(tuple(t.lower() for t in g.get("terms", [])) for g in groups)
 
 
 def topic_concepts(

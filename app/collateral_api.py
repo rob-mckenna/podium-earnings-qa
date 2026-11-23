@@ -12,6 +12,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from app.auth import Principal, require_roles
+from app.index_sync import IndexSyncError
 from app.ingest.chunker import IngestError
 from app.ingest.pipeline import ingest_collateral
 from app.seed import ensure_schema, seed
@@ -133,6 +134,8 @@ def admin_ingest(request: Request, _: Principal = Depends(_admin)) -> dict[str, 
         report = ingest_collateral(path.read_bytes(), path.name, adapters, settings)
     except IngestError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except IndexSyncError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     return report.to_dict()
 
 

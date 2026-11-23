@@ -8,14 +8,13 @@ mapping copies an allow-list of fields so nothing else can slip in.
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from app.adapters.azure_common import call, credential, sdk_client_kwargs
 from app.config import Settings
-from app.models import Candidate, SearchContext
+from app.models import Candidate, SearchContext, parent_block_id
 
 CONTEXT_BOOST = 0.15
 RERANKER_MAX = 4.0
@@ -23,7 +22,6 @@ UPLOAD_BATCH = 100
 VECTOR_PROFILE = "podium-vector-profile"
 VECTOR_ALGORITHM = "podium-hnsw"
 SEMANTIC_CONFIG = "podium-semantic"
-_CHILD_ID = re.compile(r"^(?P<parent>.+)-P\d+$")
 _SELECT = ["id", "doc_type", "block_id", "parent_id", "text"]
 
 
@@ -119,8 +117,8 @@ def to_search_document(doc: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError("placemat blocks are never indexed")
     doc_id = doc.get("id") or doc["block_id"]
     parent = doc.get("parent_id")
-    if parent is None and (m := _CHILD_ID.match(doc["block_id"])):
-        parent = m["parent"]
+    if parent is None:
+        parent = parent_block_id(doc["block_id"])
     return {
         "id": doc_id,
         "doc_type": doc["doc_type"],

@@ -16,9 +16,10 @@ from dataclasses import dataclass
 from typing import Any
 
 INTERNAL_MARKER = "[Internal]"
-# `[Internal]` plus variants such as `[INTERNAL only]` or `[Internal use only]`: bracketed, with up to four
-# trailing words. The brackets keep ordinary prose ("internal controls") from matching.
-_MARKER = r"\[\s*internal\b(?:[\s:,\-\u2013\u2014]+[a-z]+){0,4}\s*\]"
+# `[Internal]` plus variants such as `[INTERNAL only]`, `[Internal/IR only]` or `[Internal use only, do not
+# share]`: a bracket that opens with the word "internal", whatever follows up to the closing bracket on the
+# same line. The brackets keep ordinary prose ("internal controls") from matching.
+_MARKER = r"\[\s*internal\b[^\[\]\n]{0,80}\]"
 _MARKER_RE = re.compile(_MARKER, re.IGNORECASE)
 _MARKER_STRIP_RE = re.compile(r"\s*" + _MARKER + r"\s*", re.IGNORECASE)
 _HEX_RE = re.compile(r"^#?([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$", re.IGNORECASE)
@@ -38,6 +39,8 @@ _NAMED = {
     "gainsboro": "dcdcdc",
     "whitesmoke": "f5f5f5",
 }
+# Read without a parse error but never grey; anything else unparseable is counted as unrecognised.
+_KNOWN_NOT_GREY = {"", "transparent", "none", "inherit", "initial", "white", "black"}
 _GREY_TOLERANCE = 8
 _GREY_MIN, _GREY_MAX = 0xB0, 0xF2  # up to Word's lightest grey highlight, #F2F2F2
 
@@ -50,6 +53,7 @@ class InternalDetection:
     method: str  # "style" when the DI style path found anything, otherwise "marker"
     unclassified_grey: int = 0  # grey style spans that overlap no paragraph text (a count, never text)
     orphan_spans: tuple[tuple[int, int], ...] = ()  # content ranges with grey outside every paragraph
+    unrecognised_colours: int = 0  # background styles whose colour format could not be read (a count)
 
 
 def _channel(token: str) -> int | None:
@@ -60,7 +64,9 @@ def _channel(token: str) -> int | None:
     return round(value) if 0 <= value <= 255 else None
 
 
-def _rgb(color: str) -> tuple[int, int, int] | None:
+def _readings(color: str) -> list[tuple[int, int, int]]:
+    """Every plausible RGB reading of a colour. Eight hex digits are ambiguous (#rrggbbaa in CSS, aarrggbb
+    in Office/ARGB), so both readings are returned and the caller fails closed if either is grey."""
     text = color.strip().lower()
     if text in _NAMED:
         text = _NAMED[text]
@@ -69,25 +75,33 @@ def _rgb(color: str) -> tuple[int, int, int] | None:
         h = m.group(1)
         if len(h) == 3:
             h = "".join(c * 2 for c in h)
-        return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)  # an alpha pair, if any, is ignored
+        out = [(int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))]
+        if len(h) == 8:
+            out.append((int(h[2:4], 16), int(h[4:6], 16), int(h[6:8], 16)))
+        return out
     m = _RGB_RE.match(text)
     if m:
         channels = [_channel(g) for g in m.groups()]
         if None not in channels:
-            return channels[0], channels[1], channels[2]  # type: ignore[return-value]
-    return None
+            return [(channels[0], channels[1], channels[2])]  # type: ignore[list-item]
+    return []
+
+
+def _grey_rgb(r: int, g: int, b: int) -> bool:
+    return max(r, g, b) - min(r, g, b) <= _GREY_TOLERANCE and _GREY_MIN <= (r + g + b) / 3 <= _GREY_MAX
 
 
 def is_grey(color: str | None) -> bool:
     """Neutral light grey (the highlight used for internal-only text), not white, yellow or dark grey.
 
-    Accepts #rgb, #rrggbb, #rrggbbaa, rgb()/rgba() (numbers or percentages) and CSS grey names.
+    Accepts #rgb, #rrggbb, 8-digit #rrggbbaa or ARGB #aarrggbb, rgb()/rgba() (numbers or percentages) and
+    CSS grey names.
     """
-    rgb = _rgb(color or "")
-    if rgb is None:
-        return False
-    r, g, b = rgb
-    return max(r, g, b) - min(r, g, b) <= _GREY_TOLERANCE and _GREY_MIN <= (r + g + b) / 3 <= _GREY_MAX
+    return any(_grey_rgb(*rgb) for rgb in _readings(color or ""))
+
+
+def is_recognised_colour(color: str) -> bool:
+    return color.strip().lower() in _KNOWN_NOT_GREY or bool(_readings(color))
 
 
 def orphan_regions(layout: Mapping[str, Any], spans: Sequence[tuple[int, int]]) -> list[dict[str, Any]]:
@@ -212,4 +226,10 @@ def detect_internal(layout: Mapping[str, Any]) -> InternalDetection:
         method="style" if by_style else "marker",
         unclassified_grey=len(set(intervals) - touched),
         orphan_spans=tuple(orphans),
+        unrecognised_colours=sum(
+            1
+            for style in layout.get("styles") or []
+            if isinstance(style.get("backgroundColor"), str)
+            and not is_recognised_colour(style["backgroundColor"])
+        ),
     )

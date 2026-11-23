@@ -26,6 +26,8 @@ _FURNITURE_TEXT = {"continued on next page", "return to index"}
 _FURNITURE_RE = re.compile(r"^(©.*|page\s+\d+)$", re.IGNORECASE)
 # DI reads the middle dot as "." or "·" and may label a heading sectionHeading, title or nothing.
 _HEADING_RE = re.compile(r"^(FQ-[A-Z0-9]+(?:-[A-Z0-9]+)*)\s*[·•.]\s+(.+?)(?:\s+\((\d+) of (\d+)\))?$")
+# A placemat topic line ends with its page reference; it is a link even when written with a heading separator.
+_PAGE_REF_END_RE = re.compile(r"\(p\.\s*\d+\)\s*$")
 _PLACEMAT_TITLE_RE = re.compile(r"^Executive placemat\s*[—–\-]\s*")
 _PRESSED_RE = re.compile(r"^If pressed on (.+?):$")
 _LINK_RE = re.compile(r"(FQ-[A-Z0-9]+(?:-[A-Z0-9]+)*)\b[^\n]*?\(p\.\s*(\d+)\)")
@@ -145,7 +147,7 @@ def chunk_layout(
             add(placemat, i)
             continue
 
-        heading = _HEADING_RE.match(text) if len(text) <= 160 else None
+        heading = _HEADING_RE.match(text) if len(text) <= 160 and not _PAGE_REF_END_RE.search(text) else None
         if heading:
             block_id, topic, part = heading.group(1), heading.group(2), heading.group(3)
             placemat = None
