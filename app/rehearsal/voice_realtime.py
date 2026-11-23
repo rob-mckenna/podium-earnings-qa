@@ -55,6 +55,7 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
         }
 
     async def _after_open(self) -> None:
+        self._response_active = self._response_pending = False  # a new upstream session starts idle
         for h in self._history:
             analyst = h["role"] == "analyst"
             await self._send(
@@ -152,8 +153,18 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
             task = asyncio.create_task(self._call_tool(ev))
             self._tool_tasks.add(task)
             task.add_done_callback(self._tool_tasks.discard)
+        elif kind == "response.created":
+            self._response_active = True
+        elif kind == "response.done":
+            self._response_active = False
+            if self._response_pending:
+                self._response_pending = False
+                await self._send({"type": "response.create"})
         elif kind == "error":
             err = ev.get("error") or {}
+            if err.get("code") == "conversation_already_has_active_response":
+                self._response_pending = True  # retried on response.done; not an error for the browser
+                return
             self._emit("error", {"code": err.get("code") or "upstream_error"})
 
     async def _call_tool(self, ev: dict[str, Any]) -> None:
@@ -171,7 +182,7 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
                     },
                 }
             )
-            await self._send({"type": "response.create"})
+            await self._request_response()
 
     def _run_tool(self, name: Any, raw_args: Any) -> ToolResult:
         try:
