@@ -61,7 +61,7 @@ class Settings(BaseSettings):
     # Guard 2: abstain when another family is within the margin (0 = off); min score 0 = off.
     min_retrieval_score: float = 0.0
     family_margin_search: float = 0.0
-    family_margin_pgvector: float = 0.02
+    family_margin_pgvector: float = 0.01
     # Topic tiebreak: a topic-matching candidate this close in score replaces a non-matching pick.
     topic_score_window: float = 0.15
     collateral_pdf: str = "data/focus_questions.pdf"
