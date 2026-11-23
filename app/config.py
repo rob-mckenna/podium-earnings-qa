@@ -6,13 +6,15 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Role = Literal["Executive", "IR", "Admin"]
 ROLES: tuple[str, ...] = ("Executive", "IR", "Admin")
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+
+MAX_RETENTION_DAYS = 36500
 
 
 class Settings(BaseSettings):
@@ -40,6 +42,8 @@ class Settings(BaseSettings):
     voice_token_scope: str = "https://cognitiveservices.azure.com/.default"
     rehearsal_max_session_s: float = 1800.0
     rehearsal_resume_grace_s: float = 60.0
+    # practice_attempt, rehearsal_session and rehearsal_turn rows older than this are purged (app.retention).
+    attempt_retention_days: int = 90
     speech_diarization_enabled: bool = False
     speech_resource_id: str = ""
 
@@ -81,6 +85,19 @@ class Settings(BaseSettings):
 
     # Not in section 8: where the synthetic data lives (mock DI, mock search, key-point reference).
     data_dir: str = "data"
+
+    @field_validator("attempt_retention_days", mode="before")
+    @classmethod
+    def _retention_days(cls, value: object) -> int:
+        """Whole days only: no silent fallback, rounding or bool-as-int."""
+        whole = (isinstance(value, int) and not isinstance(value, bool)) or (
+            isinstance(value, str) and value.strip().isdigit()
+        )
+        if not whole or not 1 <= int(value) <= MAX_RETENTION_DAYS:  # type: ignore[arg-type]
+            raise ValueError(
+                f"ATTEMPT_RETENTION_DAYS must be a whole number of days from 1 to {MAX_RETENTION_DAYS}"
+            )
+        return int(value)  # type: ignore[arg-type]
 
     @model_validator(mode="after")
     def _validate(self) -> Settings:
