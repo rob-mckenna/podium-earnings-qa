@@ -304,6 +304,30 @@ def test_the_background_task_purges_at_startup_then_on_every_interval_and_surviv
     assert sleeps == [86400.0, 86400.0, 86400.0]
 
 
+def test_a_store_lookup_failure_is_logged_and_the_next_run_still_happens(caplog):
+    lookups: list[str] = []
+    store = InMemoryStore()
+
+    def store_fn():
+        lookups.append("lookup")
+        if len(lookups) == 1:
+            raise RuntimeError(f"adapters missing for {OID}: {SECRET}")
+        return store
+
+    sleeps: list[float] = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+        if len(sleeps) >= 2:
+            raise asyncio.CancelledError
+
+    with caplog.at_level(logging.WARNING, logger="app.retention"), pytest.raises(asyncio.CancelledError):
+        asyncio.run(retention.run_retention(store_fn, 90, interval_s=86400.0, sleep=fake_sleep))
+    assert lookups == ["lookup", "lookup"] and sleeps == [86400.0, 86400.0]
+    assert "retention purge failed (RuntimeError)" in caplog.text
+    assert SECRET not in caplog.text and OID not in caplog.text
+
+
 def test_the_app_starts_and_serves_when_the_startup_purge_fails(monkeypatch, caplog):
     from fastapi.testclient import TestClient
 
