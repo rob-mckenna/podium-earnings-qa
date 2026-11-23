@@ -158,3 +158,17 @@ def test_transcribe_upstream_failure_returns_safe_503(role_client):
     r = c.post("/api/practice/transcribe", content=b"x", headers={"Content-Type": "audio/wav"})
     assert r.status_code == 503
     assert r.json() == {"detail": "transcription is unavailable"}
+
+
+def test_ask_still_answers_when_the_match_log_write_fails(ingested, ingested_settings):
+    """#30 N5/NB6: an audit-log failure after an answer was found must not become a 500."""
+    import dataclasses
+
+    from tests.conftest import client_for
+    from tests.test_retrieval_core import FailingLogStore
+
+    adapters = dataclasses.replace(ingested[0], store=FailingLogStore(ingested[0].store))
+    r = client_for(adapters, ingested_settings, "Executive").post(
+        "/api/practice/ask", json={"question": EPS_Q}
+    )
+    assert r.status_code == 200 and r.json()["parts"][0]["match"]["block_id"] == "FQ-001"

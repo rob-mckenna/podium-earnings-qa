@@ -327,3 +327,75 @@ def test_search_context_is_passed_to_the_retriever(adapters, settings):
     adapters.retrievers = {"search": Spy([])}
     RetrievalCore(adapters, settings).ask("anything", context_block_id="FQ-001")
     assert captured["context"] == SearchContext("FQ-001") and len(captured["vector"]) == 1536
+
+
+# --- #30 N5/NB6: an audit-log failure never turns a found answer into an error ---------------------------
+
+
+class FailingLogStore:
+    def __init__(self, inner):
+        self._inner = inner
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def log_match(self, record):
+        raise RuntimeError(f"insert failed: {record['question']}")
+
+
+def test_log_match_failure_still_returns_the_answer_and_logs_no_question(adapters, settings, caplog):
+    adapters.store = FailingLogStore(adapters.store)
+    with caplog.at_level("WARNING"):
+        res = RetrievalCore(adapters, settings).ask(EPS_Q)
+    assert res.parts[0].match["block_id"] == "FQ-001" and not res.abstained
+    assert "RuntimeError" in caplog.text
+    assert "EPS" not in caplog.text and "fiscal 2027" not in caplog.text
+
+
+# --- #30 N6: synonyms are loaded once per process; one family-key helper ---------------------------------
+
+
+def test_synonyms_are_read_once_across_cores(adapters, settings, monkeypatch):
+    from pathlib import Path
+
+    from app.retrieval import topic
+
+    topic.load_synonym_terms.cache_clear()
+    reads: list[str] = []
+    original = Path.read_text
+
+    def spy(self, *a, **k):
+        if self.name == "synonyms.json":
+            reads.append(str(self))
+        return original(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", spy)
+    first = RetrievalCore(adapters, settings, rules=[])
+    first._synonyms[0].append("mutated")
+    second = RetrievalCore(adapters, settings, rules=[])
+    assert len(reads) == 1
+    assert "mutated" not in second._synonyms[0] and second._synonyms
+
+
+@pytest.mark.parametrize(
+    ("block_id", "family"),
+    [
+        ("FQ-001", "FQ-001"),
+        ("FQ-001-P1", "FQ-001"),
+        ("FQ-001-P12", "FQ-001"),
+        ("FQ-PS-001", "FQ-PS-001"),
+        ("FQ-PS-001-P2", "FQ-PS-001"),
+        ("FQ-R01", "FQ-R01"),
+        ("FQ-001-PX", "FQ-001-PX"),
+    ],
+)
+def test_family_key_is_one_rule_shared_by_core_and_search_mapping(block_id, family):
+    from app.adapters.azure_search import to_search_document
+    from app.models import family_id, parent_block_id
+
+    assert family_id(block_id) == family
+    mapped = to_search_document(
+        {"block_id": block_id, "doc_type": "variant", "text": "t", "embedding": [0.0]}
+    )
+    assert mapped["parent_id"] == parent_block_id(block_id)
+    assert (parent_block_id(block_id) or block_id) == family
