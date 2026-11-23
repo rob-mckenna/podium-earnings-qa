@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
+from app.security_headers import content_security_policy
 from tests.conftest import make_settings
 from tests.test_auth import principal_header
 
@@ -37,14 +38,14 @@ STATIC_HEADERS = {
     "referrer-policy": "same-origin",
     "permissions-policy": "microphone=(self), camera=(), geolocation=()",
     "cross-origin-opener-policy": "same-origin",
-    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "strict-transport-security": "max-age=31536000",
 }
 
 EXPECTED_DIRECTIVES = {
     "default-src": "'self'",
     "script-src": "'self'",
     "style-src": "'self'",
-    "img-src": "'self' data:",
+    "img-src": "'self'",
     "worker-src": "'self'",
     "media-src": "'self'",
     "font-src": "'self'",
@@ -62,7 +63,16 @@ def _directives(csp: str) -> dict[str, str]:
 
 @pytest.mark.parametrize(
     "path",
-    ["/", "/static/ask.html", "/static/js/main.js", "/static/css/app.css", "/api/me", "/healthz", "/nope"],
+    [
+        "/",
+        "/static/ask.html",
+        "/static/js/main.js",
+        "/static/css/app.css",
+        "/static/favicon.svg",
+        "/api/me",
+        "/healthz",
+        "/nope",
+    ],
 )
 def test_security_headers_on_html_api_static_and_errors(client, path):
     r = client.get(path)
@@ -82,7 +92,26 @@ def test_csp_connect_src_allows_websocket_origin_of_request_host():
     assert csp["connect-src"] == "'self' wss://podium-demo.azurewebsites.net"
 
 
-@pytest.mark.parametrize("host", ["evil.example; script-src *", "a b", "x'y", ""])
+def test_csp_connect_src_prefers_website_hostname_over_request_host():
+    app = create_app(make_settings(website_hostname="podium-demo.azurewebsites.net"))
+    c = TestClient(app, base_url="https://forged.example")
+    csp = _directives(c.get("/").headers["content-security-policy"])
+    assert csp["connect-src"] == "'self' wss://podium-demo.azurewebsites.net"
+
+
+def test_csp_falls_back_to_request_host_when_website_hostname_is_unsafe():
+    app = create_app(make_settings(website_hostname="bad host\n"))
+    c = TestClient(app, base_url="https://podium-demo.azurewebsites.net")
+    csp = _directives(c.get("/").headers["content-security-policy"])
+    assert csp["connect-src"] == "'self' wss://podium-demo.azurewebsites.net"
+
+
+def test_csp_trailing_newline_host_is_rejected():
+    assert "wss://" not in content_security_policy("podium.example\n")
+    assert "wss://" not in content_security_policy(None, "podium.example\n")
+
+
+@pytest.mark.parametrize("host", ["evil.example; script-src *", "a b", "x'y", "", "podium.example\n"])
 def test_csp_ignores_unsafe_host_header(client, host):
     csp = client.get("/healthz", headers={"Host": host}).headers["content-security-policy"]
     assert _directives(csp)["connect-src"] == "'self'"
@@ -101,3 +130,17 @@ def test_api_cache_control_is_kept_alongside_security_headers(client):
     r = client.get("/api/me")
     assert r.headers["cache-control"] == "private, no-store"
     assert r.headers["x-content-type-options"] == "nosniff"
+
+
+def test_unhandled_500_carries_security_headers():
+    app = create_app(make_settings())
+
+    @app.get("/boom")
+    def boom() -> None:
+        raise RuntimeError("boom")
+
+    r = TestClient(app, raise_server_exceptions=False).get("/boom")
+    assert r.status_code == 500 and r.text == "Internal Server Error"
+    for name, value in STATIC_HEADERS.items():
+        assert r.headers.get(name) == value, name
+    assert _directives(r.headers["content-security-policy"])["default-src"] == "'self'"

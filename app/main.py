@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -50,12 +50,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.headers.setdefault("Cache-Control", "private, no-store")
         return response
 
+    def _security_headers(request: Request) -> dict[str, str]:
+        return security_headers(
+            request.headers.get("host"), settings.csp_report_only, settings.website_hostname
+        )
+
     @app.middleware("http")
     async def add_security_headers(request: Request, call_next):
         response = await call_next(request)
-        for name, value in security_headers(request.headers.get("host"), settings.csp_report_only).items():
+        for name, value in _security_headers(request).items():
             response.headers.setdefault(name, value)
         return response
+
+    @app.exception_handler(Exception)
+    async def unhandled_error(request: Request, exc: Exception) -> PlainTextResponse:
+        """ServerErrorMiddleware runs outside `add_security_headers`, so 500s get the headers here."""
+        return PlainTextResponse("Internal Server Error", status_code=500, headers=_security_headers(request))
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

@@ -531,7 +531,8 @@ PostgreSQL.
 | `AUTH_MODE` / `MOCK_ROLE` | `easyauth` / — | `mock` only with `MOCK_AZURE=true` |
 | `MOCK_AZURE` | `false` (App Service), `true` (`.env.example`) | |
 | `APPLICATIONINSIGHTS_CONNECTION_STRING` / `OTEL_SERVICE_NAME` | — / `podium` | |
-| `CSP_REPORT_ONLY` | `false` | `true` sends the Content-Security-Policy as `Content-Security-Policy-Report-Only` (browser logs violations, nothing blocked) for smoke tests |
+| `CSP_REPORT_ONLY` | `false` | `true` sends the Content-Security-Policy as `Content-Security-Policy-Report-Only` (violations appear only in the browser console; no `report-uri`/`report-to`, nothing blocked) for smoke tests |
+| `WEBSITE_HOSTNAME` | set by App Service | Host for the CSP `connect-src wss://<host>`; unset locally, where the validated request Host is used |
 | `SCM_DO_BUILD_DURING_DEPLOYMENT` / `PIP_INDEX_URL` | `true` / `<approved-python-index-url>` | Build-time install from the approved index |
 
 Provide `.env.example` for local mock mode. Never commit `.env`.
