@@ -295,6 +295,50 @@ def test_history_is_replayed_as_quiet_context_after_the_session_start(setup):
     run(go())
 
 
+def test_the_analyst_opens_the_call_after_session_started(setup):
+    import dataclasses
+
+    adapters, settings, tools, config = setup
+    bank = [
+        {
+            "block_id": "FQ-001",
+            "question": "Can you walk us through guidance?",
+            "section": "Enterprise",
+            "if_pressed": [],
+        }
+    ]
+
+    async def go():
+        session, sock, _ = make((adapters, settings, tools, dataclasses.replace(config, bank=bank)))
+        await session.start("AN-1")
+        assert not sock.of_type("session.commentary.append")
+        sock.push({"type": "session.started", "session": {"id": "sess_1"}})
+        await settle()
+        [say] = sock.of_type("session.commentary.append")
+        assert say["delegation_id"] is None
+        assert "Hello." in say["content"] and "Can you walk us through guidance?" in say["content"]
+        await session.close()
+
+    run(go())
+
+
+def test_a_resumed_live_session_does_not_open_again(setup):
+    import dataclasses
+
+    adapters, settings, tools, config = setup
+    history = [{"role": "analyst", "text": "Guidance?", "block_id": "FQ-001"}]
+
+    async def go():
+        session, sock, _ = make((adapters, settings, tools, dataclasses.replace(config, history=history)))
+        await session.start("AN-1")
+        sock.push({"type": "session.started", "session": {"id": "sess_1"}})
+        await settle()
+        assert not sock.of_type("session.commentary.append")
+        await session.close()
+
+    run(go())
+
+
 def test_append_acks_are_not_shown_as_coach_speech(setup):
     async def go():
         session, sock, _ = make(setup)

@@ -421,6 +421,56 @@ def test_typed_and_spoken_executive_text_is_sent_only_as_a_user_message(setup):
     run(go())
 
 
+OPENER_CFG = {
+    "persona": {"id": "AN-1", "name": "Avery Chen", "opener": "Hi, good morning."},
+    "bank": [
+        {
+            "block_id": "FQ-001",
+            "question": "Can you walk us through guidance?",
+            "section": "Enterprise",
+            "if_pressed": [],
+        }
+    ],
+}
+
+
+def test_the_analyst_opens_the_call_after_session_updated(setup):
+    import dataclasses
+
+    adapters, settings, tools, config = setup
+
+    async def go():
+        session, sock, _ = make((adapters, settings, tools, dataclasses.replace(config, **OPENER_CFG)))
+        await session.start("AN-1")
+        assert not sock.of_type("response.create")
+        sock.push({"type": "session.updated", "session": {}})
+        await settle()
+        [create] = sock.of_type("response.create")
+        text = create["response"]["instructions"]
+        assert "Hi, good morning." in text and "Can you walk us through guidance?" in text
+        assert [e["type"] for e in sock.sent] == ["session.update", "response.create"]
+        await session.close()
+
+    run(go())
+
+
+def test_a_resumed_session_does_not_open_again(setup):
+    import dataclasses
+
+    adapters, settings, tools, config = setup
+    seeded = dataclasses.replace(config, history=HISTORY, **OPENER_CFG)
+
+    async def go():
+        session, sock, _ = make((adapters, settings, tools, seeded))
+        await session.start("AN-1")
+        sock.push({"type": "session.updated", "session": {}})
+        await settle()
+        assert not sock.of_type("response.create")
+        await session.close()
+
+    run(go())
+
+
 def test_real_websocket_client_sends_path_and_authorization_header(setup):
     """The default connector against a real local server: path, query, bearer header, JSON frames."""
     import websockets.asyncio.server as srv

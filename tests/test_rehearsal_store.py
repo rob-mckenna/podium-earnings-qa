@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from app.adapters.mock_store_speech import InMemoryStore
 from app.adapters.pg_schema import ddl_statements
 from app.adapters.postgres import Database, PostgresStore
@@ -80,3 +82,47 @@ def test_postgres_store_writes_sessions_and_turns():
     assert any(s.startswith("SELECT") and "FROM rehearsal_turn" in s and "ORDER BY idx" in s for s in sql)
     insert = next(p for s, p in pool.conn.statements if s.startswith("INSERT INTO rehearsal_turn"))
     assert insert[:4] == ["s-1", 0, "executive", "t0"] and insert[4] == "FQ-001"
+
+
+def test_rehearsal_tables_are_created_once_before_first_use_under_an_advisory_lock():
+    pool = _FakePool()
+    store = PostgresStore(az_settings(), Database(az_settings(), pool))
+    store.add_rehearsal_session(SESSION)
+    store.add_rehearsal_turn(turn(0))
+    store.list_rehearsal_turns("s-1")
+    sql = [s for s, _ in pool.conn.statements]
+    creates = [i for i, s in enumerate(sql) if s.startswith("CREATE TABLE IF NOT EXISTS rehearsal_")]
+    assert len(creates) == 2
+    assert sql[creates[0] - 1].startswith("SELECT pg_advisory_xact_lock")
+    assert creates[1] < next(i for i, s in enumerate(sql) if s.startswith("INSERT INTO rehearsal_session"))
+
+
+def test_concurrent_first_uses_create_the_tables_once():
+    from concurrent.futures import ThreadPoolExecutor
+
+    pool = _FakePool()
+    store = PostgresStore(az_settings(), Database(az_settings(), pool))
+    with ThreadPoolExecutor(8) as ex:
+        list(ex.map(lambda _: store.get_rehearsal_session("s-1"), range(8)))
+    creates = [s for s, _ in pool.conn.statements if s.startswith("CREATE TABLE IF NOT EXISTS rehearsal_")]
+    assert len(creates) == 2
+
+
+def test_a_failed_creation_is_retried_on_the_next_use():
+    pool = _FakePool()
+    store = PostgresStore(az_settings(), Database(az_settings(), pool))
+    real = pool.conn.execute
+    failing = [True]
+
+    def flaky(sql, params=None):
+        if failing and " ".join(sql.split()).startswith("CREATE TABLE IF NOT EXISTS rehearsal_session"):
+            raise ValueError("boom")
+        return real(sql, params)
+
+    pool.conn.execute = flaky
+    with pytest.raises(ValueError):
+        store.get_rehearsal_session("s-1")
+    failing.clear()
+    store.get_rehearsal_session("s-1")
+    assert any(s.startswith("SELECT") and "FROM rehearsal_session" in s for s, _ in pool.conn.statements)
+    assert sum(s.startswith("CREATE TABLE IF NOT EXISTS rehearsal_") for s, _ in pool.conn.statements) == 2
