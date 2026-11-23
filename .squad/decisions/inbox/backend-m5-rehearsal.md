@@ -51,12 +51,11 @@ Branch `squad/m5-rehearsal`. Decisions approved by Rob, plus Backend's own choic
   one pending `response.create` while a response is active (typed or spoken answers and tool-call follow-ups
   coalesce into it) and sends it on `response.done`. The error code is also treated as "queue and retry", never
   forwarded to the browser. State resets on a new upstream session. gpt-live (client delegation) sends no
-  `response.create`, so it has no such race. **Source:** the Learn realtime reference
-  (https://learn.microsoft.com/azure/foundry/openai/realtime-audio-reference) defers to the OpenAI Realtime API
-  reference (https://developers.openai.com/api/reference/resources/realtime), whose client-events entry for
-  `response.create` says only one response can write to the default conversation at a time, and whose server
-  event `response.done` is emitted whatever the final state. I confirmed the wording through a secondary summary
-  of that reference (search result), not on the page itself, and the Infra smoke reproduced the error.
+  `response.create`, so it has no such race. **Source:** Microsoft Learn, `response.create` client event: "Only
+  one response can write to the default conversation at a time."
+  (https://learn.microsoft.com/azure/foundry/reference/voice-agent-realtime-client-events#client-events and
+  https://learn.microsoft.com/azure/foundry-classic/openai/realtime-audio-reference-ga#client-events, found by
+  Lead's review). The Infra smoke on Azure reproduced the error before the fix and confirmed the fix at `44f0184`.
 - "If pressed" children have no stored key points; they are derived on the fly from the approved bullets via the
   key-point extractor, not persisted (Rob confirmed: keep).
 - **Re-priming (approved):** after an upstream reconnect or a browser resume the last 10 turns (500 chars each) are
