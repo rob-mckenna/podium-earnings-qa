@@ -2,10 +2,24 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 Verdict = Literal["covered", "partial", "missing", "incorrect"]
+
+_CHILD_ID = re.compile(r"^(?P<parent>.+)-P\d+$")
+
+
+def parent_block_id(block_id: str) -> str | None:
+    """The parent of an if-pressed child ID (`FQ-001-P2` -> `FQ-001`); None for any other ID."""
+    m = _CHILD_ID.match(block_id)
+    return m["parent"] if m else None
+
+
+def family_id(block_id: str) -> str:
+    """The focus-question family a block belongs to: its parent for a child, otherwise itself."""
+    return parent_block_id(block_id) or block_id
 
 
 @dataclass(frozen=True)

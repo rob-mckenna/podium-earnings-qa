@@ -9,20 +9,18 @@ from __future__ import annotations
 import csv
 import json
 import math
-import re
 import statistics
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
 from app.adapters.mock_text import tokenize
-from app.models import Candidate, SearchContext
+from app.models import Candidate, SearchContext, parent_block_id
 
 K1 = 1.5
 B = 0.75
 SYNONYM_WEIGHT = 0.5
 CONTEXT_BOOST = 0.15
-_CHILD_ID = re.compile(r"^(?P<parent>.+)-P\d+$")
 
 
 def load_synonym_groups(path: Path) -> list[list[list[str]]]:
@@ -38,10 +36,9 @@ class MockBM25Retriever:
         with (data_dir / "question_variants.csv").open(encoding="utf-8", newline="") as fh:
             for row in csv.DictReader(fh):
                 block_id = row["block_id"]
-                m = _CHILD_ID.match(block_id)
                 tokens = tokenize(row["text"])
                 self._docs.append(
-                    (block_id, m["parent"] if m else None, row["text"], Counter(tokens), len(tokens))
+                    (block_id, parent_block_id(block_id), row["text"], Counter(tokens), len(tokens))
                 )
         self._avgdl = sum(d[4] for d in self._docs) / len(self._docs) if self._docs else 1.0
         df: Counter[str] = Counter()

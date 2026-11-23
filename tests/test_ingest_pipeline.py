@@ -230,3 +230,58 @@ def test_candidate_builder_refuses_a_block_that_carries_internal_notes(ingested)
     block = adapters.store.get_block("FQ-003", include_internal=True)
     with pytest.raises(ValueError, match="internal"):
         block_to_candidate(block)
+
+
+class FlakyIndexWriter:
+    """Fails the first `failures` syncs with an error whose message holds text that must never be logged."""
+
+    def __init__(self, failures: int) -> None:
+        self.failures, self.synced = failures, 0
+
+    def ensure_index(self) -> None:
+        if self.failures:
+            self.failures -= 1
+            raise RuntimeError("upload failed for: Hold the vote until the board meets")
+
+    def replace_documents(self, docs):
+        self.synced += 1
+        return {"indexed": len(list(docs)), "deleted": 0}
+
+
+def test_index_sync_failure_fails_the_ingest_and_a_retry_resyncs_the_unchanged_pdf(pdf_bytes, caplog):
+    """#30 N4: a failed sync must surface, and re-ingesting the same PDF must not leave a stale index."""
+    from app.index_sync import IndexSyncError
+
+    settings = make_settings()
+    writer = FlakyIndexWriter(failures=1)
+    adapters = dataclasses.replace(build_adapters(settings), index_writer=writer)
+    with caplog.at_level("WARNING"), pytest.raises(IndexSyncError):
+        ingest_collateral(pdf_bytes, "focus_questions.pdf", adapters, settings)
+    assert writer.synced == 0
+    assert "Hold the vote" not in caplog.text and "RuntimeError" in caplog.text
+
+    retry = ingest_collateral(pdf_bytes, "focus_questions.pdf", adapters, settings)
+    assert retry.status == "unchanged" and writer.synced == 1
+
+
+def test_admin_ingest_reports_index_sync_failure_as_503_without_detail(pdf_bytes):
+    from tests.conftest import client_for
+
+    settings = make_settings()
+    adapters = dataclasses.replace(build_adapters(settings), index_writer=FlakyIndexWriter(failures=1))
+    r = client_for(adapters, settings, "Admin").post("/api/admin/ingest")
+    assert r.status_code == 503
+    assert "Hold the vote" not in r.text and "index" in r.json()["detail"]
+
+
+def test_admin_seed_reports_index_sync_failure_as_503_without_detail(caplog):
+    """#30 review: the seed path surfaces a failed index sync like ingest (fixed message, type logged)."""
+    from tests.conftest import client_for
+
+    settings = make_settings()
+    adapters = dataclasses.replace(build_adapters(settings), index_writer=FlakyIndexWriter(failures=1))
+    with caplog.at_level("WARNING"):
+        r = client_for(adapters, settings, "Admin").post("/api/admin/seed")
+    assert r.status_code == 503 and "index" in r.json()["detail"]
+    assert "Hold the vote" not in r.text and "Hold the vote" not in caplog.text
+    assert "RuntimeError" in caplog.text

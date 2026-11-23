@@ -28,6 +28,10 @@ class ExceptionScrubber(SpanProcessor):
 
     Instrumentation (ASGI/FastAPI, requests, httpx) records unhandled exceptions with their message, which
     for database or validation errors can echo internal text. Only the exception type survives.
+
+    This rewrites private SDK attributes (`Span._events`, `Event._attributes`, `Span._status`), as the SDK has
+    no public hook to edit a finished span. `scrubber_works()` proves it on the installed SDK before telemetry
+    is enabled, and tests/test_telemetry.py fails loudly if the attributes are renamed.
     """
 
     def on_end(self, span: Any) -> None:
@@ -40,6 +44,25 @@ class ExceptionScrubber(SpanProcessor):
         status = getattr(span, "_status", None)
         if status is not None and getattr(status, "description", None):
             span._status = type(status)(status.status_code)
+
+
+def scrubber_works() -> bool:
+    """Self-test on the installed OTel SDK: a recorded exception message must not survive the scrubber."""
+    probe = "podium-scrubber-probe"
+    try:
+        from opentelemetry.sdk.trace import TracerProvider
+        from opentelemetry.trace import Status, StatusCode
+
+        span = TracerProvider().get_tracer(__name__).start_span("scrubber-self-test")
+        span.record_exception(ValueError(probe))
+        span.set_status(Status(StatusCode.ERROR, probe))
+        span.end()
+        ExceptionScrubber().on_end(span)
+        attrs = [dict(e.attributes or {}) for e in span.events]
+        leaked = probe in repr(attrs) or probe in str(span.status.description)
+        return not leaked and any(a.get("exception.type") == "ValueError" for a in attrs)
+    except Exception:  # noqa: BLE001 - any surprise means the scrubber cannot be trusted
+        return False
 
 
 class ExceptionLogRecordScrubber(LogRecordProcessor):
@@ -78,16 +101,20 @@ def configure_telemetry(
     """Start exporting traces, metrics and logs. Returns whether the distro was configured."""
     if settings.mock_azure or not settings.applicationinsights_connection_string:
         return False
+    if not scrubber_works():
+        # Export nothing rather than risk exporting exception messages that may echo internal text.
+        log.warning("telemetry not configured: exception scrubber self-test failed (check the OTel SDK)")
+        return False
     # Never record prompt/response content on GenAI spans (it holds approved and candidate text).
     os.environ.setdefault("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", "false")
     os.environ.setdefault("AZURE_TRACING_GEN_AI_CONTENT_RECORDING_ENABLED", "false")
     try:
+        # SQL instrumentation stays off: the distro only instruments psycopg2 and the app uses psycopg 3.
         (configure or _distro())(
             connection_string=settings.applicationinsights_connection_string,
             credential=credential_factory(),
             span_processors=[ExceptionScrubber()],
             log_record_processors=[ExceptionLogRecordScrubber()],
-            instrumentation_options={"psycopg2": {"enabled": False}},
         )
     except Exception as exc:  # noqa: BLE001 - observability must not take the app down
         log.warning("telemetry not configured", extra={"error_type": type(exc).__name__})

@@ -147,3 +147,14 @@ def test_match_log_keeps_the_models_choice_when_guard_1_swaps_to_the_parent(adap
     record = adapters.store.match_log[-1]
     assert record["result_block_id"] == "FQ-001"
     assert [c["block_id"] for c in record["candidates"] if c["picked"]] == ["FQ-001-P1"]
+
+
+def test_family_margin_groups_candidates_with_the_shared_family_key(adapters, monkeypatch):
+    """#30 N3 (review): the margin must use `family_id`, the one rule shared with the search mapping."""
+    from app.retrieval import core
+
+    kw = {"family_margin_search": 0.05}
+    pairs = [("FQ-001", 0.60), ("FQ-002", 0.58)]
+    assert ask(adapters, pairs, "FQ-001", **kw).abstained
+    monkeypatch.setattr(core, "family_id", lambda block_id: "one-family")
+    assert not ask(adapters, pairs, "FQ-001", **kw).abstained

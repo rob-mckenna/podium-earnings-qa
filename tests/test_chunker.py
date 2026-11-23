@@ -225,3 +225,26 @@ def test_chunker_does_not_read_podium_labels(layout_json, executives, chunked):
     for p in stripped["paragraphs"]:
         p.pop("podium")
     assert chunk_layout(stripped, detect_internal(stripped), executives).blocks == chunked.blocks
+
+
+@pytest.mark.parametrize("separator", [" \u00b7 ", ". ", " \u2022 "])
+def test_placemat_link_written_with_a_heading_separator_stays_a_link(
+    layout_json, executives, blocks, separator
+):
+    """#30 N7: a placemat topic line such as `FQ-001 · EPS guidance ... (p. 8)` is a link, not a heading."""
+    import re
+
+    layout = copy.deepcopy(layout_json)
+    changed = 0
+    for p in layout["paragraphs"]:
+        new = re.sub(
+            r"^(FQ-[A-Z0-9]+(?:-[A-Z0-9]+)*)\s{2,}(?=.*\(p\.\s*\d+\))", rf"\1{separator}", p["content"]
+        )
+        changed += new != p["content"]
+        p["content"] = new
+    assert changed >= 10
+    again = {b["id"]: b for b in chunk_layout(layout, detect_internal(layout), executives).blocks}
+    assert set(again) == set(blocks)
+    for pm in PLACEMAT_IDS:
+        assert again[pm]["links"] == blocks[pm]["links"], pm
+        assert again[pm]["answer_bullets"] == blocks[pm]["answer_bullets"], pm

@@ -54,7 +54,7 @@ def test_failure_never_stops_the_app_and_never_logs_the_connection_string(caplog
 SECRET = "DETAIL: Key (text)=(internal pipeline note) already exists"
 
 
-def test_distro_gets_scrubbing_span_processor_and_no_psycopg_instrumentation():
+def test_distro_gets_scrubbing_span_processor_and_no_dead_psycopg2_option():
     from app.telemetry import ExceptionLogRecordScrubber, ExceptionScrubber
 
     rec = _Recorder()
@@ -63,7 +63,7 @@ def test_distro_gets_scrubbing_span_processor_and_no_psycopg_instrumentation():
     call = rec.calls[0]
     assert any(isinstance(p, ExceptionScrubber) for p in call["span_processors"])
     assert any(isinstance(p, ExceptionLogRecordScrubber) for p in call["log_record_processors"])
-    assert call["instrumentation_options"]["psycopg2"] == {"enabled": False}
+    assert "psycopg2" not in (call.get("instrumentation_options") or {})  # #30 N13: app uses psycopg 3
 
 
 def test_genai_content_capture_is_disabled_by_default(monkeypatch):
@@ -205,3 +205,46 @@ def test_real_distro_path_scrubs_exception_text_from_exported_log_records(monkey
     assert "exception.stacktrace" not in dumped
     assert "Traceback (most recent call last)" not in dumped
     assert "exception.type" in dumped and "ValueError" in dumped
+
+
+# --- #30 N12: the scrubber depends on private OpenTelemetry SDK attributes --------------------------------
+
+
+def test_otel_sdk_still_has_the_private_attributes_the_scrubber_rewrites():
+    """Fails loudly when an OTel SDK bump renames them: update ExceptionScrubber."""
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.trace import Status, StatusCode
+
+    with TracerProvider().get_tracer("t").start_as_current_span("probe") as span:
+        span.record_exception(ValueError(SECRET))
+        span.set_status(Status(StatusCode.ERROR, SECRET))
+    assert hasattr(span, "_events") and span._events, "Span._events is gone"
+    assert all(hasattr(e, "_attributes") for e in span._events), "Event._attributes is gone"
+    assert hasattr(span, "_status") and span._status.description == SECRET, "Span._status is gone"
+
+
+def test_scrubber_self_test_passes_on_the_installed_sdk():
+    from app.telemetry import scrubber_works
+
+    assert scrubber_works() is True
+
+
+def test_telemetry_stays_off_when_the_scrubber_cannot_scrub(monkeypatch, caplog):
+    """If the SDK internals change so the scrubber is a no-op, export nothing rather than leak messages."""
+    from app import telemetry
+
+    monkeypatch.setattr(telemetry.ExceptionScrubber, "on_end", lambda self, span: None)
+    rec = _Recorder()
+    s = make_settings(mock_azure=False, auth_mode="easyauth", applicationinsights_connection_string=CONN)
+    with caplog.at_level(logging.WARNING):
+        assert configure_telemetry(s, configure=rec, credential_factory=object) is False
+    assert rec.calls == [] and "scrubber" in caplog.text and SECRET not in caplog.text
+
+
+def test_scrubber_never_raises_on_spans_without_the_private_attributes():
+    from types import SimpleNamespace
+
+    from app.telemetry import ExceptionScrubber
+
+    ExceptionScrubber().on_end(SimpleNamespace())
+    ExceptionScrubber().on_end(SimpleNamespace(_events=None, _status=None))

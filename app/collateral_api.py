@@ -12,6 +12,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from app.auth import Principal, require_roles
+from app.index_sync import IndexSyncError
 from app.ingest.chunker import IngestError
 from app.ingest.pipeline import ingest_collateral
 from app.seed import ensure_schema, seed
@@ -133,12 +134,17 @@ def admin_ingest(request: Request, _: Principal = Depends(_admin)) -> dict[str, 
         report = ingest_collateral(path.read_bytes(), path.name, adapters, settings)
     except IngestError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except IndexSyncError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     return report.to_dict()
 
 
 @router.post("/api/admin/seed")
 def admin_seed(request: Request, _: Principal = Depends(_admin)) -> dict[str, Any]:
     state = request.app.state
-    counts = seed(state.adapters, state.settings)
+    try:
+        counts = seed(state.adapters, state.settings)
+    except IndexSyncError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     state.ir_rules = None  # reload the freshly seeded rules on the next Ask
     return counts

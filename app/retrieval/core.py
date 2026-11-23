@@ -16,10 +16,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from opentelemetry import trace
+
 from app.adapters.factory import Adapters
 from app.config import Settings
 from app.ingest.search_docs import block_to_candidate
-from app.models import Candidate, PickResult, SearchContext, SubQuestion
+from app.models import Candidate, PickResult, SearchContext, SubQuestion, family_id
 from app.retrieval.normalize import normalise
 from app.retrieval.rules import IRRule, load_ir_rules, match_rule
 from app.retrieval.schemas import valid_spans
@@ -120,7 +122,9 @@ class RetrievalCore:
         self._a = adapters
         self._s = settings
         self._rules = list(rules) if rules is not None else load_ir_rules(settings.data_path)
-        self._synonyms = list(synonyms) if synonyms is not None else load_synonym_terms(settings.data_path)
+        self._synonyms = [
+            list(g) for g in (synonyms if synonyms is not None else load_synonym_terms(settings.data_path))
+        ]
 
     def ask(
         self,
@@ -242,10 +246,10 @@ class RetrievalCore:
         if margin > 0:
             family: dict[str, float] = {}
             for block_id, score in scores.items():
-                key = block_id.split("-P")[0]
+                key = family_id(block_id)
                 family[key] = max(family.get(key, 0.0), score)
-            own = family[picked_id.split("-P")[0]]
-            others = [s for k, s in family.items() if k != picked_id.split("-P")[0]]
+            own = family[family_id(picked_id)]
+            others = [s for k, s in family.items() if k != family_id(picked_id)]
             if others and own - max(others) < margin:
                 return None
         return picked_id
@@ -351,24 +355,30 @@ class RetrievalCore:
         session_id: str | None,
         picked_id: str | None = None,
     ) -> None:
-        self._a.store.log_match(
-            {
-                "ts": datetime.now(UTC).isoformat(),
-                "mode": mode,
-                "session_id": session_id,
-                "question": question,
-                "sub_index": index,
-                "retriever": retriever_name,
-                "result_block_id": result.match["block_id"] if result.match else None,
-                "abstained": result.abstained,
-                "rule_id": result.rule_id,
-                "confidence": round(confidence, 4),
-                "candidates": [
-                    {"block_id": c.block_id, "score": c.score, "picked": c.block_id == picked_id}
-                    for c in candidates
-                ],
-                "timings": result.timings,
-            }
-        )
+        record = {
+            "ts": datetime.now(UTC).isoformat(),
+            "mode": mode,
+            "session_id": session_id,
+            "question": question,
+            "sub_index": index,
+            "retriever": retriever_name,
+            "result_block_id": result.match["block_id"] if result.match else None,
+            "abstained": result.abstained,
+            "rule_id": result.rule_id,
+            "confidence": round(confidence, 4),
+            "candidates": [
+                {"block_id": c.block_id, "score": c.score, "picked": c.block_id == picked_id}
+                for c in candidates
+            ],
+            "timings": result.timings,
+        }
+        try:
+            self._a.store.log_match(record)
+        except Exception as exc:  # noqa: BLE001 - the audit trail must never turn a found answer into an error
+            # Error type only: the exception may echo the question, which can carry internal text.
+            log.warning("match log write failed (%s)", type(exc).__name__)
+            span = trace.get_current_span()
+            span.set_attribute("podium.match_log_failed", True)
+            span.add_event("match_log_failed", {"error.type": type(exc).__name__})
         if rationale:
             log.debug("pick rationale", extra={"sub_index": index, "rationale": rationale})

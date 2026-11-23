@@ -10,7 +10,7 @@ from typing import Any
 
 from app.adapters.factory import Adapters
 from app.config import Settings
-from app.index_sync import sync_index
+from app.index_sync import sync_index_or_raise
 from app.ingest.chunker import chunk_layout
 from app.ingest.redact import detect_internal, orphan_regions
 from app.ingest.render import render_pages
@@ -90,6 +90,9 @@ def ingest_collateral(
     digest = hashlib.sha256(pdf_bytes).hexdigest()
     current = adapters.store.get_current_document()
     if not force and current is not None and current["sha256"] == digest:
+        # The store is current, but an earlier sync may have failed after it was saved: re-sync (idempotent)
+        # so a retry never reports "unchanged" over a stale index.
+        sync_index_or_raise(adapters)
         return _report("unchanged", current, adapters)
 
     layout = adapters.di.analyze_layout(pdf_bytes)
@@ -97,6 +100,11 @@ def ingest_collateral(
     if detection.unclassified_grey:
         log.warning(
             "grey style spans overlap no paragraph text", extra={"count": detection.unclassified_grey}
+        )
+    if detection.unrecognised_colours:
+        log.warning(
+            "background colours in an unrecognised format: %d (not treated as grey)",
+            detection.unrecognised_colours,
         )
     executives = json.loads((settings.data_path / "executives.json").read_text(encoding="utf-8"))
     chunks = chunk_layout(layout, detection, executives)
@@ -139,6 +147,6 @@ def ingest_collateral(
     )
     _decompose_key_points(adapters, chunks.blocks, prior_hashes)
     report = _report("ingested", doc, adapters)
-    sync_index(adapters)
+    sync_index_or_raise(adapters)
     log.info("collateral ingested", extra={"document_id": doc["id"], "version": doc["version"]})
     return report

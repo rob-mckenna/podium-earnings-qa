@@ -23,6 +23,13 @@ GAP = 282  # whitespace between two paragraphs on page 1 (offset in the fixture'
         "Revenue held. [Internal use only] Hold the vote.",
         "[ internal - do not share ] Hold the vote.",
         "Revenue held. [Internal: IR only] Hold the vote.",
+        # #30 NB4: slash separators and more than four trailing words
+        "[Internal/IR only] Hold the vote.",
+        "Revenue held. [Internal / do not share] Hold the vote.",
+        "[Internal use only do not share] Hold the vote.",
+        "[Internal - IR team only, do not distribute externally] Hold the vote.",
+        "Revenue held / [Internal] Hold the vote.",
+        "[Internal]/ Hold the vote.",
     ],
 )
 def test_marker_variants_are_detected(text):
@@ -68,6 +75,11 @@ def test_strip_marker_handles_two_markers():
         "LightGrey",
         "silver",
         "gainsboro",
+        # #30 NB3: 8-digit ARGB (alpha first), as Office and some DI versions emit it
+        "FFD9D9D9",
+        "#FFBFBFBF",
+        "#ffd9d9d9",
+        "#FFF2F2F2",
     ],
 )
 def test_grey_colour_forms(color):
@@ -80,6 +92,9 @@ def test_grey_colour_forms(color):
         "#fff",
         "#ff0",
         "#808080ff",
+        "#FF808080",
+        "#FFFFFFFF",
+        "#FFFFFF00",
         "rgb(255,255,0)",
         "rgb(217,217,230)",
         "rgb(300,300,300)",
@@ -101,10 +116,19 @@ def test_every_grey_form_marks_the_fixture_paragraphs(layout):
     for p in layout["paragraphs"]:
         if p["content"].startswith("[Internal]"):
             p["content"] = "[Reviewed]" + p["content"][10:]
-    for form in ("#ddd", "rgb(217,217,217)", "lightgray"):
+    for form in ("#ddd", "rgb(217,217,217)", "lightgray", "FFD9D9D9"):
         for s in layout["styles"]:
             s["backgroundColor"] = form
         assert detect_internal(layout).internal == expected
+
+
+def test_unrecognised_background_colours_are_counted_never_reported_with_text(layout):
+    """#30 NB3: a colour format the parser cannot read is counted so it can be investigated."""
+    assert detect_internal(layout).unrecognised_colours == 0
+    layout["styles"].append({"backgroundColor": "hsl(0, 0%, 85%)", "spans": [{"offset": 0, "length": 5}]})
+    for named in ("transparent", "yellow", "Yellow", "brightGreen", "darkYellow", "turquoise", "pink", "red"):
+        layout["styles"].append({"backgroundColor": named, "spans": [{"offset": 0, "length": 5}]})
+    assert detect_internal(layout).unrecognised_colours == 1
 
 
 def _gap_layout(layout):
