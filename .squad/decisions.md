@@ -329,8 +329,11 @@ smoke step must run DDL + ingest + seed and an Ask on both retrievers.
   `exception.stacktrace` and status descriptions from every exported span (FastAPI/ASGI records 500s itself).
   Log handlers added by the distro are wrapped (`scrub_handler`) so exported log records carry no traceback text.
   **Superseded (2026-11-22):** log-record scrubbing is done via `configure_azure_monitor` `log_record_processors`; see the Tester telemetry entry below.
-  Also set: `instrumentation_options={"psycopg2": {"enabled": False}}`, and `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT`
-  / `AZURE_TRACING_GEN_AI_CONTENT_RECORDING_ENABLED` default to `false` (setdefault, an explicit env wins).
+  Also set: `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` / `AZURE_TRACING_GEN_AI_CONTENT_RECORDING_ENABLED`
+  default to `false` (setdefault, an explicit env wins).
+  **Superseded (2026-11-23, #43):** the former `instrumentation_options={"psycopg2": {"enabled": False}}` option was
+  removed as dead code (psycopg2 is not installed; the app uses psycopg 3, which the distro does not instrument), so
+  SQL instrumentation stays off; see the #30 PR A entry below.
 - **H2/N3 guardrail 19:** one retry layer. Search/Search index/DI/DI admin clients: `retry_total=0`,
   `connection_timeout=10`, `read_timeout=30`; DI `begin_analyze_document` per-request connect 10 s / read 60 s;
   OpenAI `max_retries=0` with `httpx.Timeout(30, connect=10)`. PostgreSQL attempts use `pool.connection(timeout=)` and
@@ -558,6 +561,97 @@ picker and guards separate the families there. Follow-ups are in #40.
   https://www.postgresql.org/docs/current/textsearch-controls.html (12.3.2 Parsing Queries)
 - `phraseto_tsquery` and `<->` (phrase search): same page (12.3.2)
 - Token types, including `float` for `88.9`: https://www.postgresql.org/docs/current/textsearch-parsers.html (12.5 Parsers)
+
+### 2026-11-23: #30 PR A — M3 follow-ups (ingest, redaction, retrieval robustness)
+**By:** Backend
+**What:**
+- NB3: 8-digit hex colours are read both as `#rrggbbaa` and ARGB `#aarrggbb`; grey if either reading is
+  grey (fail closed). Background colours in an unrecognised format are counted
+  (`InternalDetection.unrecognised_colours`) and logged as a count only; they are not treated as grey.
+- NB4: the `[Internal]` marker is now any bracket opening with the word "internal" up to the closing bracket
+  on the same line (max 80 chars), so `/` separators and more than four trailing words match.
+- N7: a line ending with a `(p. N)` page reference is never a heading (placemat links written with `·`/`.`).
+- N4: index sync failures raise `IndexSyncError` (fixed message, error type logged only); Admin ingest → 503;
+  CLI exit 1. Re-ingesting an unchanged PDF re-syncs the index (idempotent) instead of reporting a stale index
+  as done.
+- N5/NB6: a `log_match` failure is logged (error type only) and recorded on the current span
+  (`podium.match_log_failed`); the answer is returned.
+- N6: `load_synonym_terms` is cached per process per data directory; `app.models.family_id` /
+  `parent_block_id` are the single child-ID rule (core family margin, Azure Search mapping, mock BM25).
+- N12: `scrubber_works()` self-tests the span scrubber on the installed OTel SDK; if it fails, telemetry is not
+  configured (export nothing rather than leak). Guard test pins the private SDK attributes.
+- N13: supersedes "Also set: `instrumentation_options={"psycopg2": {"enabled": False}}`" in the telemetry
+  decision — the option is removed (no-op: psycopg2 is not installed, the app uses psycopg 3, and the distro
+  has no psycopg 3 instrumentation), so SQL instrumentation stays off.
+**Why:** issue #30 review follow-ups (Lead N4–N7, N12, N13; Security NB3, NB4, NB6).
+
+### 2026-11-23: #30 AMPLS — App Insights statsbeat disabled through Terraform (#44)
+**By:** Infra (approved by Rob McKenna)
+- `infra/app.tf` sets `APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL = "true"` in the web app `app_settings`; applied from a
+  saved plan (0 added, 1 changed, 0 destroyed). No network, SKU or name changes.
+- Why: the Python exporter's statsbeat posts to Microsoft's fixed public statsbeat endpoint, outside the AMPLS; under
+  Private Only ingestion its DNS name resolves to NXDOMAIN inside the VNet and logged a warning about every 15 minutes.
+  Usage-data collection does not support Private Link. App telemetry to our App Insights over the private endpoint is
+  unaffected.
+- The Python exporter reads only `APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL`; the generic
+  `APPLICATIONINSIGHTS_STATSBEAT_DISABLED` (.NET/Java) is not read. `APPLICATIONINSIGHTS_SDKSTATS_DISABLED` and
+  `APPLICATIONINSIGHTS_CONTROLPLANE_DISABLED` are unchanged.
+- Source: https://learn.microsoft.com/azure/azure-monitor/app/application-insights-faq#what-usage-data-does-microsoft-collect
+
+### 2026-11-23: #30 N2 — IR rules also run on the full question; N1 dropped (decided by Rob McKenna)
+**By:** Backend
+
+- **N2 (approved, shipped in #45).** IR rules also run on the full normalised question. If it hits a rule that no
+  split part hits (the splitter dropped the text, or the keyword straddles a split boundary), that rule answers the
+  **whole** question as one deterministic part (text = full question; no retrieval or picker call). If a part carries
+  the same rule, behaviour is unchanged (per-part redirects, other parts answered). Precedence on the full question
+  is the existing rule order (lowest priority number, then ID), so a higher-precedence rule in dropped text beats a
+  lower-precedence rule in a part. No rule: splitter parts unchanged.
+  Example: "Setting aside the merger rumors, what is your adjusted EPS guidance for fiscal 2027?" with a splitter
+  that keeps only the EPS clause -> RULE-01 (M&A and market rumors) answers the whole question with redirect
+  FQ-R01; the EPS part is not answered (rules first, never guess). The current span gets the flag
+  `podium.ir_rule_full_question = true` (no question text or rule keywords).
+- **Swap audit fields (behaviour-neutral, kept).** `match_log.candidates` jsonb entries gain `final` (block after
+  the guards, set even when the part then abstains) and, on the picked entry, `picker_confidence`. Per swap: picked
+  block (`picked`), final block (`final`), picker confidence, swapped score (`score` of the final entry), final
+  confidence (`match_log.confidence`). IDs and numbers only; no schema change. Input for #46.
+- **N1 dropped from #45 (Rob).** `min(picker confidence, swapped block's retrieval score)` was evaluated on Azure
+  (#45 issuecomment-7095228031): the `search` retriever abstained on 5 previously correct items plus lab 4.8,
+  because search's swapped-block scores (~0.50–0.66) sit on a different scale from picker confidence and the 0.70
+  threshold. Post-swap confidence stays the picker's (main's behaviour, unchanged). The 2026-11-20 tiebreak note
+  "Confidence is the model's and unchanged" stands.
+- **N1 follow-up tracked in #46; E-047 (confident wrong on `search`, also on main) in #47.** Candidate: Lead's scale-free formula
+  `confidence = picker confidence x min(1, swapped score / picked score)` (penalises a swap only by how much weaker
+  the swapped block retrieved than the pick, independent of each retriever's score scale). Needs Rob's approval and
+  an Azure eval (search and pgvector, x2) before use.
+
+### 2026-11-23: #30 NB1/NB5 - /readyz restricted to Admin/IR; security headers + CSP
+**By:** Backend (approved by Rob McKenna)
+- `/readyz` requires role Admin or IR (`require_roles`); `/healthz` stays unauthenticated at the app layer. No App
+  Service health check or script calls `/readyz` (infra has no `health_check_path`).
+- Every HTTP response carries CSP, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`,
+  `Cross-Origin-Opener-Policy` and HSTS (always sent; browsers ignore it over http). `CSP_REPORT_ONLY=true` switches
+  the CSP to report-only for Azure smoke tests.
+- CSP and headers match the set Rob approved exactly (no deviations): `img-src 'self'` (the `data:,` favicons were
+  replaced by a same-origin `/static/favicon.svg`), HSTS `max-age=31536000` without `includeSubDomains`, and
+  `connect-src 'self' wss://<host>`, where the host is `WEBSITE_HOSTNAME` when App Service sets it, else the request
+  Host; either must fully match hostname[:port], else `'self'` only. Unhandled 500s carry the same headers.
+- Revised by Frontend after the Lead review (reviewer lockout on Backend).
+
+### 2026-11-23: #30 close-out — Entra consent fix and follow-ups (decided by Rob McKenna)
+**By:** Rob McKenna (recorded by Scribe)
+- **Approved in #30:** N2 IR rules also run on the full question (#45); N1 confidence capping deferred to #46 because
+  search scores sit on a different scale from picker confidence and the 0.70 threshold; `/readyz` restricted to Admin
+  and IR, and CSP plus security headers enforced (#42); statsbeat disabled through Terraform (#44); the dead psycopg2
+  instrumentation option removed (#43).
+- **Entra consent (sign-in blocked).** Cause: the app had no admin consent, and `appRoleAssignmentRequired = true`
+  blocked users from self-consenting. Fix that worked: the app owner turned `appRoleAssignmentRequired` off, each
+  assigned user signed in and accepted the consent prompt (per-user grants), then the owner turned it back on.
+  Preferred fix for new tenants or users: a one-time tenant-wide admin consent by a Cloud Application Administrator.
+  Keep `appRoleAssignmentRequired = true` in steady state; roles stay enforced server side.
+- **Follow-ups:** #46 confidence after a retrieval guard swap (N1); #47 E-047 confident wrong answer on the `search`
+  retriever; #48 front end calls `/api/mock/role` only in mock mode; #49 log-record scrubber relies on a private SDK
+  attribute (self-test / fail closed).
 
 ## Open Questions
 
