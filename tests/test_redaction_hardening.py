@@ -126,7 +126,8 @@ def test_unrecognised_background_colours_are_counted_never_reported_with_text(la
     """#30 NB3: a colour format the parser cannot read is counted so it can be investigated."""
     assert detect_internal(layout).unrecognised_colours == 0
     layout["styles"].append({"backgroundColor": "hsl(0, 0%, 85%)", "spans": [{"offset": 0, "length": 5}]})
-    layout["styles"].append({"backgroundColor": "transparent", "spans": [{"offset": 0, "length": 5}]})
+    for named in ("transparent", "yellow", "Yellow", "brightGreen", "darkYellow", "turquoise", "pink", "red"):
+        layout["styles"].append({"backgroundColor": named, "spans": [{"offset": 0, "length": 5}]})
     assert detect_internal(layout).unrecognised_colours == 1
 
 

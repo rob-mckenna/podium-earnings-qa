@@ -272,3 +272,16 @@ def test_admin_ingest_reports_index_sync_failure_as_503_without_detail(pdf_bytes
     r = client_for(adapters, settings, "Admin").post("/api/admin/ingest")
     assert r.status_code == 503
     assert "Hold the vote" not in r.text and "index" in r.json()["detail"]
+
+
+def test_admin_seed_reports_index_sync_failure_as_503_without_detail(caplog):
+    """#30 review: the seed path surfaces a failed index sync like ingest (fixed message, type logged)."""
+    from tests.conftest import client_for
+
+    settings = make_settings()
+    adapters = dataclasses.replace(build_adapters(settings), index_writer=FlakyIndexWriter(failures=1))
+    with caplog.at_level("WARNING"):
+        r = client_for(adapters, settings, "Admin").post("/api/admin/seed")
+    assert r.status_code == 503 and "index" in r.json()["detail"]
+    assert "Hold the vote" not in r.text and "Hold the vote" not in caplog.text
+    assert "RuntimeError" in caplog.text
