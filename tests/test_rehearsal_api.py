@@ -115,18 +115,22 @@ def test_default_provider_follows_voice_provider_setting(make_client):
 # ----------------------------------------------------------------------------- WebSocket
 
 
+def assert_rejected(client, path):
+    """Accepted then closed with 1008, so the browser sees the code rather than a failed handshake."""
+    with client.websocket_connect(path) as ws, pytest.raises(WebSocketDisconnect) as exc:
+        ws.receive_json()
+    assert exc.value.code == 1008
+    assert exc.value.reason == "session_unavailable"
+
+
 def test_only_the_owner_can_connect(make_client):
     client, adapters = make_client("Executive")
     sid = create(client).json()["session_id"]
     for role in ("IR", "Admin"):
         other = client_for(adapters, client.app.state.settings, role)
         other.app.state.rehearsals = client.app.state.rehearsals
-        with pytest.raises(WebSocketDisconnect) as exc, other.websocket_connect(f"/ws/rehearsal/{sid}"):
-            pass
-        assert exc.value.code == 1008
-    with pytest.raises(WebSocketDisconnect) as exc, client.websocket_connect("/ws/rehearsal/nope"):
-        pass
-    assert exc.value.code == 1008
+        assert_rejected(other, f"/ws/rehearsal/{sid}")
+    assert_rejected(client, "/ws/rehearsal/nope")
 
 
 def test_a_session_has_one_connection_at_a_time(make_client):
@@ -134,9 +138,7 @@ def test_a_session_has_one_connection_at_a_time(make_client):
     sid = create(client).json()["session_id"]
     with client.websocket_connect(f"/ws/rehearsal/{sid}") as ws:
         frames_until(ws, "figures.panel")
-        with pytest.raises(WebSocketDisconnect) as exc, client.websocket_connect(f"/ws/rehearsal/{sid}"):
-            pass
-        assert exc.value.code == 1008
+        assert_rejected(client, f"/ws/rehearsal/{sid}")
 
 
 def test_text_driven_rehearsal_asks_shows_the_panel_grades_and_coaches(make_client):
@@ -302,9 +304,7 @@ def test_resume_is_owner_only_and_expires_after_the_grace_period(make_client):
     sid = create(client).json()["session_id"]
     with client.websocket_connect(f"/ws/rehearsal/{sid}") as ws:
         frames_until(ws, "figures.panel")
-    with pytest.raises(WebSocketDisconnect) as exc, client.websocket_connect(f"/ws/rehearsal/{sid}"):
-        pass
-    assert exc.value.code == 1008
+    assert_rejected(client, f"/ws/rehearsal/{sid}")
     assert adapters.store.get_rehearsal_session(sid)["ended_at"]
 
 
@@ -315,6 +315,4 @@ def test_a_finished_session_cannot_be_resumed(make_client):
         frames_until(ws, "figures.panel")
         ws.send_json({"type": "end"})
         frames_until(ws, "session.closed")
-    with pytest.raises(WebSocketDisconnect) as exc, client.websocket_connect(f"/ws/rehearsal/{sid}"):
-        pass
-    assert exc.value.code == 1008
+    assert_rejected(client, f"/ws/rehearsal/{sid}")
