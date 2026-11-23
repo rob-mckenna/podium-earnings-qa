@@ -13,6 +13,7 @@ import json
 import re
 import threading
 from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 from typing import Any
 
 from app.adapters.azure_common import CALL_TIMEOUT_S, SCOPE_POSTGRES, call, credential
@@ -25,6 +26,7 @@ CONTEXT_BOOST = 0.15
 POOL_MAX = 5
 STATEMENT_TIMEOUT_MS = 30_000
 SAVE_DOCUMENT_TIMEOUT_S = 120.0
+PURGE_TIMEOUT_S = 60.0
 REHEARSAL_LOCK_KEY = 5_150_001  # arbitrary application-wide advisory lock id for the rehearsal DDL
 _BLOCK_COLUMNS = (
     "id",
@@ -741,6 +743,34 @@ class PostgresStore:
             return [_iso_times(dict(r)) for r in rows]
 
         return self.db.run("list_rehearsal_turns", work)
+
+    def purge_before(self, cutoff: datetime) -> dict[str, int]:
+        """Retention purge in one transaction (bounded by PURGE_TIMEOUT_S; idempotent, so safe to retry).
+
+        Tables that do not exist yet are skipped, so the purge never runs DDL. Turns are deleted explicitly
+        (the foreign key also cascades) so their count is known."""
+
+        def work(conn: Any) -> dict[str, int]:
+            exists = conn.execute(
+                "SELECT to_regclass('practice_attempt') IS NOT NULL AS practice_attempt, "
+                "to_regclass('rehearsal_session') IS NOT NULL AS rehearsal_session"
+            ).fetchone()
+            counts = {"practice_attempt": 0, "rehearsal_session": 0, "rehearsal_turn": 0}
+            if exists["practice_attempt"]:
+                cur = conn.execute("DELETE FROM practice_attempt WHERE ts < %s", [cutoff])
+                counts["practice_attempt"] = cur.rowcount
+            if exists["rehearsal_session"]:
+                cur = conn.execute(
+                    "DELETE FROM rehearsal_turn WHERE session_id IN "
+                    "(SELECT id FROM rehearsal_session WHERE started_at < %s)",
+                    [cutoff],
+                )
+                counts["rehearsal_turn"] = cur.rowcount
+                cur = conn.execute("DELETE FROM rehearsal_session WHERE started_at < %s", [cutoff])
+                counts["rehearsal_session"] = cur.rowcount
+            return counts
+
+        return self.db.run("purge_before", work, timeout_s=PURGE_TIMEOUT_S)
 
 
 def _iso_times(row: dict[str, Any]) -> dict[str, Any]:

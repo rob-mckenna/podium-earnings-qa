@@ -291,6 +291,9 @@ cite block IDs/pages.
 
 ✅ **Checkpoint:** wrong figure caught, omission caught, paraphrase accepted.
 
+Each graded answer is stored as a `practice_attempt` row and deleted after `ATTEMPT_RETENTION_DAYS` (default
+90) days; the app purges at startup and then daily.
+
 **IR key-point review (IR or Admin):** the grader scores against each card's stored key points. On the Practice page, switch the mock role to IR on Home, open a card and use **Key-point review** → **Load key points for this card**. Edit the text or **Required** and press **Save changes**, or press **Approve as is**; the reviewer and time are shown. The next grade uses the reviewed text. Executives do not see the section and the API returns 403. (API: `GET /api/flashcards/FQ-003/key-points`; `PATCH .../key-points/FQ-003-KP1` with `{"text": "...", "required": true}`, an empty body approves as is.)
 
 ---
@@ -326,9 +329,9 @@ another user's session; the socket is accepted first so the browser sees the cod
 Browser frames: `audio` (base64 PCM16 mono 24 kHz), `text` (a typed answer, used in mock mode
 and tests) and `end`. Server frames: `transcript` (analyst "AI analyst (simulated)" and coach "AI coaching" are
 labelled), `figures.panel`, `scorecard` (labelled "AI coaching"), `status`, `audio`/`audio.clear`, `error` and
-`session.closed`. Each turn is stored as it happens (`rehearsal_session`, `rehearsal_turn`). **Retention (demo):**
-stored executive transcripts and scorecards are kept until the user or an admin deletes them; there is no delete
-feature. The realtime model receives only block IDs, topics and follow-up triggers, never figures or answer
+`session.closed`. Each turn is stored as it happens (`rehearsal_session`, `rehearsal_turn`). **Retention:** sessions
+and their turns are deleted `ATTEMPT_RETENTION_DAYS` (90) days after they started, open or ended; there is no
+per-user delete feature. The realtime model receives only block IDs, topics and follow-up triggers, never figures or answer
 text. In mock mode the analyst is driven by typed text:
 it picks questions from the question bank and the real grader scores each answer. The `gpt-live` provider is built
 and tested offline against a fake server only; it is not deployed.

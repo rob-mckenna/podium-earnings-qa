@@ -6,6 +6,7 @@ import asyncio
 import copy
 import threading
 from collections.abc import AsyncIterator, Mapping, Sequence
+from datetime import UTC, datetime
 from typing import Any
 
 from app.adapters.pg_schema import REFERENCE_TABLES
@@ -239,6 +240,31 @@ class InMemoryStore:
     def list_rehearsal_turns(self, session_id: str) -> list[dict[str, Any]]:
         with self._lock:
             return sorted(copy.deepcopy(self._rehearsal_turns.get(session_id, [])), key=lambda t: t["idx"])
+
+    def purge_before(self, cutoff: datetime) -> dict[str, int]:
+        """Retention: drop attempts (`ts`) and sessions (`started_at`) before `cutoff`, turns with them."""
+        with self._lock:
+            kept = [a for a in self._attempts if not _older(a.get("ts"), cutoff)]
+            attempts = len(self._attempts) - len(kept)
+            self._attempts = kept
+            old = [sid for sid, s in self._rehearsal_sessions.items() if _older(s.get("started_at"), cutoff)]
+            turns = 0
+            for sid in old:
+                del self._rehearsal_sessions[sid]
+                turns += len(self._rehearsal_turns.pop(sid, []))
+            return {"practice_attempt": attempts, "rehearsal_session": len(old), "rehearsal_turn": turns}
+
+
+def _older(value: Any, cutoff: datetime) -> bool:
+    """A row without a readable timestamp is kept: it cannot be aged."""
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return False
+    if not isinstance(value, datetime):
+        return False
+    return (value if value.tzinfo else value.replace(tzinfo=UTC)) < cutoff
 
 
 class MockTranscriber:

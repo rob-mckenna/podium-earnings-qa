@@ -8,6 +8,7 @@ or internal text. Model output is schema-validated JSON; a block ID outside the 
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Mapping, Sequence
+from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 
 from app.models import (
@@ -186,6 +187,11 @@ class Store(Protocol):
 
     def list_rehearsal_turns(self, session_id: str) -> list[dict[str, Any]]:
         """The session's turns ordered by `idx`."""
+        ...
+
+    def purge_before(self, cutoff: datetime) -> dict[str, int]:
+        """Retention: delete `practice_attempt` rows with `ts` and `rehearsal_session` rows with `started_at`
+        before `cutoff` (open or ended), plus their `rehearsal_turn` rows. Returns per-table counts."""
         ...
 
 

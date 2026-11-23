@@ -421,11 +421,16 @@ analyst names, section names, synonym terms.
 | `retrieval_doc` | `id`, `doc_type` (`block`/`variant`), `block_id`, `parent_id`, `kind`, `section`, `executive_id`, `topic`, `pages`, `text`, `tsv` (tsvector), `embedding` vector(`EMBEDDING_DIMENSIONS`) with HNSW cosine index — the pgvector retriever |
 | `ir_rule`, `reminder`, `executive`, `analyst_persona`, `synonym_group` | `id`, `data` (jsonb: the record from `data/`); loaded by the seed |
 | `match_log` | `id`, `ts`, `mode` (`ask`/`flashcard`/`rehearsal`/`live`/`eval`), `session_id`, `question`, `sub_index`, `retriever`, `result_block_id`, `abstained`, `rule_id`, `confidence`, `candidates` (jsonb), `timings` (jsonb) |
-| `practice_attempt` | `id`, `ts`, `user_oid`, `block_id`, `input_mode`, `answer_text`, `verdicts` (jsonb), `score`, `coaching` (jsonb) |
-| `rehearsal_session` / `rehearsal_turn` | `rehearsal_session(id, user_oid, persona_id, provider, sections jsonb, started_at, ended_at)` and `rehearsal_turn(id, session_id, idx, role, text, block_id, scorecard jsonb, ts)`; created on first rehearsal use |
+| `practice_attempt` | `id`, `ts`, `user_oid`, `block_id`, `input_mode`, `answer_text`, `verdicts` (jsonb), `score`, `coaching` (jsonb); purged after `ATTEMPT_RETENTION_DAYS` by `ts` |
+| `rehearsal_session` / `rehearsal_turn` | `rehearsal_session(id, user_oid, persona_id, provider, sections jsonb, started_at, ended_at)` and `rehearsal_turn(id, session_id, idx, role, text, block_id, scorecard jsonb, ts)`; created on first rehearsal use; sessions purged after `ATTEMPT_RETENTION_DAYS` by `started_at` (open or ended), turns with them |
 | `live_session` / `live_event` | session metadata; every emitted event (for replay and latency analysis) |
 | `selection_audit` | `id`, `ts`, `session_id`, `question_id`, `part`, `proposed_block_id`, `proposed_confidence`, `selected_block_id`, `action` (`confirm`/`override`/`clear`/`offline`), `actor_oid`, `actor_role`, `latency_ms` |
 | `eval_run` / `eval_result` | suite, retriever, config snapshot, metrics (jsonb); per-item results |
+
+**Retention:** the app deletes `practice_attempt`, `rehearsal_session` and `rehearsal_turn` rows older than
+`ATTEMPT_RETENTION_DAYS` (default 90) at startup and then daily, from an in-app background task (single
+instance). Each purge is one transaction with a timeout and a span; it logs counts only, and a failure logs a
+warning and waits for the next run.
 
 **Azure AI Search index `podium-collateral`** (`SEARCH_INDEX`) — one document per block and per variant.
 
@@ -522,6 +527,7 @@ PostgreSQL.
 | `VOICE_PROVIDER` | `realtime` | `realtime` \| `gpt-live` |
 | `REHEARSAL_MAX_SESSION_S` | `1800` | Rehearsal session cap in seconds (30 minutes) |
 | `REHEARSAL_RESUME_GRACE_S` | `60` | Owner-only resume grace after a dropped browser socket |
+| `ATTEMPT_RETENTION_DAYS` | `90` | Days to keep practice attempts and rehearsal sessions/turns (§6); a whole number ≥ 1, else startup fails |
 | `SPEECH_DIARIZATION_ENABLED` / `SPEECH_RESOURCE_ID` | `false` / resource ID | Optional diarization (§3.11) |
 | `SEARCH_ENDPOINT` / `SEARCH_INDEX` / `SEARCH_SYNONYM_MAP` | — / `podium-collateral` / `podium-synonyms` | |
 | `PGHOST` / `PGDATABASE` / `PGUSER` / `PGPORT` / `PGSSLMODE` | `<server>.postgres.database.azure.com` / `podium` / app name / `5432` / `require` | Entra token as password (scope `https://ossrdbms-aad.database.windows.net/.default`), refreshed per new connection |

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -24,6 +28,7 @@ from app.ingest.pipeline import ingest_collateral
 from app.practice.api import router as practice_router
 from app.practice.flashcards import router as flashcards_router
 from app.rehearsal.api import router as rehearsal_router
+from app.retention import run_retention
 from app.security_headers import security_headers
 from app.telemetry import configure_telemetry
 
@@ -37,7 +42,21 @@ class MockRoleRequest(BaseModel):
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     configure_telemetry(settings)
-    app = FastAPI(title="Podium", docs_url=None, redoc_url=None)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # Reads app.state.adapters on each run, so a store swapped in after create_app is the one purged.
+        task = asyncio.create_task(
+            run_retention(lambda: app.state.adapters.store, settings.attempt_retention_days)
+        )
+        try:
+            yield
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    app = FastAPI(title="Podium", docs_url=None, redoc_url=None, lifespan=lifespan)
     app.state.settings = settings
     app.state.adapters = build_adapters(settings)
     app.state.rehearsals = {}
