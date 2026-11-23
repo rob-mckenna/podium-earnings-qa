@@ -1,8 +1,10 @@
 """Retrieval core shared by Ask, Flash cards, Rehearsal tools and Live (SQUAD_BOOTSTRAP.md 3.4).
 
 normalise -> split -> per sub-question: IR rules (no model call) | embed -> retrieve -> aggregate by block ID
-(+ children of the context block) -> top K -> picker chooses among candidate IDs -> threshold -> approved
-block text read verbatim from the store by ID. Models only split and pick IDs; answer text is never generated.
+(+ children of the context block) -> top K -> picker chooses among candidate IDs -> guards -> threshold ->
+approved block text read verbatim from the store by ID. Models only split and pick IDs; answer text is never
+generated. IR rules also run on the full question: a hit no part carries answers the whole question. After a
+guard swaps the block, confidence = min(picker confidence, swapped block's retrieval score).
 """
 
 from __future__ import annotations
@@ -142,6 +144,7 @@ class RetrievalCore:
         t = time.perf_counter()
         parts = self._split(text)
         split_ms = (time.perf_counter() - t) * 1000
+        parts = self._rule_on_full_question(text, parts)
         results = [
             self._answer(part, question, i, context_block_id, name, split_ms, mode, session_id)
             for i, part in enumerate(parts)
@@ -157,6 +160,14 @@ class RetrievalCore:
         except ValueError:
             return whole
         return parts if valid_spans(text, parts) else whole
+
+    def _rule_on_full_question(self, text: str, parts: list[SubQuestion]) -> list[SubQuestion]:
+        """A rule hit on the full question that no part carries (dropped or cut by the split) wins."""
+        rule = match_rule(text, self._rules) if text else None
+        if rule is None:
+            return parts
+        part_rules = {r.id for p in parts if (r := match_rule(p.text, self._rules)) is not None}
+        return parts if rule.id in part_rules else [SubQuestion(text, 0, len(text))]
 
     def _answer(
         self,
@@ -193,6 +204,11 @@ class RetrievalCore:
                 rationale, confidence = pick.rationale, _safe_confidence(pick.confidence)
                 picked_id = pick.block_id
                 final_id = self._guarded(picked_id, candidates, blocks, context_id, part.text, retriever_name)
+                if final_id is not None and final_id != picked_id:
+                    # The model's confidence was for another block; the swap is only as strong as the
+                    # retrieval score the guard used to justify it.
+                    swapped_score = next(c.score for c in candidates if c.block_id == final_id)
+                    confidence = min(confidence, swapped_score)
                 if final_id is not None and confidence >= self._s.match_confidence_threshold:
                     with clock.stage("pg_ms"):
                         children = self._children(final_id)
