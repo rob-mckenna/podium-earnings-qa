@@ -9,7 +9,12 @@ Every grader (mock or Azure) goes through `apply_guards`, so the rules below hol
   stated cannot be `covered`;
 * missing vs partial: a `partial` needs a verbatim quote that shares a content word with the key point (or an
   approximate figure), otherwise the point was not addressed and is `missing`;
-* false-incorrect guard: `incorrect` stands only with a figure conflict or a verbatim contradicting quote.
+* covered without figures: for a key point with no checkable figure, `covered` needs a verbatim quote that
+  shares a content word with the key point, otherwise it is `partial`;
+* false-incorrect guard: a model `incorrect` needs a verbatim evidence quote (else `partial`). With one, it
+  stands unless the figure check finds every approved figure of the key point stated correctly in the quote,
+  in which case it is `partial`. A verbatim quote is not checked for actually contradicting the key point; a
+  figure conflict makes the point `incorrect` whatever the model said.
 """
 
 from __future__ import annotations
@@ -85,12 +90,12 @@ _STOP = frozenset(
 )
 
 
-def _content_stems(text: str) -> set[str]:
+def content_stems(text: str) -> set[str]:
     return {w[:5] for w in _WORD.findall(text.lower()) if w not in _STOP}
 
 
 def _shares_content_word(key_point_text: str, quote: str) -> bool:
-    return bool(_content_stems(key_point_text) & _content_stems(quote))
+    return bool(content_stems(key_point_text) & content_stems(quote))
 
 
 def _guard(kp: KeyPoint, proposed: PointVerdict | None, answer_text: str) -> GradedPoint:
@@ -111,6 +116,11 @@ def _guard(kp: KeyPoint, proposed: PointVerdict | None, answer_text: str) -> Gra
     if check.result == "mismatch":
         verdict = "incorrect"
     elif check.result == "approximate" or check.result == "absent" and verdict == "covered":
+        verdict = "partial"
+    elif verdict == "incorrect" and check.result == "match":
+        # The approved figures were stated correctly: whatever the model saw, it is not a clear contradiction.
+        verdict = "partial"
+    elif verdict == "covered" and check.result == "none" and not _shares_content_word(kp.text, quote):
         verdict = "partial"
     return GradedPoint(kp.id, verdict, quote, check)
 

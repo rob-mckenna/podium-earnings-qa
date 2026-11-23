@@ -123,3 +123,17 @@ def test_unit_scales_compare_by_value():
     two_billion = [{"text": "$2 billion", "number": "2", "value": 2.0, "unit": "usd_billion"}]
     assert check_figures(two_billion, "$2,000 million").result == "match"
     assert check_figures(two_billion, "$2.0 billion").result == "match"
+
+
+@pytest.mark.parametrize(
+    ("abbreviated", "expanded"),
+    [("$1.2B", "$1.2 billion"), ("$350M", "$350 million"), ("1.2B", "1.2 billion"), ("$2.0bn", "$2 billion")],
+)
+def test_abbreviated_scales_are_the_same_figure_as_the_scale_word(abbreviated, expanded):
+    (short,) = extract_figures(abbreviated)
+    (long,) = extract_figures(expanded)
+    assert short.same_value(long)
+
+
+def test_an_integer_with_a_bare_b_suffix_stays_an_identifier():
+    assert extract_figures("the 340B drug pricing program") == []

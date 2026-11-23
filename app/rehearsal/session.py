@@ -149,7 +149,13 @@ class TurnRecorder:
 
 def coach_line(card: dict[str, Any]) -> str:
     tips = [c["tip"] if isinstance(c, dict) else str(c) for c in card.get("coaching") or []]
-    return " ".join(tips) if tips else "All required key points covered."
+    if tips:
+        return " ".join(tips)
+    # No tips can also mean the coaching figure guard dropped them all (#34): never claim full coverage then.
+    required = [p for p in card.get("points") or [] if p.get("required", True)]
+    if all(p.get("verdict") == "covered" for p in required):
+        return "All required key points covered."
+    return "Some key points need work. Review the approved answer for this question."
 
 
 __all__ = ["AI_COACH_LABEL", "PROVIDERS", "RehearsalSession", "TurnRecorder", "coach_line", "provider_error"]

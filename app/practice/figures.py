@@ -51,12 +51,13 @@ _SPOKEN_NUMBER = re.compile(
     r"(?P<unit>\s*(?:%|percent\b|per\s+cent\b|million\b|billion\b|times\b|days?\b))?",
     re.IGNORECASE,
 )
-_SCALE_WORDS = {"million": 10**6, "billion": 10**9, "bn": 10**9}
+_SCALE_WORDS = {"million": 10**6, "billion": 10**9, "bn": 10**9, "mn": 10**6, "b": 10**9, "m": 10**6}
 _NUMBER = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+"
 _FIGURE = re.compile(
     rf"(?<![\w.\-])(?P<dollar>\$\s?)?(?P<num>{_NUMBER})"
     r"(?:\s*(?P<unit>%|percent\b|per\s+cent\b|x\b|times\b|days?\b)"
-    r"|\s*(?P<scale>billion|million|bn)\b(?P<dollars>\s+dollars?\b)?"
+    r"|\s*(?P<scale>billion|million|bn|mn)\b(?P<dollars>\s+dollars?\b)?"
+    r"|(?P<abbr>[bm])\b"
     r"|(?P<dollars2>\s+dollars?\b))?"
     r"(?![\w]|-[A-Za-z]|\.\d)",
     re.IGNORECASE,
@@ -178,12 +179,15 @@ def _format(kind: str, mantissa: str, scale: int, dollar: bool) -> str:
 
 def extract_figures(text: str) -> list[Figure]:
     """Figures stated in `text`, after spoken-number normalisation. Years, dates, identifiers (GLP-1, Q4,
-    340B) and bare single digits are not figures."""
+    340B) and bare single digits are not figures. Abbreviated scales count when the number carries a dollar
+    sign or a decimal ("$1.2B", "$350M", "1.2B")."""
     figures: list[Figure] = []
     for m in _FIGURE.finditer(normalize_spoken_numbers(text)):
         raw = m["num"]
         unit = (m["unit"] or "").lower()
-        scale_word = (m["scale"] or "").lower()
+        if m["abbr"] and not (m["dollar"] or "." in raw):
+            continue  # "340B" is an identifier; "$1.2B" and "1.2B" are figures
+        scale_word = (m["scale"] or m["abbr"] or "").lower()
         scale = _SCALE_WORDS.get(scale_word, 1)
         dollar = bool(m["dollar"])
         if dollar or m["dollars"] or m["dollars2"]:

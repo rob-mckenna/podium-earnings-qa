@@ -291,6 +291,15 @@ Then card **FQ-006** with **PA-016** ("a little over 26 million … grow meaning
 incorrect (approximation within precision), and KP2 **incorrect** (contradiction). Each point links to its page; coaching tips are labelled **AI coaching** and
 cite block IDs/pages.
 
+The grader's verdicts always pass deterministic guards: a model `incorrect` needs a verbatim evidence quote and
+becomes **partial** when that quote states the key point's approved figures correctly; a `covered` on a key
+point without figures needs a quote that shares a content word with it, else it is **partial**. Coaching tips
+may only state figures the card's key points approve (`$1.2B` and `1.2 billion dollars` count as the same
+figure; page numbers and years are not figures); other tips are dropped, and if none are left the scorecard
+shows no coaching. Set `COACHING_FIGURE_POLICY=drop_all` to drop every tip that states a figure. A tip can still
+pair an approved figure with the wrong metric: `python -m app.practice.grading_eval --coach --out eval.json`
+counts these (`coaching.wrong_metric_suspects`) and lists each kept figure tip per answer for review.
+
 ✅ **Checkpoint:** wrong figure caught, omission caught, paraphrase accepted.
 
 Each graded answer is stored as a `practice_attempt` row and deleted after `ATTEMPT_RETENTION_DAYS` (default

@@ -2,8 +2,9 @@
 
 The model proposes verdicts and wording only. Its JSON is schema-validated here; `app.practice.grading`
 then applies the deterministic guards (figure check, verbatim evidence, false-incorrect rule), so approved
-text and figures always come from the stored key points. Prompts carry approved (redacted) key-point text and
-the executive's answer; they are never logged.
+text and figures always come from the stored key points. Coaching tips are filtered by the coaching figure
+guard (`app.practice.coaching`, `COACHING_FIGURE_POLICY`) before anyone sees them. Prompts carry approved
+(redacted) key-point text and the executive's answer; they are never logged.
 """
 
 from __future__ import annotations

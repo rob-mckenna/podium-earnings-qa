@@ -238,7 +238,8 @@ question text (+ optional context_block_id from the previous question)
      wrong (measured by `data/practice_answers.jsonl`).
   5. Scorecard: per point verdict, required flag, evidence, page link; overall score = covered required
      points / required points. Coaching tips (generated) are labelled **AI coaching**, cite block IDs/pages,
-     and are visually distinct from approved text.
+     and are visually distinct from approved text. A tip that states a figure not among the block's approved
+     figures is dropped (`COACHING_FIGURE_POLICY`); if none survive, there is no coaching.
 
 ### 3.6 Rehearsal simulation (voice)
 
@@ -533,6 +534,7 @@ PostgreSQL.
 | `PGHOST` / `PGDATABASE` / `PGUSER` / `PGPORT` / `PGSSLMODE` | `<server>.postgres.database.azure.com` / `podium` / app name / `5432` / `require` | Entra token as password (scope `https://ossrdbms-aad.database.windows.net/.default`), refreshed per new connection |
 | `RETRIEVER` | `search` | `search` \| `pgvector` |
 | `MATCH_CONFIDENCE_THRESHOLD` / `CANDIDATE_TOP_K` | `0.70` / `5` | |
+| `COACHING_FIGURE_POLICY` | `approved_only` | AI coaching tips: `approved_only` drops tips stating a figure the block does not approve; `drop_all` drops every tip that states a figure (§3.5) |
 | `COLLATERAL_PDF` / `INGEST_ON_STARTUP` / `PAGE_IMAGE_DPI` | `data/focus_questions.pdf` / `false` / `110` | |
 | `AUTH_MODE` / `MOCK_ROLE` | `easyauth` / — | `mock` only with `MOCK_AZURE=true` |
 | `MOCK_AZURE` | `false` (App Service), `true` (`.env.example`) | |

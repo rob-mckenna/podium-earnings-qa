@@ -68,6 +68,8 @@ class Settings(BaseSettings):
     family_margin_pgvector: float = 0.02
     # Topic tiebreak: a topic-matching candidate this close in score replaces a non-matching pick.
     topic_score_window: float = 0.15
+    # AI coaching tips: approved_only drops tips with figures not in the block; drop_all drops any figure tip.
+    coaching_figure_policy: Literal["approved_only", "drop_all"] = "approved_only"
     collateral_pdf: str = "data/focus_questions.pdf"
     ingest_on_startup: bool = False
     page_image_dpi: int = 110
