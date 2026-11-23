@@ -11,11 +11,12 @@ from __future__ import annotations
 import copy
 import json
 import re
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from app.adapters.azure_common import CALL_TIMEOUT_S, SCOPE_POSTGRES, call, credential
-from app.adapters.pg_schema import REFERENCE_TABLES, ddl_statements
+from app.adapters.pg_schema import REFERENCE_TABLES, REHEARSAL_DDL, ddl_statements
 from app.config import Settings
 from app.models import Candidate, KeyPoint, SearchContext
 
@@ -24,6 +25,7 @@ CONTEXT_BOOST = 0.15
 POOL_MAX = 5
 STATEMENT_TIMEOUT_MS = 30_000
 SAVE_DOCUMENT_TIMEOUT_S = 120.0
+REHEARSAL_LOCK_KEY = 5_150_001  # arbitrary application-wide advisory lock id for the rehearsal DDL
 _BLOCK_COLUMNS = (
     "id",
     "parent_id",
@@ -226,6 +228,8 @@ class PostgresStore:
         self._settings = settings
         self.db = db or Database(settings)
         self._review_column_ready = False
+        self._rehearsal_ready = False
+        self._rehearsal_lock = threading.Lock()
 
     def ensure_schema(self) -> None:
         self.db.ensure_schema()
@@ -635,7 +639,27 @@ class PostgresStore:
 
         return self.db.run("list_attempts", work)
 
+    def _ensure_rehearsal_tables(self) -> None:
+        """Create the rehearsal tables the first time rehearsal is used (once per process, no startup DDL).
+
+        Idempotent (IF NOT EXISTS); an advisory lock serialises concurrent instances, whose CREATE TABLE would
+        otherwise race on the catalog. A failure leaves the flag unset, so the next use tries again."""
+        if self._rehearsal_ready:
+            return
+        with self._rehearsal_lock:
+            if self._rehearsal_ready:
+                return
+
+            def work(conn: Any) -> None:
+                conn.execute("SELECT pg_advisory_xact_lock(%s)", [REHEARSAL_LOCK_KEY])
+                for stmt in REHEARSAL_DDL:
+                    conn.execute(stmt)
+
+            self.db.run("ensure_rehearsal_tables", work)
+            self._rehearsal_ready = True
+
     def add_rehearsal_session(self, record: Mapping[str, Any]) -> None:
+        self._ensure_rehearsal_tables()
         r = record
 
         def work(conn: Any) -> None:
@@ -655,6 +679,8 @@ class PostgresStore:
         self.db.run("add_rehearsal_session", work)
 
     def end_rehearsal_session(self, session_id: str, ended_at: str) -> bool:
+        self._ensure_rehearsal_tables()
+
         def work(conn: Any) -> bool:
             row = conn.execute(
                 "UPDATE rehearsal_session SET ended_at = %s WHERE id = %s RETURNING id",
@@ -665,6 +691,8 @@ class PostgresStore:
         return self.db.run("end_rehearsal_session", work)
 
     def get_rehearsal_session(self, session_id: str) -> dict[str, Any] | None:
+        self._ensure_rehearsal_tables()
+
         def work(conn: Any) -> dict[str, Any] | None:
             row = conn.execute(
                 "SELECT id, user_oid, persona_id, provider, sections, started_at, ended_at "
@@ -676,6 +704,7 @@ class PostgresStore:
         return self.db.run("get_rehearsal_session", work)
 
     def add_rehearsal_turn(self, record: Mapping[str, Any]) -> None:
+        self._ensure_rehearsal_tables()
         r = record
 
         def work(conn: Any) -> None:
@@ -696,6 +725,8 @@ class PostgresStore:
         self.db.run("add_rehearsal_turn", work)
 
     def list_rehearsal_turns(self, session_id: str) -> list[dict[str, Any]]:
+        self._ensure_rehearsal_tables()
+
         def work(conn: Any) -> list[dict[str, Any]]:
             rows = conn.execute(
                 "SELECT session_id, idx, role, text, block_id, scorecard, ts FROM rehearsal_turn "

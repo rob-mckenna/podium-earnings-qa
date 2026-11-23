@@ -4,13 +4,26 @@ Branch `squad/m5-rehearsal`. Decisions approved by Rob, plus Backend's own choic
 
 1. **Tables.** `rehearsal_session(id, user_oid, persona_id, provider, sections jsonb, started_at, ended_at)` and
    `rehearsal_turn(id, session_id, idx, role, text, block_id, scorecard jsonb, ts)`. Analyst turns come from
-   the persona, executive turns from transcribed speech, coach turns from the scorecard. Turns are written when
-   the session ends (a crash mid-call loses that transcript; incremental writes are a possible follow-up).
+   the persona, executive turns from transcribed speech, coach turns from the scorecard. Turns are written as
+   they happen. **Creation on first use:** `ensure_schema` only runs during ingest, seed or upload, so on Azure
+   the tables did not exist after deploy (first run: UndefinedTable). Rob chose to create them the first time
+   rehearsal is used, like M4's `key_point.reviewed_at`: `CREATE TABLE IF NOT EXISTS` in one transaction under
+   `pg_advisory_xact_lock`, once per process (a failure retries on the next use), no startup DDL. The same DDL
+   stays in `ddl_statements`.
 2. **Token scope.** `VOICE_TOKEN_SCOPE`, default `https://cognitiveservices.azure.com/.default`. The docs are
    split: the realtime sample uses `https://ai.azure.com/.default`
    (https://learn.microsoft.com/azure/foundry/openai/how-to/realtime-audio-websockets), the v1 REST reference
-   uses cognitiveservices. Phase 3 tests both against the deployed voice deployment, with Rob's approval.
+   uses cognitiveservices. **Phase 3 result:** both scopes work against the deployed voice deployment
+   (`session.updated` received with each), so the cognitiveservices default stays.
 3. **Deployed voice.** gpt-realtime-2.1, 2026-07-07, GlobalStandard, capacity 1. No Terraform change.
+   `VOICE_DEPLOYMENT` is `gpt-realtime-2.1` (the Azure deployment name; Terraform address
+   `azurerm_cognitive_deployment.voice`). Phase 3 smoke test passed: first audio 1.36 s, `doc_search` and
+   `grade_answer` called, scorecard received, 7 turns written.
+   **Analyst opener (phase 3 fix):** the adapter sent no `response.create` on open, so the analyst stayed silent
+   until the executive spoke. On `session.updated` (realtime) it now sends `response.create` with instructions to
+   say the persona's opener and ask the first question of the bank; gpt-live sends a `session.commentary.append`
+   (`delegation_id: null`, the model speaks commentary per the reference) on `session.started`; the mock persona
+   already opens. A resumed or reconnected session with history does not open again.
 4. **Server VAD for transcription sessions** is deferred to M6.
 5. **gpt-live** is built and tested offline against a fake server only; not deployed
    (https://learn.microsoft.com/azure/foundry/openai/gpt-live-reference). `/openai/v1/live/sessions`,

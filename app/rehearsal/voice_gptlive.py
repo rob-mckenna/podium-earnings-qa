@@ -189,11 +189,19 @@ class GptLiveVoiceSession(UpstreamVoiceSession):
             with contextlib.suppress(Exception):
                 await self.tick()
 
+    async def _opening(self) -> None:
+        if self._history:
+            return
+        opener = str(self._cfg.persona.get("opener") or "Thanks for taking my question.")
+        first = self._cfg.bank[0]["question"] if self._cfg.bank else "your first question"
+        await self._append("commentary", None, f'Start the call now. Say "{opener}" and then ask: {first}')
+
     async def _handle(self, ev: dict[str, Any]) -> None:
         kind = ev.get("type")
         now = self._clock()
         if kind == "session.started":
             self._emit_started()
+            await self._opening()
         elif kind == "session.output_audio.delta":
             self._detector.on_output(now)
             self._last_out = now

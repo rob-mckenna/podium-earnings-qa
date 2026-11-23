@@ -85,10 +85,25 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
         )
         await self._send({"type": "response.create"})
 
+    def _opening(self) -> str | None:
+        """The fresh-call prompt: the persona's opener, then the first focus question."""
+        if self._history:
+            return None
+        opener = str(self._cfg.persona.get("opener") or "Thanks for taking my question.")
+        first = self._cfg.bank[0]["question"] if self._cfg.bank else None
+        return (
+            f'Say "{opener}" and then ask: "{first}"'
+            if first
+            else f'Say "{opener}" and then ask your first question.'
+        )
+
     async def _handle(self, ev: dict[str, Any]) -> None:
         kind = ev.get("type")
         if kind == "session.updated":
             self._emit_started()
+            opening = self._opening()
+            if opening:
+                await self._send({"type": "response.create", "response": {"instructions": opening}})
         elif kind == "response.output_audio.delta":
             self._emit("audio", {"data": ev.get("delta", "")})
         elif kind == "response.output_audio_transcript.delta":
