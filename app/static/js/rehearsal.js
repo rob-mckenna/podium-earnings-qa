@@ -3,10 +3,11 @@ import { renderScorecard } from "./scorecard.js";
 
 const $ = (id) => document.getElementById(id);
 
-const ANALYST_LABEL = "AI analyst (simulated)";
-const COACH_LABEL = "AI coaching";
+const DEFAULT_LABELS = { analyst: "AI analyst (simulated)", coach: "AI coaching" };
 const TARGET_RATE = 24000;
-const BACKOFF_MS = [1000, 2000, 4000];
+const BACKOFF_START_MS = 1000;
+const BACKOFF_MAX_MS = 8000;
+const DEFAULT_GRACE_S = 60;
 const END_REASONS = {
   max_duration: "The 30-minute rehearsal limit was reached. Start a new rehearsal to continue.",
   completed: "The analyst has no more questions for these sections. Rehearsal complete.",
@@ -29,6 +30,7 @@ const state = {
   closedByServer: false,
   ending: false,
   retries: 0,
+  dropAt: 0,
   gotAudio: false,
   pending: {},
   mic: null, // { ctx, stream, node, source }
@@ -153,6 +155,7 @@ function resetSession() {
   state.closedByServer = false;
   state.ending = false;
   state.retries = 0;
+  state.dropAt = 0;
   state.gotAudio = false;
   state.pending = {};
   $("transcript").replaceChildren();
@@ -185,6 +188,7 @@ function connect() {
   ws.addEventListener("open", () => {
     opened = true;
     state.retries = 0;
+    state.dropAt = 0;
     setConn("Connected");
     setInputsEnabled(true);
   });
@@ -197,25 +201,32 @@ function connect() {
     }
     handleFrame(frame);
   });
-  ws.addEventListener("close", () => {
+  ws.addEventListener("close", (e) => {
     if (state.ws !== ws) return;
     state.ws = null;
     stopMic();
     setInputsEnabled(false);
     if (state.closedByServer || state.ending) return;
+    if (e.code === 1008) {
+      finish("This rehearsal can no longer be resumed (it ended, timed out or belongs to someone else).", true, true);
+      return;
+    }
     reconnect();
   });
 }
 
-// The server discards a session when its socket drops, so a retry usually ends in "session lost".
+// Reconnect to the same ws_url with exponential backoff, only while the server still holds the session (resume_grace_s).
+// A rejected handshake shows up as close code 1006, so the grace window is what ends the retries.
 function reconnect() {
-  if (state.retries >= BACKOFF_MS.length) {
-    finish("The connection was lost and the session could not be resumed. Start a new rehearsal.", true);
+  const graceMs = ((state.info && state.info.resume_grace_s) || DEFAULT_GRACE_S) * 1000;
+  if (!state.dropAt) state.dropAt = Date.now();
+  const delay = Math.min(BACKOFF_START_MS * 2 ** state.retries, BACKOFF_MAX_MS);
+  if (Date.now() + delay - state.dropAt > graceMs) {
+    finish("The connection was lost and the session could not be resumed in time.", true, true);
     return;
   }
-  const delay = BACKOFF_MS[state.retries];
   state.retries += 1;
-  setConn(`Connection lost. Retrying in ${delay / 1000}s (attempt ${state.retries} of ${BACKOFF_MS.length})…`, true);
+  setConn(`Connection lost. Reconnecting in ${delay / 1000}s (attempt ${state.retries})…`, true);
   setTimeout(() => {
     if (!state.closedByServer && !state.ending && !state.ws) connect();
   }, delay);
@@ -229,7 +240,7 @@ function send(frame) {
   return false;
 }
 
-function finish(message, bad = false) {
+function finish(message, bad = false, startNew = false) {
   state.closedByServer = true;
   stopMic();
   stopPlayback();
@@ -238,6 +249,7 @@ function finish(message, bad = false) {
   $("status").textContent = message;
   setInputsEnabled(false);
   $("end").hidden = true;
+  $("again").textContent = startNew ? "Start a new rehearsal" : "New rehearsal";
   $("again").hidden = false;
   $("again").focus();
 }
@@ -245,6 +257,9 @@ function finish(message, bad = false) {
 function handleFrame(f) {
   switch (f.type) {
     case "session.started":
+      break;
+    case "session.resumed":
+      restore(f.turns || []);
       break;
     case "transcript":
       addTranscript(f);
@@ -278,13 +293,17 @@ function handleFrame(f) {
 
 // ----------------------------------------------------------------------------- transcript
 
-const WHO = {
-  analyst: { label: ANALYST_LABEL, ai: true },
-  executive: { label: "You", ai: false },
-  coach: { label: COACH_LABEL, ai: true },
-};
+function labels() {
+  return { ...DEFAULT_LABELS, ...((state.info && state.info.labels) || {}) };
+}
 
 function turnNode(speaker) {
+  const l = labels();
+  const WHO = {
+    analyst: { label: l.analyst, ai: true },
+    executive: { label: "You", ai: false },
+    coach: { label: l.coach, ai: true },
+  };
   const who = WHO[speaker] || { label: speaker, ai: false };
   const li = el("li", { className: `turn ${speaker}` });
   const head = el("p", { className: "who" });
@@ -294,7 +313,7 @@ function turnNode(speaker) {
   return li;
 }
 
-function addTranscript(f) {
+function addTranscript(f, say = true) {
   const log = $("transcript");
   let node = state.pending[f.speaker];
   if (!node) {
@@ -307,7 +326,7 @@ function addTranscript(f) {
     body.textContent = f.text;
     node.classList.remove("partial");
     delete state.pending[f.speaker];
-    if (f.speaker === "analyst") speak(f.text);
+    if (f.speaker === "analyst" && say) speak(f.text);
   } else {
     body.textContent += f.text;
     node.classList.add("partial");
@@ -353,14 +372,35 @@ function renderPanel(f) {
 
 let scorecardCount = 0;
 
-function addScorecard(card) {
+// After a resume the server replays the stored turns. The unanswered analyst question is asked again live, so it is not replayed.
+function restore(turns) {
+  $("transcript").replaceChildren();
+  $("scorecards").replaceChildren();
+  scorecardCount = 0;
+  state.pending = {};
+  const last = turns[turns.length - 1];
+  const replay = last && last.role === "analyst" ? turns.slice(0, -1) : turns;
+  for (const t of replay) {
+    if (t.role === "analyst" || t.role === "executive" || t.role === "coach") {
+      addTranscript({ speaker: t.role, text: t.text, final: true }, false);
+    }
+    if (t.scorecard) addScorecard(t.scorecard, false);
+  }
+  $("status").textContent = "Reconnected. Your rehearsal was restored.";
+}
+
+function addScorecard(card, announce = true) {
   scorecardCount += 1;
   const id = `sc-${scorecardCount}`;
   const box = el("section", { className: "scorecard", id });
   box.tabIndex = -1;
-  renderScorecard(box, card, { idPrefix: id, heading: `Scorecard for ${card.block_id}` });
+  renderScorecard(box, card, {
+    idPrefix: id,
+    heading: `Scorecard for ${card.block_id}`,
+    coachLabel: card.label || labels().coach,
+  });
   $("scorecards").prepend(box);
-  $("status").textContent = `Scorecard ready for ${card.block_id}. Score ${Math.round(card.score * 100)}%.`;
+  if (announce) $("status").textContent = `Scorecard ready for ${card.block_id}. Score ${Math.round(card.score * 100)}%.`;
 }
 
 // ----------------------------------------------------------------------------- typed answer

@@ -50,12 +50,12 @@ function citeText(c) {
 }
 
 // Coaching is model-generated: always labelled and styled apart from approved collateral.
-function renderCoaching(items, idPrefix) {
+function renderCoaching(items, idPrefix, label) {
   if (!items.length) return null;
   const box = el("aside", { className: "coach" });
   box.setAttribute("aria-labelledby", `${idPrefix}-coach`);
   const h = el("h3", { id: `${idPrefix}-coach` });
-  h.append(el("span", { className: "tag-ai" }, "AI coaching"));
+  h.append(el("span", { className: "tag-ai" }, label));
   h.append(document.createTextNode("Generated suggestions, not approved text"));
   box.append(h);
   const ul = el("ul");
@@ -69,7 +69,7 @@ function renderCoaching(items, idPrefix) {
   return box;
 }
 
-export function renderScorecard(box, card, { idPrefix, heading }) {
+export function renderScorecard(box, card, { idPrefix, heading, coachLabel = "AI coaching" }) {
   box.replaceChildren();
   box.setAttribute("aria-labelledby", `${idPrefix}-h`);
   box.append(el("h2", { id: `${idPrefix}-h` }, heading));
@@ -77,6 +77,6 @@ export function renderScorecard(box, card, { idPrefix, heading }) {
   const list = el("ul", { className: "points" });
   for (const p of card.points) list.append(renderPoint(p));
   box.append(list);
-  const coaching = renderCoaching(card.coaching || [], idPrefix);
+  const coaching = renderCoaching(card.coaching || [], idPrefix, coachLabel);
   if (coaching) box.append(coaching);
 }

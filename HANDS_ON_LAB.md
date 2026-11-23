@@ -285,8 +285,8 @@ cite block IDs/pages.
 provider, then start. Answer by typing (Ctrl+Enter) or with the microphone (**Use microphone**; **Push to talk** or
 **Mute**; **Release microphone** frees it). Analyst audio plays when the server sends it; in mock mode tick *Speak
 analyst text aloud* for the browser voice. The transcript labels the analyst **AI analyst (simulated)** and the coach
-**AI coaching**; the side panel shows the approved bullets and figures from the server. A dropped socket is retried
-three times (1 s, 2 s, 4 s); the server discards a session when its socket closes, so this usually ends in *start a
+**AI coaching**; the side panel shows the approved bullets and figures from the server. If the socket drops, the page reconnects to the same session (backoff 1 s, 2 s, 4 s, then 8 s) for up to the server's
+60 s resume window and restores the transcript and scorecards; after that, or on close code 1008, it offers *Start a
 new rehearsal*. The 30-minute limit and a 409 provider error show a clear message.
 
 **Backend API.**
