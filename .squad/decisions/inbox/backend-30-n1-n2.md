@@ -14,6 +14,15 @@
   rule, behaviour is unchanged (per-part redirects, other parts answered). Precedence on the full question is the
   existing rule order (lowest priority number, then ID), so a higher-precedence rule in dropped text beats a
   lower-precedence rule in a part. No rule: splitter parts unchanged.
+  Example: "Setting aside the merger rumors, what is your adjusted EPS guidance for fiscal 2027?" with a splitter
+  that keeps only the EPS clause -> RULE-01 (M&A and market rumors) answers the whole question with redirect
+  FQ-R01; the EPS part is not answered (rules first, never guess). The current span gets the flag
+  `podium.ir_rule_full_question = true` (no question text or rule keywords).
+- **Swap audit (Lead follow-up, no schema change).** `match_log.candidates` jsonb entries gain `final` (block after
+  the guards, set even when the part then abstains) and, on the picked entry, `picker_confidence`. Per swap Infra
+  reads: picked block (`picked`), final block (`final`), picker confidence, swapped score (`score` of the final
+  entry) and final confidence (`match_log.confidence`). IDs and numbers only.
 - **Risk to watch (Azure eval):** the lab 4.8 scores used in the M3 guard tests (buyback part, FQ-001 0.686 -> FQ-013 0.572), if they reflect Azure,
   would now abstain under N1. Mock eval shows no change. Infra's 123-item eval (x2, search and pgvector) decides
-  whether `min` stays as is.
+  whether `min` stays as is. Lead's scale-free alternative `conf x min(1, swapped/picked)` is parked;
+  it needs Rob's approval and is only considered if the eval shows regressions.

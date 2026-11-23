@@ -186,6 +186,42 @@ def test_rule_matching_a_part_still_redirects_that_part_and_answers_the_others(a
     assert ids(res) == ["FQ-001", "FQ-R01"] and res.parts[1].rule_id == "RULE-01"
 
 
+def _ask_in_span(adapters, settings, question):
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    with provider.get_tracer("t").start_as_current_span("POST /api/ask"):
+        RetrievalCore(adapters, settings).ask(question)
+    (span,) = exporter.get_finished_spans()
+    return dict(span.attributes), [(e.name, dict(e.attributes)) for e in span.events]
+
+
+def test_whole_question_rule_override_sets_a_flag_without_question_text(adapters, settings):
+    q = f"Setting aside the merger rumors, {EPS_PART}"
+    adapters.splitter = keep_only(EPS_PART)
+    attrs, events = _ask_in_span(adapters, settings, q)
+    assert attrs == {"podium.ir_rule_full_question": True}
+    dumped = repr((attrs, events))
+    assert "merger" not in dumped and "rumors" not in dumped and "EPS" not in dumped
+
+
+@pytest.mark.parametrize(
+    ("question", "kept"),
+    [
+        (f"First, {EPS_PART} And second, any comment on the merger rumors?", None),  # rule carried by a part
+        (f"Morgan here at Fabrikam Research. {EPS_PART}", (EPS_PART,)),  # no rule
+    ],
+)
+def test_no_override_flag_when_a_part_carries_the_rule_or_there_is_none(adapters, settings, question, kept):
+    adapters.splitter = keep_only(*(kept or (EPS_PART, "any comment on the merger rumors?")))
+    attrs, _ = _ask_in_span(adapters, settings, question)
+    assert "podium.ir_rule_full_question" not in attrs
+
+
 def test_no_rule_in_the_full_question_keeps_the_splitters_parts(adapters, settings):
     adapters.splitter = keep_only(EPS_PART)
     res = RetrievalCore(adapters, settings).ask(f"Morgan here at Fabrikam Research. {EPS_PART}")

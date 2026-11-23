@@ -136,8 +136,8 @@ def test_match_log_records_candidates_scores_and_the_pickers_choice_without_text
     ask(adapters, [("FQ-001", 0.80), ("FQ-002", 0.40)], "FQ-001", conf=0.8)
     record = adapters.store.match_log[-1]
     assert record["candidates"] == [
-        {"block_id": "FQ-001", "score": 0.8, "picked": True},
-        {"block_id": "FQ-002", "score": 0.4, "picked": False},
+        {"block_id": "FQ-001", "score": 0.8, "picked": True, "final": True, "picker_confidence": 0.8},
+        {"block_id": "FQ-002", "score": 0.4, "picked": False, "final": False},
     ]
     assert record["confidence"] == 0.8
 
@@ -197,3 +197,32 @@ def test_swap_to_a_block_retrieved_below_the_threshold_abstains(adapters, swap, 
 def test_no_swap_keeps_the_pickers_confidence_whatever_the_retrieval_score(adapters):
     part = ask(adapters, [("FQ-001", 0.40), ("FQ-002", 0.10)], "FQ-001", conf=0.9)
     assert part.match["block_id"] == "FQ-001" and part.match["confidence"] == 0.9
+
+
+def swap_audit(record):
+    """What Infra lists per swap, from the match log alone (IDs and numbers only)."""
+    picked = next(c for c in record["candidates"] if c["picked"])
+    final = next(c for c in record["candidates"] if c["final"])
+    return (
+        picked["block_id"],
+        final["block_id"],
+        picked["picker_confidence"],
+        final["score"],
+        record["confidence"],
+    )
+
+
+@pytest.mark.parametrize(
+    ("scores", "abstains", "audit"),
+    [
+        ((0.85, 0.78), False, ("FQ-001-P1", "FQ-001", 0.95, 0.78, 0.78)),
+        ((0.70, 0.65), True, ("FQ-001-P1", "FQ-001", 0.95, 0.65, 0.65)),
+    ],
+)
+def test_match_log_exposes_every_swap_even_when_the_part_abstains(adapters, scores, abstains, audit):
+    part = ask(adapters, list(zip(CHILD_SWAP, scores, strict=True)), "FQ-001-P1", conf=0.95)
+    record = adapters.store.match_log[-1]
+    assert part.abstained is abstains and record["result_block_id"] == (None if abstains else "FQ-001")
+    assert swap_audit(record) == audit
+    allowed = {"block_id", "score", "picked", "final", "picker_confidence"}
+    assert all(set(c) <= allowed for c in record["candidates"])
