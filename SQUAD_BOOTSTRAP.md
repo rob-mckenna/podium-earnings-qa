@@ -203,7 +203,7 @@ question text (+ optional context_block_id from the previous question)
                  └─► IR rules (keywords, lowest priority number wins) ──hit──► redirect block (deterministic)
                       └─miss─► embed (text-embedding-3-small)
                            └─► RETRIEVER=search : Azure AI Search hybrid (BM25 + vector), semantic ranker, synonym map
-                               RETRIEVER=pgvector: PostgreSQL tsvector + pgvector (cosine), RRF, synonyms.json expansion
+                               RETRIEVER=pgvector: PostgreSQL tsvector + pgvector (cosine), RRF, synonyms.json expansion (a matched synonym limits the keyword leg to its terms/phrases plus figures)
                                 └─► aggregate by block_id (max), add children of context_block_id, keep top CANDIDATE_TOP_K (5)
                                      └─► chat model picks among candidate IDs only (JSON: block_id|null, confidence, rationale)
                                           └─► confidence ≥ MATCH_CONFIDENCE_THRESHOLD ?

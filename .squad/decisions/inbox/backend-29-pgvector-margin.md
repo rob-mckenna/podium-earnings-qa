@@ -28,13 +28,29 @@ The log holds only the misses, so it cannot show how many currently-correct abst
 into confident wrong answers. Margin 0 removes the guard that gave pgvector 0 confident wrong answers; it needs a
 full Azure eval before it is considered.
 
-**Choice:** `FAMILY_MARGIN_PGVECTOR` default 0.02 -> 0.01 (still a setting). Smallest change that clears the 90% top-1
-target with 0 new wrong answers in the log. Search retriever, thresholds and the `RETRIEVER` default are unchanged.
+**Azure eval (Infra, eval5, pgvector, 104 single-answer):**
+| Margin | Correct | Confident wrong |
+|---|---|---|
+| 0.02 | 94 | 0 |
+| 0.01 | 97 | 1 (E-116 piece 1 -> FQ-005-P2) |
+| 0 | 102 | 1 (E-095 -> FQ-022) |
 
-**Open:** lab 4.4 (and E-095, E-032, E-101) are not margin issues, so "lab 9/9" is not met by this change. Needs an
-Azure diagnostic: print text_ranked and vector_ranked for "Where did DCP end the year?". Candidate follow-ups (need
-Rob's approval; they touch the retrieval contract): embed the synonym-expanded query for pgvector, or floor
-phrase-matching lexical hits in RRF.
+Search 103, IR 12/12, lab 9/9. Multi-part 7/9 on all three. The margin default **stays 0.02** (0.01 reverted). The
+simulation above wrongly assumed the picker's pick is safe: a lower margin lets wrong picks through.
 
+**Real cause of 4.4 (Azure diagnosis):** the keyword leg ranked FQ-003-P2 3rd of 33 because generic words (end, year,
+did) match 29 docs; vector ranked it 37th (cos 0.26); fused RRF put it 8th, FQ-022 1st (0.91).
+
+**Fix (pgvector keyword query only, `build_tsquery`):**
+1. When a synonym group matches, the tsquery is only that group's terms (multi-word as phrases) plus figures. Generic
+   words are dropped, so FQ-003-P2 is the only keyword hit (rank 1, plus vector rank 37 = about 0.81 fused) and
+   FQ-022 is vector-only (at most 0.5). With no synonym match the query is unchanged.
+2. Figures stay whole (`88.9`, not `88 | 9`): `to_tsvector('english', '88.9%')` indexes the token `88.9`, so the old
+   split never matched figure-bearing blocks.
+Search retriever, margins, thresholds and the `RETRIEVER` default are unchanged.
+
+**Multi-part:** E-116 piece 1 ("on medical cost, was the 88.9 in line with plan") had no FQ-003 candidate; the
+`88 | 9` split (fix 2) is the likely cause, so the fix is expected to address it (confirm on Azure). E-120 abstains
+because FQ-020 (0.992) and FQ-019 (0.976) are within the margin: a margin effect, not addressed here.
 **Source:** PostgreSQL text-search docs (`to_tsquery`, `<->`, stop words). Not verified through mslearn (core
 PostgreSQL semantics are not in Learn); re-check on Azure.

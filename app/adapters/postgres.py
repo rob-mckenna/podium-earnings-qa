@@ -48,7 +48,7 @@ _BLOCK_COLUMNS = (
     "document_id",
 )
 _JSON_BLOCK_COLUMNS = {"answer_bullets", "regions", "links"}
-_TOKEN = re.compile(r"[A-Za-z0-9]+")
+_TOKEN = re.compile(r"[A-Za-z0-9]+(?:\.[0-9]+)*")  # keeps figures such as 88.9 whole, as to_tsvector does
 
 
 def vector_literal(vector: Sequence[float]) -> str:
@@ -68,19 +68,24 @@ def expand_query(query: str, groups: Sequence[Mapping[str, Any]]) -> list[str]:
 
 
 def build_tsquery(query: str, groups: Sequence[Mapping[str, Any]]) -> str:
-    """OR of the query words plus synonym terms; multi-word synonyms stay phrases (a <-> b)."""
-    parts = [t.lower() for t in _TOKEN.findall(query)]
+    """Full-text query: the query words OR'd. If a synonym group matched, only its terms (multi-word ones as
+    phrases, a <-> b) plus figures, so generic words (end, year) cannot outrank the synonym match."""
+    tokens = [t.lower() for t in _TOKEN.findall(query)]
     lowered = query.lower()
+    synonyms: list[str] = []
     for group in groups:
         terms = group.get("terms") or []
         if any(re.search(rf"(?<![a-z0-9]){re.escape(t.lower())}(?![a-z0-9])", lowered) for t in terms):
             for term in terms:
                 words = [w.lower() for w in _TOKEN.findall(term)]
                 if len(words) > 1:
-                    parts.append("(" + " <-> ".join(words) + ")")
+                    synonyms.append("(" + " <-> ".join(words) + ")")
                 else:
-                    parts.extend(words)
-    return " | ".join(dict.fromkeys(parts))
+                    synonyms.extend(words)
+    if not synonyms:
+        return " | ".join(dict.fromkeys(tokens))
+    figures = [t for t in tokens if t.replace(".", "").isdigit()]
+    return " | ".join(dict.fromkeys(figures + synonyms))
 
 
 def rrf_scores(*rankings: Sequence[str]) -> dict[str, float]:

@@ -381,7 +381,8 @@ def test_build_tsquery_matched_synonym_outweighs_generic_words():
     groups = [{"terms": ["DCP", "days claims payable", "days in claims payable"]}]
     q = build_tsquery("Where did DCP end the year?", groups)
     assert q.split(" | ") == ["dcp", "(days <-> claims <-> payable)", "(days <-> in <-> claims <-> payable)"]
-    assert build_tsquery("Where did revenue end the year?", groups) == "where | did | revenue | end | the | year"
+    plain = build_tsquery("Where did revenue end the year?", groups)
+    assert plain == "where | did | revenue | end | the | year"
 
 
 def test_build_tsquery_keeps_figures_whole_and_alongside_synonyms():
