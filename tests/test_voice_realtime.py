@@ -522,6 +522,78 @@ def test_a_resumed_session_does_not_open_again(setup):
     run(go())
 
 
+def test_an_answer_during_an_active_response_waits_for_response_done(setup):
+    async def go():
+        session, sock, _ = make(setup)
+        await session.start("AN-1")
+        sock.push({"type": "response.created", "response": {"id": "r1"}})
+        await settle()
+        await session.send_text("Our guidance is unchanged.")
+        await session.send_text("And margins are stable.")
+        assert len(sock.of_type("response.create")) == 0
+        assert len(sock.of_type("conversation.item.create")) == 2
+        sock.push({"type": "response.done", "response": {"id": "r1", "status": "completed"}})
+        await settle()
+        assert len(sock.of_type("response.create")) == 1  # one pending at most, so one retry
+        await session.close()
+
+    run(go())
+
+
+def test_active_response_error_is_queued_and_retried_not_fatal(setup):
+    async def go():
+        session, sock, _ = make(setup)
+        await session.start("AN-1")
+        await session.send_text("Our guidance is unchanged.")
+        assert len(sock.of_type("response.create")) == 1
+        sock.push(
+            {
+                "type": "error",
+                "error": {
+                    "type": "invalid_request_error",
+                    "code": "conversation_already_has_active_response",
+                },
+            }
+        )
+        await settle()
+        sock.push({"type": "response.done", "response": {"id": "r1", "status": "completed"}})
+        await settle()
+        assert len(sock.of_type("response.create")) == 2
+        sock.push({"type": "response.created", "response": {"id": "r2"}})
+        sock.push({"type": "error", "error": {"code": "something_else"}})
+        await settle()
+        events = await drain(session, 2)
+        assert [(e.type, e.data.get("code")) for e in events if e.type == "error"] == [
+            ("error", "something_else")
+        ]
+        await session.close()
+
+    run(go())
+
+
+def test_tool_follow_up_during_an_active_response_is_queued_until_it_is_done(setup):
+    async def go():
+        session, sock, _ = make(setup)
+        await session.start("AN-1")
+        sock.push({"type": "response.created", "response": {"id": "r1"}})
+        sock.push(
+            {
+                "type": "response.function_call_arguments.done",
+                "name": "doc_search",
+                "call_id": "c1",
+                "arguments": json.dumps({"query": Q}),
+            }
+        )
+        await settle()
+        assert sock.of_type("conversation.item.create") and not sock.of_type("response.create")
+        sock.push({"type": "response.done", "response": {"id": "r1", "status": "completed"}})
+        await settle()
+        assert len(sock.of_type("response.create")) == 1
+        await session.close()
+
+    run(go())
+
+
 def test_real_websocket_client_sends_path_and_authorization_header(setup):
     """The default connector against a real local server: path, query, bearer header, JSON frames."""
     import websockets.asyncio.server as srv

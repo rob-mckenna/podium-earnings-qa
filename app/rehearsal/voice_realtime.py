@@ -29,6 +29,8 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
         self._tool_lock = asyncio.Lock()
         self._tool_tasks: set[asyncio.Task[Any]] = set()
         self._answer: list[str] = []
+        self._response_active = False
+        self._response_pending = False  # at most one queued response.create (requests coalesce)
 
     def _url(self) -> str:
         return f"{ws_base(self._settings)}/realtime?model={encode_model(self._settings.voice_deployment)}"
@@ -69,6 +71,14 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
     async def send_audio(self, pcm: bytes) -> None:
         await self._send({"type": "input_audio_buffer.append", "audio": base64.b64encode(pcm).decode()})
 
+    async def _request_response(self) -> None:
+        """Only one response can write to the conversation at a time: while one is active, queue a single
+        response.create and send it on response.done, so the answer is still graded."""
+        if self._response_active:
+            self._response_pending = True
+        else:
+            await self._send({"type": "response.create"})
+
     async def send_text(self, text: str) -> None:
         self._answer.append(text)
         self._remember("executive", text)
@@ -83,7 +93,7 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
                 },
             }
         )
-        await self._send({"type": "response.create"})
+        await self._request_response()
 
     def _opening(self) -> str | None:
         """The fresh-call prompt: the persona's opener, then the first focus question."""
