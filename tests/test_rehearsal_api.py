@@ -7,6 +7,9 @@ import json
 import random
 
 import pytest
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from starlette.websockets import WebSocketDisconnect
 
 from tests.conftest import client_for, make_settings
@@ -272,6 +275,33 @@ def test_turns_are_written_as_they_happen_not_at_the_end(make_client):
         roles = [t["role"] for t in adapters.store.list_rehearsal_turns(sid)]
         assert roles[:3] == ["analyst", "executive", "coach"]
         assert adapters.store.get_rehearsal_session(sid)["ended_at"] is None
+
+
+def test_persist_errors_are_logged_and_spanned_without_ending_the_session(make_client, monkeypatch, caplog):
+    from app.rehearsal import api as rehearsal_api
+
+    client, adapters = make_client()
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    monkeypatch.setattr(rehearsal_api, "_tracer", provider.get_tracer("test"))
+
+    def boom(payload):
+        raise RuntimeError("secret database detail")
+
+    monkeypatch.setattr(adapters.store, "add_rehearsal_turn", boom)
+    sid = create(client).json()["session_id"]
+    caplog.set_level("WARNING")
+    with client.websocket_connect(f"/ws/rehearsal/{sid}") as ws:
+        frames_until(ws, "figures.panel")
+        ws.send_json({"type": "end"})
+        assert frames_until(ws, "session.closed")[-1]["reason"] == "ended"
+    assert "RuntimeError" in caplog.text
+    assert "secret database detail" not in caplog.text
+    spans = [s for s in exporter.get_finished_spans() if s.name == "rehearsal.persist"]
+    assert spans and any(
+        event.attributes.get("exception.type") == "RuntimeError" for span in spans for event in span.events
+    )
 
 
 # ----------------------------------------------------------------------------- resume after a dropped socket

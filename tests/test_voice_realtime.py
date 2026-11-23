@@ -409,6 +409,46 @@ def test_reconnect_replays_what_was_said_so_far(setup):
     run(go())
 
 
+def test_audio_frames_are_dropped_while_reconnect_is_in_progress(setup):
+    class GatedConnector:
+        def __init__(self, first: FakeSocket, second: FakeSocket) -> None:
+            self._first = first
+            self._second = second
+            self._opened = 0
+            self.gate = asyncio.Event()
+            self.calls: list[tuple[str, dict[str, str]]] = []
+
+        async def __call__(self, url: str, headers: dict[str, str]) -> FakeSocket:
+            self.calls.append((url, dict(headers)))
+            self._opened += 1
+            if self._opened == 1:
+                return self._first
+            await self.gate.wait()
+            return self._second
+
+    async def go():
+        s1, s2 = FakeSocket(), FakeSocket()
+        connector = GatedConnector(s1, s2)
+        session, _, _ = make(setup, connector=connector)
+        await session.start("AN-1")
+        stream = session.events()
+        s1.drop()
+        reconnecting = await asyncio.wait_for(stream.__anext__(), timeout=2)
+        if reconnecting.type == "audio.clear":
+            reconnecting = await asyncio.wait_for(stream.__anext__(), timeout=2)
+        assert reconnecting.type == "status" and reconnecting.data["state"] == "reconnecting"
+        await session.send_audio(b"\x00\x00" * 2400)
+        await session.send_audio(b"\x00\x00" * 2400)
+        assert not s1.of_type("input_audio_buffer.append")
+        connector.gate.set()
+        reconnected = await asyncio.wait_for(stream.__anext__(), timeout=2)
+        assert reconnected.type == "status" and reconnected.data["state"] == "reconnected"
+        assert not s2.of_type("input_audio_buffer.append")
+        await session.close()
+
+    run(go())
+
+
 def test_typed_and_spoken_executive_text_is_sent_only_as_a_user_message(setup):
     async def go():
         session, sock, _ = make(setup)
