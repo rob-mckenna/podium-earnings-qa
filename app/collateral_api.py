@@ -142,6 +142,9 @@ def admin_ingest(request: Request, _: Principal = Depends(_admin)) -> dict[str, 
 @router.post("/api/admin/seed")
 def admin_seed(request: Request, _: Principal = Depends(_admin)) -> dict[str, Any]:
     state = request.app.state
-    counts = seed(state.adapters, state.settings)
+    try:
+        counts = seed(state.adapters, state.settings)
+    except IndexSyncError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     state.ir_rules = None  # reload the freshly seeded rules on the next Ask
     return counts

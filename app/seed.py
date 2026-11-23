@@ -13,7 +13,7 @@ from typing import Any
 
 from app.adapters.factory import Adapters, build_adapters
 from app.config import Settings, get_settings
-from app.index_sync import sync_index
+from app.index_sync import sync_index_or_raise
 
 _JSON_TABLES = {
     "ir_rule": "ir_rules.json",
@@ -84,7 +84,7 @@ def seed(adapters: Adapters, settings: Settings) -> dict[str, Any]:
     counts["variant_docs"] = len(docs)
     counts["variants_without_block"] = len(variants) - len(attachable)
 
-    indexed = sync_index(adapters)
+    indexed = sync_index_or_raise(adapters)
     counts["index"] = indexed if indexed is not None else "skipped (mock mode)"
     return counts
 

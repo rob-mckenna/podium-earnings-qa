@@ -39,8 +39,14 @@ _NAMED = {
     "gainsboro": "dcdcdc",
     "whitesmoke": "f5f5f5",
 }
-# Read without a parse error but never grey; anything else unparseable is counted as unrecognised.
-_KNOWN_NOT_GREY = {"", "transparent", "none", "inherit", "initial", "white", "black"}
+# Read without a parse error but never grey (CSS keywords and Word highlight names); anything else
+# unparseable is counted as unrecognised.
+_KNOWN_NOT_GREY = {
+    *("", "transparent", "none", "inherit", "initial", "white", "black"),
+    *("yellow", "brightgreen", "lime", "green", "turquoise", "cyan", "aqua", "teal", "pink", "magenta"),
+    *("fuchsia", "red", "darkred", "blue", "darkblue", "navy", "violet", "purple", "darkyellow", "olive"),
+    *("orange",),
+}
 _GREY_TOLERANCE = 8
 _GREY_MIN, _GREY_MAX = 0xB0, 0xF2  # up to Word's lightest grey highlight, #F2F2F2
 
