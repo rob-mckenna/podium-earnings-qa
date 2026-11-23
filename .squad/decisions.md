@@ -241,7 +241,8 @@ GP D2ds_v5 costs noticeably more than Burstable B2s. Scale down or delete after 
   parts; redirect parts are deterministic; >= 60% of parts match (E-117/E-118/E-119/E-115b still miss).
 - **API:** `POST /api/practice/ask` (any role, 422 on bad input/unknown retriever, no-store). `POST
   /api/practice/transcribe` takes a raw `audio/*` body (no multipart, so no `python-multipart`), 10 MB cap,
-  415/422/413, no audio logged.
+  415/422/413, no audio logged. **Superseded by #51 (#34 L4):** only `audio/webm`, `audio/mp4`, `audio/ogg`,
+  `audio/mpeg`, `audio/wav` and `audio/x-wav` are accepted; anything else is 415.
 - **Phase 2 needs:** `block_internal.regions` jsonb (#22), `document.internal_unclassified` int (#23), IR rules
   loaded from the DB, Search + pgvector retrievers, Azure adapters using `parse_pick`/`parse_split`, add #25 to
   the PR body.
@@ -395,7 +396,8 @@ Added app/telemetry.py (credential=DefaultAzureCredential, no-op in mock mode, n
 #### Phase 3 follow-ups (Azure eval: missing recall 24/24 = 100%, false-incorrect 0/154, wrong-figure 15/15, accuracy 93.4%)
 
 - **Key-point extraction failures:** the extractor retries invalid/truncated model output up to 2 more times
-  (`MAX_RETRIES`); if it still fails, ingest logs a warning (block ID + exception class only) and stores no key
+  (`MAX_RETRIES`; since #51 / #34 N1 these share one budget with transport retries: at most 3 model calls in
+  total); if it still fails, ingest logs a warning (block ID + exception class only) and stores no key
   points for that block, so the card answers 503 "key points are not available" rather than grading stale ones.
   The rest of the ingest completes (§3.5 requires key points but not that one bad response fails the ingest).
   The ingest report shape is unchanged; re-run ingest with `--force` to retry skipped blocks.
@@ -518,7 +520,8 @@ Branch `squad/m5-rehearsal`. Decisions approved by Rob, plus Backend's own choic
 - **Rai F3:** labels aligned with the UI and M4: "AI analyst (simulated)" and "AI coaching" (was "AI coach
   (generated)"), on the create response and the scorecard frame.
 - **Rai F4 retention:** stored executive transcripts and scorecards are kept until the user or an admin deletes
-  them (demo; no delete feature added).
+  them (demo; no delete feature added). **Superseded by #52 (#34 L3):** deleted after `ATTEMPT_RETENTION_DAYS`
+  (default 90), purged at startup and daily in-app.
 - Coach transcript frames are generated from the scorecard for every provider and labelled AI.
 - Realtime transcription model comes from `REALTIME_TRANSCRIBE_DEPLOYMENT`.
 
@@ -652,6 +655,104 @@ picker and guards separate the families there. Follow-ups are in #40.
 - **Follow-ups:** #46 confidence after a retrieval guard swap (N1); #47 E-047 confident wrong answer on the `search`
   retriever; #48 front end calls `/api/mock/role` only in mock mode; #49 log-record scrubber relies on a private SDK
   attribute (self-test / fail closed).
+
+### 2026-11-23: #34 PR A — M4 hardening (retry cap, mock coaching, audio allow-list) (#51)
+**By:** Backend · **Branch:** `squad/34-m4-hardening` · **Approved by:** Rob McKenna (N1, N4, L4)
+**What:**
+- **N1 retry cap.** `AzureKeyPointExtractor.extract` no longer wraps `_chat_json` (which already retries) in a
+  schema-validation loop. `_OpenAIBase._chat_op` builds one chat attempt; the extractor parses inside that attempt,
+  so invalid JSON raises `ValueError` and consumes the same `call()` budget: at most 3 model calls in total (1 + 2
+  jittered retries; was up to 9), one `openai.chat.keypoints` span, 30 s per-attempt timeout. 4xx (except 408/429)
+  still fails fast.
+- **N4 mock coaching.** `MockCoach` tips name the gap by block topic and cited page only ("You left out a key point
+  on {topic}. Review the approved answer on page {n}."), one tip per gap kind (missing / incorrect / partial), no
+  key-point text, no figures. To get the topic, `Coach.coach` gained an optional keyword `topic: str | None = None`
+  (Protocol, mock and Azure; flash-card grading and the rehearsal `grade_answer` tool pass `block["topic"]`).
+  `AzureCoach` accepts it but its prompt is unchanged.
+- **L4 audio allow-list.** New `app/audio.py`: `audio/webm`, `audio/mp4`, `audio/ogg`, `audio/mpeg`, `audio/wav`,
+  `audio/x-wav`; base type compared case-insensitively (codec parameters ignored). `POST /api/practice/transcribe`
+  returns 415 for anything else; `AzureTranscriber` sends `clip.{webm|mp4|ogg|mp3|wav}` with the base type and
+  raises `ValueError` (no model call) for other types. Rehearsal takes PCM16 frames over the WebSocket, not uploads,
+  so it needs no allow-list. The 415 detail now lists the allowed types (was "audio/* content type").
+  Supersedes the M3 Phase 1 note that transcribe takes any `audio/*` body.
+- **ogg (resolved).** Learn (azure/foundry/openai/whisper-quickstart) lists mp3, mp4, mpeg, mpga, m4a, wav and webm
+  for Azure OpenAI transcription, not ogg. `audio/ogg` (Firefox MediaRecorder) stays on the allow-list because the
+  Azure transcribe smoke test before merge transcribed it. Follow-up #54: prefer webm/mp4 when recording so
+  Firefox does not depend on ogg.
+**Why:** Guardrail 19 (max 2 retries); the Azure coach prompt forbids restating key points or figures, and the mock
+must model the same contract; reject unsupported uploads before they reach the model.
+
+### 2026-11-23: #34 PR C — L3 retention of practice and rehearsal data (#52)
+**By:** Backend · **Branch:** `squad/34-retention` · **Approved by:** Rob McKenna
+**Supersedes:** "Rai F4 retention" in M5 rehearsal voice (kept until the user or an admin deletes them).
+
+- `practice_attempt`, `rehearsal_session` and `rehearsal_turn` rows are deleted after `ATTEMPT_RETENTION_DAYS`
+  (default 90). The setting must be a whole number from 1 to 36500; anything else fails startup with a clear
+  error (no fallback). The upper bound stops a `timedelta` overflow.
+- **Age column:** `practice_attempt.ts` and `rehearsal_session.started_at` (both are the creation time). Turns
+  go with their session, whatever their own `ts`; they are deleted explicitly (the FK also cascades) so the
+  count is known. A row strictly older than `now - days` is purged; a row exactly at the cutoff is kept.
+- **Open sessions:** a session with `ended_at` null is aged by `started_at` like any other and purged. Sessions
+  are capped at `REHEARSAL_MAX_SESSION_S` (30 min) and the in-memory registry is lost on restart, so an open
+  session at least a day old was abandoned and can never be resumed.
+- **Schedule:** `app.retention.run_retention` runs in-app from the FastAPI lifespan: once at startup (in the
+  background, so it never delays startup), then daily (every 24 h). Single instance, so no lock, no new Azure
+  resource and no Terraform. A failure logs a warning (exception type only) and waits for the next run.
+- **PostgreSQL:** one transaction via `Database.run` (60 s timeout, statement_timeout, retries, span
+  `postgres.purge_before`) inside span `retention.purge` with count attributes. Tables that don't exist yet are
+  skipped (`to_regclass`), so the purge never runs DDL.
+- **Separate finding (not changed):** `match_log` has no retention. It keeps the asked `question` text and the
+  rehearsal `session_id` forever, so a question from a purged rehearsal survives in `match_log`. Follow-up #53.
+
+### 2026-11-23: #34 PR B — grader guard and coaching figure guard (#55)
+**By:** Backend · **Branch:** `squad/34-grader-guard` · **Approved by:** Rob McKenna (N2, L1, L2)
+
+- **N2:** a model `incorrect` with a verbatim quote becomes `partial` when the figure check on that quote is
+  `match` (every approved figure of the key point stated correctly). Quote-based, like the rest of the figure
+  check; an `incorrect` on a different sentence (figures `absent`) or with a `mismatch` still stands. The grading
+  module docstring now says what the guard does: any verbatim quote lets `incorrect` stand (it is not checked for
+  actually contradicting), except the figure-match case. Follow-ups #56 (`missing` with a figure mismatch) and
+  #57 (`incorrect` with an unrelated quote when no figure check applies).
+- **L1:** a `covered` on a key point with no checkable figure (`figure_check.result == "none"`) and no
+  content-word overlap between quote and key point (same `_shares_content_word` as `partial`) becomes `partial`
+  (Rob chose `partial`, not `missing`). Supersedes the M4 test `test_covered_is_not_downgraded_by_the_overlap_rule`
+  ("We make money at a healthy clip" for "Margin expansion continues" is now `partial`): the accepted cost of the
+  rule.
+- **L2:** new `app/practice/coaching.py`. Every coach (mock and Azure) runs through `coach_with_guard` in the
+  Practice grade endpoint and the Rehearsal `grade_answer` tool, so the guard is not Azure-only. Tips that state
+  a figure not among the block's approved figures are dropped after normalisation.
+  `COACHING_FIGURE_POLICY` = `approved_only` (default) | `drop_all` (Settings Literal; invalid fails startup).
+  Approved figures = the block's key-point figures (stored `figures` plus figures parsed from key-point text).
+  Matching is by normalised value; `money` and `count` with the same value are compatible ("1.2 billion" =
+  "$1.2 billion"). Page references ("page 14", "pages 14-15"), years and single digits are not figures. A digit
+  token the parser cannot read (e.g. "$500K") drops the tip unless it appears verbatim in the key points or the
+  block topic (so "340B" in FQ-025's topic survives). No tips left = no coaching; the Rehearsal coach line no
+  longer says "All required key points covered" when required points are not covered.
+- **Figure normalisation extended:** abbreviated scales `$1.2B`, `$350M`, `1.2B`, `mn`. A bare integer with
+  `B`/`M` and no `$` stays an identifier ("340B").
+- **Known limitation:** an approved figure attached to the wrong metric passes `approved_only` (tested and
+  documented). `python -m app.practice.grading_eval --coach` reports `coaching.wrong_metric_suspects` /
+  `wrong_metric_rate` (heuristic: the clause around the figure shares no content word with a key point stating
+  it) and lists each kept figure tip per row in `--out`. The wrong-metric rate was 0 in the Azure eval, so
+  `COACHING_FIGURE_POLICY` stays `approved_only`; `drop_all` is the fallback if a wrong-metric pairing appears
+  (needs the app setting added in Terraform `app_settings` by Infra).
+- Logging: counts and policy only, never tip text.
+- `SQUAD_BOOTSTRAP.md` §3.5.5 and §8 settings table gained the coaching guard / `COACHING_FIGURE_POLICY` row.
+
+### 2026-11-23: #34 close-out — M4 hardening approvals and follow-ups (decided by Rob McKenna)
+**By:** Rob McKenna (recorded by Scribe)
+- **Approved in #34** (details in the three entries above): N1 at most 3 model calls in total (#51); N4 mock
+  coaching names the topic and page only (#51); L4 audio allow-list webm, mp4, ogg, mpeg, wav and x-wav, 415 for
+  anything else, ogg kept because Azure transcribed it in the smoke test (#51); L3 90 days via
+  `ATTEMPT_RETENTION_DAYS`, purged at startup and daily in-app, superseding "keep until deleted" (#52); N2
+  `incorrect` with matching figures becomes `partial` (#55); L1 a figure-less `covered` with no overlap becomes
+  `partial` (#55); L2 tips with unapproved figures dropped after normalisation, `approved_only` kept (wrong-metric
+  rate 0 in the Azure eval), `drop_all` the fallback (#55).
+- **#55 Azure eval accepted** despite a one-run PA-058 miss, treated as model variance.
+- **N5** moved to M7 (#8).
+- **Follow-ups:** #53 `match_log` retention; #54 prefer webm/mp4 recording so Firefox doesn't depend on ogg; #56
+  upgrade `missing` to `incorrect` on a figure mismatch; #57 `incorrect` with an unrelated quote when no figure
+  check applies.
 
 ## Open Questions
 
