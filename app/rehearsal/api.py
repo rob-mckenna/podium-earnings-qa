@@ -7,6 +7,7 @@ import base64
 import binascii
 import contextlib
 import json
+import logging
 import random
 import time
 import uuid
@@ -14,8 +15,10 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket
 from fastapi.concurrency import run_in_threadpool
+from opentelemetry import trace
 from pydantic import BaseModel
 from starlette.websockets import WebSocketDisconnect
+from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK
 
 from app.auth import Principal, require_roles
 from app.models import VoiceConfig, VoiceEvent
@@ -33,6 +36,8 @@ from app.rehearsal.tools import RehearsalTools
 from app.retrieval.core import RetrievalCore
 
 router = APIRouter()
+_log = logging.getLogger(__name__)
+_tracer = trace.get_tracer("podium.rehearsal")
 
 MAX_FRAME_CHARS = 1 << 20
 MAX_AUDIO_B64_CHARS = 128 * 1024  # ~96 KB of PCM16, about 2 s at 24 kHz
@@ -274,12 +279,18 @@ async def _run(ws: WebSocket, session: Any, rs: RehearsalSession, store: Any, ma
                 if kind == "error":
                     await ws.send_json({"type": "error", "code": payload})
                 elif kind == "audio":
-                    await session.send_audio(payload)
+                    try:
+                        await session.send_audio(payload)
+                    except (ConnectionClosedError, ConnectionClosedOK, RuntimeError):
+                        continue
                 elif kind == "text":
-                    await session.send_text(payload)
+                    try:
+                        await session.send_text(payload)
+                    except (ConnectionClosedError, ConnectionClosedOK, RuntimeError):
+                        continue
                 else:
                     return "ended"
-        except (WebSocketDisconnect, RuntimeError):
+        except (WebSocketDisconnect, RuntimeError, ConnectionClosedError, ConnectionClosedOK):
             return "disconnected"
 
     async def deadline() -> str:
@@ -303,11 +314,16 @@ async def _reject(ws: WebSocket) -> None:
 
 async def _persist(store: Any, rs: RehearsalSession) -> None:
     """Write turns as they complete, so a dropped connection loses nothing."""
-    try:
-        for turn in rs.recorder.take():
-            await run_in_threadpool(store.add_rehearsal_turn, {"session_id": rs.id, **turn})
-    except Exception:  # noqa: BLE001 - a store error must not break the call
-        pass
+    with _tracer.start_as_current_span(
+        "rehearsal.persist", record_exception=False, set_status_on_exception=False
+    ) as span:
+        try:
+            for turn in rs.recorder.take():
+                await run_in_threadpool(store.add_rehearsal_turn, {"session_id": rs.id, **turn})
+        except Exception as exc:  # noqa: BLE001 - a store error must not break the call
+            _log.warning("rehearsal persist failed (%s)", type(exc).__name__)
+            span.add_event("exception", {"exception.type": type(exc).__name__})
+            span.set_status(trace.Status(trace.StatusCode.ERROR))
 
 
 async def _end(store: Any, rs: RehearsalSession) -> None:

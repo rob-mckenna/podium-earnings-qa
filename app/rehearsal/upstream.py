@@ -79,6 +79,7 @@ class UpstreamVoiceSession:
         self._tasks: list[asyncio.Task[Any]] = []
         self._closing = False
         self._done = False
+        self._reconnecting = False
         self._started_emitted = False
         self._persona_id = ""
         self._history: list[dict[str, str]] = [
@@ -114,7 +115,17 @@ class UpstreamVoiceSession:
     async def _send(self, message: dict[str, Any]) -> None:
         if self._sock is None or self._closing:
             return
-        await self._sock.send(json.dumps(message))
+        try:
+            await self._sock.send(json.dumps(message))
+        except (ConnectionClosedOK, ConnectionClosedError):
+            if self._closing:
+                return
+            if self._reconnecting and message.get("type") in (
+                "input_audio_buffer.append",
+                "session.input_audio.append",
+            ):
+                return
+            raise
 
     async def _open(self, retries: int) -> None:
         async def attempt() -> Any:
@@ -178,11 +189,15 @@ class UpstreamVoiceSession:
                     _log.warning("voice %s event failed (%s)", self.provider, type(exc).__name__)
 
     async def _reconnect(self) -> bool:
+        self._reconnecting = True
         if self.clear_audio_on_drop:
             self._emit("audio.clear")
         self._emit("status", {"state": "reconnecting"})
+        old = self._sock
+        self._sock = None
         with contextlib.suppress(Exception):
-            await self._sock.close()
+            if old is not None:
+                await old.close()
         try:
             await self._open(retries=RECONNECT_ATTEMPTS)
         except Exception as exc:  # noqa: BLE001
@@ -190,6 +205,8 @@ class UpstreamVoiceSession:
             self._emit("error", {"code": "connection_lost"})
             await self._finish("connection_lost")
             return False
+        finally:
+            self._reconnecting = False
         self._emit("status", {"state": "reconnected"})
         return True
 

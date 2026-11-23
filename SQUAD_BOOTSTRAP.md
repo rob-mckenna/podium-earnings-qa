@@ -422,7 +422,7 @@ analyst names, section names, synonym terms.
 | `ir_rule`, `reminder`, `executive`, `analyst_persona`, `synonym_group` | `id`, `data` (jsonb: the record from `data/`); loaded by the seed |
 | `match_log` | `id`, `ts`, `mode` (`ask`/`flashcard`/`rehearsal`/`live`/`eval`), `session_id`, `question`, `sub_index`, `retriever`, `result_block_id`, `abstained`, `rule_id`, `confidence`, `candidates` (jsonb), `timings` (jsonb) |
 | `practice_attempt` | `id`, `ts`, `user_oid`, `block_id`, `input_mode`, `answer_text`, `verdicts` (jsonb), `score`, `coaching` (jsonb) |
-| `rehearsal_session` / `rehearsal_turn` | persona, provider, transcript, block_id, scorecard |
+| `rehearsal_session` / `rehearsal_turn` | `rehearsal_session(id, user_oid, persona_id, provider, sections jsonb, started_at, ended_at)` and `rehearsal_turn(id, session_id, idx, role, text, block_id, scorecard jsonb, ts)`; created on first rehearsal use |
 | `live_session` / `live_event` | session metadata; every emitted event (for replay and latency analysis) |
 | `selection_audit` | `id`, `ts`, `session_id`, `question_id`, `part`, `proposed_block_id`, `proposed_confidence`, `selected_block_id`, `action` (`confirm`/`override`/`clear`/`offline`), `actor_oid`, `actor_role`, `latency_ms` |
 | `eval_run` / `eval_result` | suite, retriever, config snapshot, metrics (jsonb); per-item results |
@@ -466,8 +466,9 @@ PostgreSQL.
 | POST | `/api/flashcards/{block_id}/grade` | any | `{answer_text, input_mode}` → `Scorecard` |
 | GET | `/api/flashcards/{block_id}/key-points` | IR, Admin | Key points the grader uses for a card (`id`, `text`, `required`, `figures`, `source`, `reviewed_by`, `reviewed_at`); 404 for an unknown card; Executive gets 403 |
 | PATCH | `/api/flashcards/{block_id}/key-points/{key_point_id}` | IR, Admin | `{text?, required?}`; an empty body approves as is. Recomputes `figures` when `text` changes and sets `reviewed_by`/`reviewed_at`; the grader reads the stored (reviewed) key points on the next grade; 404 for an unknown card or key point |
-| POST | `/api/rehearsal/sessions` | any | `{persona_id, sections[], provider?}` → session |
-| WS | `/ws/rehearsal/{session_id}` | owner | Audio frames + control ↔ transcripts, persona audio, `figures.panel`, `scorecard` |
+| GET | `/api/rehearsal/personas` | any | Public rehearsal personas (`id`, `name`, `firm`, `focus_sections`) + `default_provider` |
+| POST | `/api/rehearsal/sessions` | any | `{persona_id, sections[], provider?}` → `{session_id, persona, provider, ws_url, resume_grace_s, labels, ...}`; returns 409 for an unknown or undeployed provider |
+| WS | `/ws/rehearsal/{session_id}` | owner | Inbound frames: `audio`, `text`, `end`. Outbound includes `session.started`, `transcript`, `figures.panel`, `scorecard` (with `label`), `session.resumed`, `session.closed`, `error`; owner-only resume within `REHEARSAL_RESUME_GRACE_S`, 30-minute cap (`REHEARSAL_MAX_SESSION_S`), and accept+close `1008` `session_unavailable` when unavailable |
 | POST | `/api/live/sessions` | IR, Admin | `{source: "script"|"microphone", script_id?, speed?, gate: "ir"|"exec"}` |
 | POST | `/api/live/sessions/{id}/start` · `/stop` | IR, Admin | Control |
 | POST | `/api/live/sessions/{id}/select` | IR, Admin (Executive when gate=`exec`) | `{question_id, part, block_id|null, action}` |
@@ -514,10 +515,13 @@ PostgreSQL.
 | `CHAT_DEPLOYMENT` | `gpt-5.6-luna` | Picker, splitter, grader, coach, key points |
 | `EMBEDDING_DEPLOYMENT` / `EMBEDDING_DIMENSIONS` | `text-embedding-3-small` / `1536` | |
 | `VOICE_DEPLOYMENT` | from `voice_model` | Realtime voice (verify name at build time) |
+| `VOICE_TOKEN_SCOPE` | `https://cognitiveservices.azure.com/.default` | Bearer-token scope for voice upstream calls (`https://ai.azure.com/.default` also verified on Azure) |
 | `TRANSCRIBE_DEPLOYMENT` | from `transcribe_model` | REST transcription for `POST /api/practice/transcribe` (`gpt-transcribe`) |
 | `REALTIME_TRANSCRIBE_DEPLOYMENT` | from `realtime_transcribe_model` | Realtime-only transcription for live mode (M5) |
 | `GPT_LIVE_DEPLOYMENT` | `gpt-live-1` or empty | Set only when `enable_gpt_live = true` |
 | `VOICE_PROVIDER` | `realtime` | `realtime` \| `gpt-live` |
+| `REHEARSAL_MAX_SESSION_S` | `1800` | Rehearsal session cap in seconds (30 minutes) |
+| `REHEARSAL_RESUME_GRACE_S` | `60` | Owner-only resume grace after a dropped browser socket |
 | `SPEECH_DIARIZATION_ENABLED` / `SPEECH_RESOURCE_ID` | `false` / resource ID | Optional diarization (§3.11) |
 | `SEARCH_ENDPOINT` / `SEARCH_INDEX` / `SEARCH_SYNONYM_MAP` | — / `podium-collateral` / `podium-synonyms` | |
 | `PGHOST` / `PGDATABASE` / `PGUSER` / `PGPORT` / `PGSSLMODE` | `<server>.postgres.database.azure.com` / `podium` / app name / `5432` / `require` | Entra token as password (scope `https://ossrdbms-aad.database.windows.net/.default`), refreshed per new connection |
