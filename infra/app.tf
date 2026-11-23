@@ -43,6 +43,9 @@ locals {
     APPLICATIONINSIGHTS_CONNECTION_STRING     = azurerm_application_insights.main.connection_string
     APPLICATIONINSIGHTS_AUTHENTICATION_STRING = "Authorization=AAD"
     OTEL_SERVICE_NAME                         = "podium"
+    # Statsbeat (the exporter's own usage telemetry) posts to a fixed public endpoint outside the AMPLS,
+    # which fails DNS under PrivateOnly ingestion. App telemetry is unaffected.
+    APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL = "true"
 
     # The build-time pip install reads PIP_INDEX_URL, so it always points at the approved index.
     SCM_DO_BUILD_DURING_DEPLOYMENT = "true"
