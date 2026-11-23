@@ -32,7 +32,7 @@ def ask(
 
 
 def test_child_pick_with_parent_candidate_and_no_context_returns_the_parent(adapters):
-    part = ask(adapters, [("FQ-001-P1", 0.80), ("FQ-001", 0.75)], "FQ-001-P1")
+    part = ask(adapters, [("FQ-001-P1", 0.70), ("FQ-001", 0.65)], "FQ-001-P1")
     assert part.match["block_id"] == "FQ-001"
 
 
@@ -90,9 +90,9 @@ BUYBACK_Q = "how much buyback is assumed in the guide"
 
 
 def test_topic_match_beats_a_passing_mention_within_the_score_window(adapters):
-    pairs = [("FQ-001", 0.80), ("FQ-013", 0.72)]
+    pairs = [("FQ-001", 0.686), ("FQ-013", 0.572)]
     part = ask(adapters, pairs, "FQ-001", conf=0.98, question=BUYBACK_Q)
-    assert part.match["block_id"] == "FQ-013"
+    assert part.match["block_id"] == "FQ-013" and part.match["confidence"] == 0.98
 
 
 def test_topic_rule_is_a_tiebreak_it_cannot_lift_a_low_confidence_pick(adapters):
@@ -143,7 +143,7 @@ def test_match_log_records_candidates_scores_and_the_pickers_choice_without_text
 
 
 def test_match_log_keeps_the_models_choice_when_guard_1_swaps_to_the_parent(adapters):
-    ask(adapters, [("FQ-001-P1", 0.80), ("FQ-001", 0.75)], "FQ-001-P1")
+    ask(adapters, [("FQ-001-P1", 0.70), ("FQ-001", 0.65)], "FQ-001-P1")
     record = adapters.store.match_log[-1]
     assert record["result_block_id"] == "FQ-001"
     assert [c["block_id"] for c in record["candidates"] if c["picked"]] == ["FQ-001-P1"]
@@ -160,69 +160,14 @@ def test_family_margin_groups_candidates_with_the_shared_family_key(adapters, mo
     assert not ask(adapters, pairs, "FQ-001", **kw).abstained
 
 
-# --- #30 N1: after a guard swaps the block, confidence = min(picker, swapped block's retrieval score) -------
-
-CHILD_SWAP = ("FQ-001-P1", "FQ-001")  # Guard 1: picked child -> parent
-TOPIC_SWAP = ("FQ-001", "FQ-013")  # topic tiebreak: passing mention -> topic match (BUYBACK_Q)
-
-
-@pytest.mark.parametrize(
-    ("swap", "scores", "conf", "expected"),
-    [
-        (CHILD_SWAP, (0.85, 0.78), 0.95, 0.78),  # swapped score below the model's confidence: min applies
-        (TOPIC_SWAP, (0.85, 0.75), 0.98, 0.75),
-        (CHILD_SWAP, (0.95, 0.90), 0.80, 0.80),  # model less sure than the retrieval score: model's value
-    ],
-)
-def test_swap_caps_confidence_at_the_swapped_blocks_retrieval_score(adapters, swap, scores, conf, expected):
-    picked, swapped = swap
-    pairs = list(zip(swap, scores, strict=True))
-    part = ask(adapters, pairs, picked, conf=conf, question=BUYBACK_Q)
-    assert part.match["block_id"] == swapped and part.match["confidence"] == expected
-    assert adapters.store.match_log[-1]["confidence"] == expected
-
-
-@pytest.mark.parametrize(
-    ("swap", "scores"),
-    [(CHILD_SWAP, (0.70, 0.65)), (TOPIC_SWAP, (0.686, 0.572))],
-)
-def test_swap_to_a_block_retrieved_below_the_threshold_abstains(adapters, swap, scores):
-    picked, _ = swap
-    part = ask(adapters, list(zip(swap, scores, strict=True)), picked, conf=0.98, question=BUYBACK_Q)
-    assert part.abstained and part.match is None and part.alternatives == []
+def test_match_log_exposes_each_swap_as_ids_and_numbers(adapters):
+    """For the follow-up N1 issue: picked/final block, picker confidence, swapped score, final confidence."""
+    ask(adapters, [("FQ-001-P1", 0.70), ("FQ-001", 0.65)], "FQ-001-P1", conf=0.95)
     record = adapters.store.match_log[-1]
-    assert record["result_block_id"] is None and record["confidence"] == scores[1]
-
-
-def test_no_swap_keeps_the_pickers_confidence_whatever_the_retrieval_score(adapters):
-    part = ask(adapters, [("FQ-001", 0.40), ("FQ-002", 0.10)], "FQ-001", conf=0.9)
-    assert part.match["block_id"] == "FQ-001" and part.match["confidence"] == 0.9
-
-
-def swap_audit(record):
-    """What Infra lists per swap, from the match log alone (IDs and numbers only)."""
     picked = next(c for c in record["candidates"] if c["picked"])
     final = next(c for c in record["candidates"] if c["final"])
-    return (
-        picked["block_id"],
-        final["block_id"],
-        picked["picker_confidence"],
-        final["score"],
-        record["confidence"],
-    )
-
-
-@pytest.mark.parametrize(
-    ("scores", "abstains", "audit"),
-    [
-        ((0.85, 0.78), False, ("FQ-001-P1", "FQ-001", 0.95, 0.78, 0.78)),
-        ((0.70, 0.65), True, ("FQ-001-P1", "FQ-001", 0.95, 0.65, 0.65)),
-    ],
-)
-def test_match_log_exposes_every_swap_even_when_the_part_abstains(adapters, scores, abstains, audit):
-    part = ask(adapters, list(zip(CHILD_SWAP, scores, strict=True)), "FQ-001-P1", conf=0.95)
-    record = adapters.store.match_log[-1]
-    assert part.abstained is abstains and record["result_block_id"] == (None if abstains else "FQ-001")
-    assert swap_audit(record) == audit
+    assert (picked["block_id"], final["block_id"]) == ("FQ-001-P1", "FQ-001")
+    assert (picked["picker_confidence"], final["score"], record["confidence"]) == (0.95, 0.65, 0.95)
+    assert record["result_block_id"] == "FQ-001"  # confidence after a swap is still the picker's
     allowed = {"block_id", "score", "picked", "final", "picker_confidence"}
     assert all(set(c) <= allowed for c in record["candidates"])

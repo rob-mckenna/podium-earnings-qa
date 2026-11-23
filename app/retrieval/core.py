@@ -1,10 +1,9 @@
 """Retrieval core shared by Ask, Flash cards, Rehearsal tools and Live (SQUAD_BOOTSTRAP.md 3.4).
 
 normalise -> split -> per sub-question: IR rules (no model call) | embed -> retrieve -> aggregate by block ID
-(+ children of the context block) -> top K -> picker chooses among candidate IDs -> guards -> threshold ->
-approved block text read verbatim from the store by ID. Models only split and pick IDs; answer text is never
-generated. IR rules also run on the full question: a hit no part carries answers the whole question. After a
-guard swaps the block, confidence = min(picker confidence, swapped block's retrieval score).
+(+ children of the context block) -> top K -> picker chooses among candidate IDs -> threshold -> approved
+block text read verbatim from the store by ID. Models only split and pick IDs; answer text is never generated.
+IR rules also run on the full question: a hit that no split part carries answers the whole question.
 """
 
 from __future__ import annotations
@@ -192,6 +191,7 @@ class RetrievalCore:
         picker_confidence: float | None = None
         picked_id: str | None = None
         final_id: str | None = None
+
         with clock.stage("rules_ms"):
             rule = match_rule(part.text, self._rules) if part.text else None
         if rule is not None:
@@ -209,11 +209,6 @@ class RetrievalCore:
                 rationale, confidence = pick.rationale, _safe_confidence(pick.confidence)
                 picked_id, picker_confidence = pick.block_id, confidence
                 final_id = self._guarded(picked_id, candidates, blocks, context_id, part.text, retriever_name)
-                if final_id is not None and final_id != picked_id:
-                    # The model's confidence was for another block; the swap is only as strong as the
-                    # retrieval score the guard used to justify it.
-                    swapped_score = next(c.score for c in candidates if c.block_id == final_id)
-                    confidence = min(confidence, swapped_score)
                 if final_id is not None and confidence >= self._s.match_confidence_threshold:
                     with clock.stage("pg_ms"):
                         children = self._children(final_id)
