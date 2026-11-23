@@ -451,7 +451,7 @@ PostgreSQL.
 | Method | Path | Role | Purpose |
 |---|---|---|---|
 | GET | `/healthz` | any | Liveness (no dependencies) |
-| GET | `/readyz` | any | Search, PostgreSQL, Foundry (chat, embeddings, DI), voice deployments; per-dependency status + latency |
+| GET | `/readyz` | Admin, IR | Search, PostgreSQL, Foundry (chat, embeddings, DI), voice deployments; per-dependency status + latency |
 | GET | `/api/me` | any | Name, object ID, roles |
 | GET | `/api/diag/network` | Admin | For each dependency host: resolved IPs + `private: true/false` |
 | POST | `/api/admin/ingest` | Admin | Ingest `COLLATERAL_PDF` (idempotent by sha256); returns block counts, internal spans, `internal_unclassified`, detection method; `document_id`/`version` identify the current version (latest ingest wins: re-ingesting an older PDF creates a new version); 422 with the offending label if the collateral cannot be chunked |
@@ -531,6 +531,7 @@ PostgreSQL.
 | `AUTH_MODE` / `MOCK_ROLE` | `easyauth` / — | `mock` only with `MOCK_AZURE=true` |
 | `MOCK_AZURE` | `false` (App Service), `true` (`.env.example`) | |
 | `APPLICATIONINSIGHTS_CONNECTION_STRING` / `OTEL_SERVICE_NAME` | — / `podium` | |
+| `CSP_REPORT_ONLY` | `false` | `true` sends the Content-Security-Policy as `Content-Security-Policy-Report-Only` (browser logs violations, nothing blocked) for smoke tests |
 | `SCM_DO_BUILD_DURING_DEPLOYMENT` / `PIP_INDEX_URL` | `true` / `<approved-python-index-url>` | Build-time install from the approved index |
 
 Provide `.env.example` for local mock mode. Never commit `.env`.

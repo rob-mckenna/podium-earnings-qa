@@ -24,6 +24,7 @@ from app.ingest.pipeline import ingest_collateral
 from app.practice.api import router as practice_router
 from app.practice.flashcards import router as flashcards_router
 from app.rehearsal.api import router as rehearsal_router
+from app.security_headers import security_headers
 from app.telemetry import configure_telemetry
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -49,6 +50,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.headers.setdefault("Cache-Control", "private, no-store")
         return response
 
+    @app.middleware("http")
+    async def add_security_headers(request: Request, call_next):
+        response = await call_next(request)
+        for name, value in security_headers(request.headers.get("host"), settings.csp_report_only).items():
+            response.headers.setdefault(name, value)
+        return response
+
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
@@ -56,7 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     readiness_cache = ReadinessCache()
 
     @app.get("/readyz")
-    def readyz(response: Response) -> dict:
+    def readyz(response: Response, _: Principal = Depends(require_roles("Admin", "IR"))) -> dict:
         report = readiness_cache.get(app.state.adapters, settings)
         if report["status"] != "ready":
             response.status_code = 503

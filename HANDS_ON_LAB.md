@@ -191,8 +191,8 @@ PostgreSQL (~05:05 UTC). Before a demo, start it and wait for `Ready`:
 
 Sign in as **ir-demo** (Admin role) and call the admin API, or use the CLI from inside the VNet. There is no
 Admin page yet: readiness is `GET <app_url>/readyz`, network diagnostics `GET <app_url>/api/diag/network`,
-and ingest and seed are `POST <app_url>/api/admin/ingest` and `POST <app_url>/api/admin/seed` (diag, ingest and
-seed need the Admin role). CLI: `az webapp ssh -g $RG -n $(terraform -chdir=infra output -raw app_name)`,
+and ingest and seed are `POST <app_url>/api/admin/ingest` and `POST <app_url>/api/admin/seed` (readiness needs the Admin or IR
+role; diag, ingest and seed need the Admin role). CLI: `az webapp ssh -g $RG -n $(terraform -chdir=infra output -raw app_name)`,
 then `python -m app.ingest && python -m app.seed`. Re-ingesting an unchanged PDF is a no-op; after a chunker or
 detection fix, run `python -m app.ingest --force` to create a new current version from the same PDF.
 
