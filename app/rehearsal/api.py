@@ -175,12 +175,12 @@ async def rehearsal_ws(
     settings, adapters = app.state.settings, app.state.adapters
     rs: RehearsalSession | None = app.state.rehearsals.get(session_id)
     if rs is None or rs.user_oid != principal.oid or rs.connected:
-        await ws.close(code=1008)
+        await _reject(ws)
         return
     if not rs.resumable(settings.rehearsal_resume_grace_s):
         app.state.rehearsals.pop(session_id, None)
         await _end(adapters.store, rs)
-        await ws.close(code=1008)
+        await _reject(ws)
         return
     rs.connected = True
     await ws.accept()
@@ -292,6 +292,13 @@ async def _run(ws: WebSocket, session: Any, rs: RehearsalSession, store: Any, ma
         t.cancel()
     await asyncio.gather(*pending, return_exceptions=True)
     return next(iter(done)).result()
+
+
+async def _reject(ws: WebSocket) -> None:
+    """Accept, then close with 1008, so the browser sees the code and not a failed handshake (1006)."""
+    with contextlib.suppress(Exception):
+        await ws.accept()
+        await ws.close(code=1008, reason="session_unavailable")
 
 
 async def _persist(store: Any, rs: RehearsalSession) -> None:

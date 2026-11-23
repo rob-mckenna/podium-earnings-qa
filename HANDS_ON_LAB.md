@@ -296,7 +296,8 @@ that is unknown or not deployed returns `409` with the reason (no silent fallbac
 `/ws/rehearsal/{session_id}` (owner only; Admin cannot join someone else's session; one connection at a time; 30
 minutes maximum in total). If the socket drops, reconnect to the same URL within `resume_grace_s` (60 s,
 `REHEARSAL_RESUME_GRACE_S`): the first frame is `session.resumed` with the turns so far, the analyst is re-primed
-with recent turns as text, and an unanswered question is asked again; after the grace it closes with 1008.
+with recent turns as text, and an unanswered question is asked again; after the grace it closes with 1008 and reason `session_unavailable` (the same for an unknown, finished, expired, busy or
+another user's session; the socket is accepted first so the browser sees the code).
 Browser frames: `audio` (base64 PCM16 mono 24 kHz), `text` (a typed answer, used in mock mode
 and tests) and `end`. Server frames: `transcript` (analyst "AI analyst (simulated)" and coach "AI coaching" are
 labelled), `figures.panel`, `scorecard` (labelled "AI coaching"), `status`, `audio`/`audio.clear`, `error` and
