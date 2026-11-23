@@ -20,8 +20,12 @@ Branch `squad/m5-rehearsal`. Decisions approved by Rob, plus Backend's own choic
    `azurerm_cognitive_deployment.voice`). Phase 3 smoke test passed: first audio 1.36 s, `doc_search` and
    `grade_answer` called, scorecard received, 7 turns written.
    **Analyst opener (phase 3 fix):** the adapter sent no `response.create` on open, so the analyst stayed silent
-   until the executive spoke. On `session.updated` (realtime) it now sends `response.create` with instructions to
-   say the persona's opener and ask the first question of the bank; gpt-live sends a `session.commentary.append`
+   until the executive spoke. On `session.updated` (realtime) it now adds the opener directive (persona opener,
+   then the first bank question) as a `system` conversation item and sends a plain `response.create`; Rai F5:
+   `response.instructions` would replace the session instructions for that response (persona rules, AI
+   disclosure, `doc_search`), so it is not used (mechanism: `conversation.item.create` + `response.create`,
+   https://learn.microsoft.com/azure/foundry/openai/how-to/realtime-audio-websockets). The server also emits the
+   first question's approved `figures.panel` itself. gpt-live sends a `session.commentary.append`
    (`delegation_id: null`, the model speaks commentary per the reference) on `session.started`; the mock persona
    already opens. A resumed or reconnected session with history does not open again.
 4. **Server VAD for transcription sessions** is deferred to M6.

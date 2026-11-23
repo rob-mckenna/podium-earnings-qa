@@ -97,13 +97,33 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
             else f'Say "{opener}" and then ask your first question.'
         )
 
+    async def _open_call(self, directive: str) -> None:
+        """Start the call without response.instructions, which would replace the session rules for that
+        response: add the directive as a system item, then a plain response.create. The server also shows the
+        first question's approved panel itself (as the mock persona does)."""
+        await self._send(
+            {
+                "type": "conversation.item.create",
+                "item": {
+                    "type": "message",
+                    "role": "system",
+                    "content": [{"type": "input_text", "text": directive}],
+                },
+            }
+        )
+        await self._send({"type": "response.create"})
+        if self._cfg.bank:
+            result = await asyncio.to_thread(self._tools.select, self._cfg.bank[0]["block_id"])
+            for e in result.events:
+                self._emit(e.type, e.data)
+
     async def _handle(self, ev: dict[str, Any]) -> None:
         kind = ev.get("type")
         if kind == "session.updated":
             self._emit_started()
             opening = self._opening()
             if opening:
-                await self._send({"type": "response.create", "response": {"instructions": opening}})
+                await self._open_call(opening)
         elif kind == "response.output_audio.delta":
             self._emit("audio", {"data": ev.get("delta", "")})
         elif kind == "response.output_audio_transcript.delta":
