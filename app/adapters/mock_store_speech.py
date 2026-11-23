@@ -30,6 +30,8 @@ class InMemoryStore:
         self._reference: dict[str, list[dict[str, Any]]] = {}
         self._key_points: dict[str, list[KeyPoint]] = {}
         self._attempts: list[dict[str, Any]] = []
+        self._rehearsal_sessions: dict[str, dict[str, Any]] = {}
+        self._rehearsal_turns: dict[str, list[dict[str, Any]]] = {}
 
     def put_blocks(
         self, blocks: Sequence[Mapping[str, Any]], internal: Mapping[str, Sequence[str]] | None = None
@@ -213,6 +215,31 @@ class InMemoryStore:
                 if a["user_oid"] == user_oid and (block_id is None or a["block_id"] == block_id)
             ]
 
+    def add_rehearsal_session(self, record: Mapping[str, Any]) -> None:
+        with self._lock:
+            self._rehearsal_sessions[record["id"]] = {"ended_at": None, **copy.deepcopy(dict(record))}
+
+    def end_rehearsal_session(self, session_id: str, ended_at: str) -> bool:
+        with self._lock:
+            session = self._rehearsal_sessions.get(session_id)
+            if session is None:
+                return False
+            session["ended_at"] = ended_at
+            return True
+
+    def get_rehearsal_session(self, session_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            session = self._rehearsal_sessions.get(session_id)
+            return copy.deepcopy(session) if session else None
+
+    def add_rehearsal_turn(self, record: Mapping[str, Any]) -> None:
+        with self._lock:
+            self._rehearsal_turns.setdefault(record["session_id"], []).append(copy.deepcopy(dict(record)))
+
+    def list_rehearsal_turns(self, session_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return sorted(copy.deepcopy(self._rehearsal_turns.get(session_id, [])), key=lambda t: t["idx"])
+
 
 class MockTranscriber:
     """Typed/script text in, text out: returns `hint_text`, else decodes the clip bytes as UTF-8 text."""
@@ -252,5 +279,7 @@ class MockVoiceSession:
 
 
 class MockVoiceProvider:
-    def open_session(self) -> MockVoiceSession:
+    """Config-less echo session for the M0 adapter tests; rehearsal uses `RehearsalVoiceProvider`."""
+
+    def open_session(self, config: Any = None) -> MockVoiceSession:
         return MockVoiceSession()

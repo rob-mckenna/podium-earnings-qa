@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from app.adapters import azure_stubs as az
 from app.adapters.azure_di import AzureDocumentIntelligence
 from app.adapters.azure_grading import AzureCoach, AzureGrader, AzureKeyPointExtractor
 from app.adapters.azure_openai import AzureEmbedder, AzurePicker, AzureSplitter, AzureTranscriber
@@ -13,7 +12,7 @@ from app.adapters.mock_embed_di import MockDocumentIntelligence, MockEmbedder
 from app.adapters.mock_grader import MockGrader
 from app.adapters.mock_llm import MockCoach, MockKeyPointExtractor, MockPicker, MockSplitter
 from app.adapters.mock_search import MockBM25Retriever
-from app.adapters.mock_store_speech import InMemoryStore, MockTranscriber, MockVoiceProvider
+from app.adapters.mock_store_speech import InMemoryStore, MockTranscriber
 from app.adapters.postgres import Database, PgVectorRetriever, PostgresStore
 from app.adapters.protocols import (
     Coach,
@@ -30,6 +29,7 @@ from app.adapters.protocols import (
     VoiceProvider,
 )
 from app.config import Settings
+from app.rehearsal.provider import RehearsalVoiceProvider
 
 
 @dataclass
@@ -68,7 +68,7 @@ def build_adapters(settings: Settings) -> Adapters:
             },
             store=InMemoryStore(),
             transcriber=MockTranscriber(),
-            voice=MockVoiceProvider(),
+            voice=RehearsalVoiceProvider(settings),
         )
     db = Database(settings)
     return Adapters(
@@ -82,6 +82,6 @@ def build_adapters(settings: Settings) -> Adapters:
         retrievers={"search": AzureSearchRetriever(settings), "pgvector": PgVectorRetriever(settings, db)},
         store=PostgresStore(settings, db),
         transcriber=AzureTranscriber(settings),
-        voice=az.AzureVoiceProvider(settings),
+        voice=RehearsalVoiceProvider(settings),
         index_writer=SearchIndexWriter(settings, settings.data_path),
     )

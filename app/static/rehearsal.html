@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Podium &ndash; Rehearsal</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/css/app.css">
+  <link rel="stylesheet" href="/static/css/ask.css">
+  <link rel="stylesheet" href="/static/css/practice.css">
+  <link rel="stylesheet" href="/static/css/rehearsal.css">
+</head>
+<body class="ask-page practice-page rehearsal-page">
+  <header class="ask-head">
+    <h1>Rehearsal</h1>
+    <a class="btn" href="/static/ask.html">Ask</a>
+    <a class="btn" href="/static/practice.html">Practice</a>
+    <a class="btn" href="/static/viewer.html">Viewer</a>
+    <a class="btn" href="/">Home</a>
+  </header>
+  <main class="ask-main">
+    <p class="hint">Rehearse with a simulated analyst. The analyst and the coach are AI; every answer you see on screen is approved text from the collateral.</p>
+    <p id="error" role="alert" hidden></p>
+    <p id="status" role="status" aria-live="polite" class="hint"></p>
+
+    <form id="setup" class="setup" aria-label="Rehearsal setup">
+      <div class="filters">
+        <div class="field">
+          <label for="persona">Analyst persona</label>
+          <select id="persona" required></select>
+        </div>
+        <div class="field">
+          <label for="provider">Voice provider</label>
+          <select id="provider">
+            <option value="">Default</option>
+            <option value="realtime">realtime</option>
+            <option value="gpt-live">gpt-live</option>
+          </select>
+        </div>
+        <label class="toggle"><input type="checkbox" id="speak"> Speak analyst text aloud (browser voice)</label>
+      </div>
+      <p id="persona-desc" class="hint"></p>
+      <fieldset class="mode" id="sections-box">
+        <legend>Sections</legend>
+      </fieldset>
+      <div class="form-row">
+        <button type="submit" id="start" class="primary">Start rehearsal</button>
+      </div>
+    </form>
+
+    <div id="session" class="session" hidden>
+      <div class="form-row session-bar">
+        <p id="conn" class="conn" role="status" aria-live="polite"></p>
+        <button type="button" id="end">End rehearsal</button>
+        <button type="button" id="again" hidden>New rehearsal</button>
+      </div>
+
+      <div class="rehearsal-grid">
+        <section class="card" aria-labelledby="tr-h">
+          <h2 id="tr-h">Transcript</h2>
+          <ol id="transcript" class="transcript" role="log" aria-live="polite" aria-relevant="additions text" tabindex="0" aria-labelledby="tr-h"></ol>
+
+          <form id="answer-form">
+            <label for="answer">Your answer (typed)</label>
+            <textarea id="answer" rows="4" maxlength="4000" aria-describedby="answer-hint"></textarea>
+            <p id="answer-hint" class="hint">Press Ctrl+Enter (or &#8984;+Enter) to send. You can also answer by voice below.</p>
+            <div class="form-row">
+              <button type="submit" id="send" class="primary">Send answer</button>
+            </div>
+          </form>
+
+          <div id="mic-box" class="mic-box">
+            <div class="form-row">
+              <button type="button" id="mic-on" aria-pressed="false">Use microphone</button>
+              <label class="toggle"><input type="checkbox" id="ptt"> Push to talk</label>
+              <button type="button" id="talk" aria-pressed="false" disabled>Mute</button>
+            </div>
+            <p id="mic-state" class="hint" role="status" aria-live="polite"></p>
+          </div>
+        </section>
+
+        <aside class="card side" aria-labelledby="panel-h">
+          <h2 id="panel-h">Approved answer</h2>
+          <p class="hint">From the approved collateral, shown by the server. Figures come from this text, never from speech.</p>
+          <div id="panel" class="panel" tabindex="-1">
+            <p class="hint">The panel fills in when the analyst asks a question.</p>
+          </div>
+        </aside>
+      </div>
+
+      <section aria-labelledby="sc-h">
+        <h2 id="sc-h" class="sr-only">Scorecards</h2>
+        <div id="scorecards" class="scorecards"></div>
+      </section>
+    </div>
+  </main>
+  <script type="module" src="/static/js/rehearsal.js"></script>
+</body>
+</html>

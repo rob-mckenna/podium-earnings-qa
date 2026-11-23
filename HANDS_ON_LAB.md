@@ -281,6 +281,33 @@ cite block IDs/pages.
 4. If `gpt-live-1` is deployed: switch provider to **gpt-live** and repeat. Interrupt the analyst mid-question —
    full duplex means it listens while speaking. Transcripts stream; turn ends are inferred by the app.
 
+**Rehearsal page (`/static/rehearsal.html`).** Pick a persona (`GET /api/rehearsal/personas`), sections and
+provider, then start. Answer by typing (Ctrl+Enter) or with the microphone (**Use microphone**; **Push to talk** or
+**Mute**; **Release microphone** frees it). Analyst audio plays when the server sends it; in mock mode tick *Speak
+analyst text aloud* for the browser voice. The transcript labels the analyst **AI analyst (simulated)** and the coach
+**AI coaching**; the side panel shows the approved bullets and figures from the server. If the socket drops, the page reconnects to the same session (backoff 1 s, 2 s, 4 s, then 8 s) for up to the server's
+60 s resume window and restores the transcript and scorecards; after that, or on close code 1008, it offers *Start a
+new rehearsal*. The 30-minute limit and a 409 provider error show a clear message.
+
+**Backend API.**
+`POST /api/rehearsal/sessions` with `{"persona_id": "AN-1", "sections": ["Enterprise"], "provider": "realtime"}`
+returns `{session_id, persona, provider, ws_url, max_minutes, labels, resume_grace_s}`; `provider` defaults to `VOICE_PROVIDER`. A provider
+that is unknown or not deployed returns `409` with the reason (no silent fallback). Then open the WebSocket
+`/ws/rehearsal/{session_id}` (owner only; Admin cannot join someone else's session; one connection at a time; 30
+minutes maximum in total). If the socket drops, reconnect to the same URL within `resume_grace_s` (60 s,
+`REHEARSAL_RESUME_GRACE_S`): the first frame is `session.resumed` with the turns so far, the analyst is re-primed
+with recent turns as text, and an unanswered question is asked again; after the grace it closes with 1008 and reason `session_unavailable` (the same for an unknown, finished, expired, busy or
+another user's session; the socket is accepted first so the browser sees the code).
+Browser frames: `audio` (base64 PCM16 mono 24 kHz), `text` (a typed answer, used in mock mode
+and tests) and `end`. Server frames: `transcript` (analyst "AI analyst (simulated)" and coach "AI coaching" are
+labelled), `figures.panel`, `scorecard` (labelled "AI coaching"), `status`, `audio`/`audio.clear`, `error` and
+`session.closed`. Each turn is stored as it happens (`rehearsal_session`, `rehearsal_turn`). **Retention (demo):**
+stored executive transcripts and scorecards are kept until the user or an admin deletes them; there is no delete
+feature. The realtime model receives only block IDs, topics and follow-up triggers, never figures or answer
+text. In mock mode the analyst is driven by typed text:
+it picks questions from the question bank and the real grader scores each answer. The `gpt-live` provider is built
+and tested offline against a fake server only; it is not deployed.
+
 ✅ **Checkpoint:** persona voice works through the app (browser holds no Azure token), figures on screen come
 from the approved block, feedback cites pages.
 

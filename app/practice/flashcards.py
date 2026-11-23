@@ -81,7 +81,7 @@ def next_card(
     return _card(chosen)
 
 
-def _scorecard(block: dict[str, Any], key_points, graded: list[GradedPoint], coaching) -> dict[str, Any]:
+def build_scorecard(block: dict[str, Any], key_points, graded: list[GradedPoint], coaching) -> dict[str, Any]:
     pages = list(block.get("pages") or [])
     by_id = {g.key_point_id: g for g in graded}
     points = []
@@ -194,7 +194,7 @@ def grade(
         coaching = adapters.coach.coach(block_id, verdicts, key_points, block.get("pages") or [])
     except Exception:  # noqa: BLE001 - coaching is optional
         coaching = []
-    card = _scorecard(block, key_points, graded, coaching)
+    card = build_scorecard(block, key_points, graded, coaching)
     adapters.store.add_attempt(
         {
             "ts": datetime.now(UTC).isoformat(),

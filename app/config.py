@@ -32,8 +32,14 @@ class Settings(BaseSettings):
     embedding_dimensions: int = 1536
     voice_deployment: str = ""
     transcribe_deployment: str = ""
+    realtime_transcribe_deployment: str = ""
     gpt_live_deployment: str = ""
     voice_provider: Literal["realtime", "gpt-live"] = "realtime"
+    # Entra scope for the voice WebSockets. Defaults to the scope the app's other Foundry calls use; the docs
+    # are split between this and https://ai.azure.com/.default (see the M5 decision note).
+    voice_token_scope: str = "https://cognitiveservices.azure.com/.default"
+    rehearsal_max_session_s: float = 1800.0
+    rehearsal_resume_grace_s: float = 60.0
     speech_diarization_enabled: bool = False
     speech_resource_id: str = ""
 
