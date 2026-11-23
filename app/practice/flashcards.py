@@ -191,7 +191,9 @@ def grade(
         raise HTTPException(status_code=503, detail="grading is unavailable") from exc
     verdicts = [PointVerdict(g.key_point_id, g.verdict, g.evidence_quote) for g in graded]
     try:
-        coaching = adapters.coach.coach(block_id, verdicts, key_points, block.get("pages") or [])
+        coaching = adapters.coach.coach(
+            block_id, verdicts, key_points, block.get("pages") or [], topic=block.get("topic")
+        )
     except Exception:  # noqa: BLE001 - coaching is optional
         coaching = []
     card = build_scorecard(block, key_points, graded, coaching)

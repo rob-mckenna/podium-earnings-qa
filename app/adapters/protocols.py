@@ -55,6 +55,7 @@ class Coach(Protocol):
         verdicts: Sequence[PointVerdict],
         key_points: Sequence[KeyPoint] = (),
         pages: Sequence[int] = (),
+        topic: str | None = None,
     ) -> list[CoachTip]: ...
 
 

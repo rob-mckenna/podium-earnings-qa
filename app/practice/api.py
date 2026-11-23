@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
+from app.audio import AUDIO_EXTENSIONS, audio_base_type
 from app.auth import require_roles
 from app.retrieval.core import RetrievalCore, UnknownRetrieverError
 from app.retrieval.rules import RulesNotSeeded, load_rules_from_store
@@ -51,9 +52,11 @@ def ask(body: AskRequest, request: Request, _principal=Depends(_any_role)) -> di
 
 @router.post("/transcribe")
 async def transcribe(request: Request, _principal=Depends(_any_role)) -> dict[str, str]:
-    content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
-    if not content_type.startswith("audio/"):
-        raise HTTPException(status_code=415, detail="send raw audio with an audio/* content type")
+    content_type = audio_base_type(request.headers.get("content-type"))
+    if content_type is None:
+        raise HTTPException(
+            status_code=415, detail=f"send raw audio as one of: {', '.join(AUDIO_EXTENSIONS)}"
+        )
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > MAX_AUDIO_BYTES:
         raise HTTPException(status_code=413, detail="audio too large")

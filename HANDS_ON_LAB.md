@@ -276,7 +276,9 @@ is not in the Ask page yet (`POST /api/practice/transcribe` exists; the micropho
 **Practice** (`/static/practice.html`, linked from Home and Ask) → section *Health Benefits* → **Get card** until
 you reach card **FQ-003** (or filter by executive; *Weakest first* serves your lowest-scoring cards). Paste each
 answer from `data/practice_answers.jsonl` and press **Grade my answer** — or choose **Voice**, record, then check and
-edit the transcript before grading — and compare the scorecard. **Next card** loads another.
+edit the transcript before grading — and compare the scorecard. **Next card** loads another. Voice recordings are
+sent as WebM, MP4, Ogg, MP3 (`audio/mpeg`) or WAV, which is what Edge, Chrome, Safari and Firefox record; any other
+type returns HTTP 415.
 
 | Answer | Expected scorecard |
 |---|---|

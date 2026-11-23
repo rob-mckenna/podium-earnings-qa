@@ -148,7 +148,9 @@ class RehearsalTools:
             return ToolResult({"error": "grading_unavailable"})
         verdicts = [PointVerdict(g.key_point_id, g.verdict, g.evidence_quote) for g in graded]
         try:
-            coaching = self._a.coach.coach(block_id, verdicts, key_points, block.get("pages") or [])
+            coaching = self._a.coach.coach(
+                block_id, verdicts, key_points, block.get("pages") or [], topic=block.get("topic")
+            )
         except Exception:  # noqa: BLE001 - coaching is optional
             coaching = []
         card = build_scorecard(block, key_points, graded, coaching)

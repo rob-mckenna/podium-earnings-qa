@@ -18,7 +18,8 @@ from app.adapters.protocols import (
     VoiceProvider,
     VoiceSession,
 )
-from app.models import Candidate, KeyPoint, SearchContext
+from app.models import Candidate, KeyPoint, PointVerdict, SearchContext
+from app.practice.figures import extract_figures
 from tests.conftest import make_settings
 
 
@@ -137,6 +138,30 @@ def test_grader_verdicts_and_quotes_are_verbatim(mock: Adapters):
     assert mock.grader.grade(kps, answer) == mock.grader.grade(kps, answer)
     tips = mock.coach.coach("FQ-001", list(v.values()))
     assert len(tips) == 1 and tips[0].generated and tips[0].cites[0]["block_id"] == "FQ-001"
+
+
+def test_mock_coach_tips_name_topic_and_page_but_never_key_point_text_or_figures(mock: Adapters):
+    kps = [
+        KeyPoint("K1", "Adjusted EPS guidance of $7.40 to $7.60", figures=("$7.40", "$7.60")),
+        KeyPoint("K2", "Share repurchases of $2.0 billion", figures=("$2.0 billion",)),
+        KeyPoint("K3", "Medical benefit ratio of 87.0% to 87.5%", figures=("87.0%", "87.5%")),
+    ]
+    verdicts = [
+        PointVerdict("K1", "missing", ""),
+        PointVerdict("K2", "partial", "repurchases"),
+        PointVerdict("K3", "incorrect", "ratio of 90%"),
+    ]
+    tips = mock.coach.coach("FQ-001", verdicts, kps, [34, 35], topic="FY2027 EPS guidance")
+    assert len(tips) == 3
+    for tip in tips:
+        assert "FY2027 EPS guidance" in tip.tip and "page 34" in tip.tip
+        assert tip.cites == ({"block_id": "FQ-001", "page": 34},)
+        assert not extract_figures(tip.tip.replace("page 34", ""))
+        for kp in kps:
+            assert kp.text.lower() not in tip.tip.lower()
+            assert not any(f in tip.tip for f in kp.figures)
+    no_topic = mock.coach.coach("FQ-001", verdicts[:1], kps, [8])
+    assert no_topic and not extract_figures(no_topic[0].tip) and kps[0].text not in no_topic[0].tip
 
 
 def test_keypoints_use_reference_and_fall_back(mock: Adapters):

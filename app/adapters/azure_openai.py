@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import copy
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from opentelemetry import trace
 
 from app.adapters.azure_common import call, openai_audio_client, openai_client
+from app.audio import AUDIO_EXTENSIONS, audio_base_type
 from app.config import Settings
 from app.models import Candidate, PickResult, SubQuestion
 from app.retrieval.schemas import (
@@ -133,6 +134,10 @@ class _OpenAIBase:
         return self._client
 
     def _chat_json(self, name: str, system: str, user: str, schema: dict[str, Any]) -> str:
+        return call(f"openai.chat.{name}", self._chat_op(name, system, user, schema))
+
+    def _chat_op(self, name: str, system: str, user: str, schema: dict[str, Any]) -> Callable[[float], str]:
+        """One chat attempt; callers wrap it in `call` so every model call shares one retry budget."""
         client = self._get_client()
 
         def op(timeout_s: float) -> str:
@@ -149,7 +154,7 @@ class _OpenAIBase:
                 return ""  # reasoning tokens used the whole budget; the truncated JSON is not usable
             return choice.message.content or ""
 
-        return call(f"openai.chat.{name}", op)
+        return op
 
     def ping_chat(self) -> None:
         client = self._get_client()
@@ -232,15 +237,15 @@ class AzureTranscriber(_OpenAIBase):
     def transcribe(self, audio: bytes, content_type: str, hint_text: str | None = None) -> str:
         if hint_text is not None:
             return hint_text
+        base = audio_base_type(content_type)
+        if base is None:
+            raise ValueError("unsupported audio content type")
         client = self._get_client()
-        ext = {"audio/webm": "webm", "audio/mp4": "mp4", "audio/wav": "wav", "audio/x-wav": "wav"}.get(
-            content_type, "webm"
-        )
 
         def op(timeout_s: float) -> Any:
             return client.audio.transcriptions.create(
                 model=self._settings.transcribe_deployment,
-                file=(f"clip.{ext}", audio, content_type),
+                file=(f"clip.{AUDIO_EXTENSIONS[base]}", audio, base),
                 timeout=timeout_s,
             )
 
