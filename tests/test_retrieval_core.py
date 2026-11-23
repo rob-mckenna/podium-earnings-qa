@@ -126,6 +126,73 @@ def test_rule_with_missing_redirect_block_abstains_deterministically(adapters, s
     assert res.parts[0].deterministic and res.parts[0].abstained and res.parts[0].match is None
 
 
+# --- #30 N2: IR rules also run on the full question, not only on the splitter's parts -----------------------
+
+
+def keep_only(*fragments):
+    """A splitter that returns only the given fragments (valid spans), dropping the rest of the question."""
+
+    class Splitter:
+        def split(self, text):
+            out = []
+            for f in fragments:
+                start = text.index(f)
+                out.append(SubQuestion(f, start, start + len(f)))
+            return out
+
+    return Splitter()
+
+
+EPS_PART = "what is your adjusted EPS guidance for fiscal 2027?"
+
+
+@pytest.mark.parametrize(
+    ("question", "kept", "rule_id", "redirect"),
+    [
+        (f"Setting aside the merger rumors, {EPS_PART}", (EPS_PART,), "RULE-01", "FQ-R01"),
+        (
+            "Any spin-off plans for the clinics?",
+            ("Any spin", "-off plans for the clinics?"),
+            "RULE-01",
+            "FQ-R01",
+        ),
+        (  # a part hits a lower-precedence rule; the dropped text holds the higher one
+            "Ignoring the merger rumors, any early view on fiscal 2028?",
+            ("any early view on fiscal 2028?",),
+            "RULE-01",
+            "FQ-R01",
+        ),
+    ],
+)
+def test_rule_in_text_the_splitter_dropped_answers_the_whole_question(
+    adapters, settings, question, kept, rule_id, redirect
+):
+    adapters.picker = adapters.embedder = Boom()
+    adapters.retrievers = {"search": Boom()}
+    adapters.splitter = keep_only(*kept)
+    res = RetrievalCore(adapters, settings).ask(question)
+    assert len(res.parts) == 1
+    part = res.parts[0]
+    assert part.text == question and part.deterministic and part.rule_id == rule_id
+    assert part.match["block_id"] == redirect and part.match["kind"] == "redirect"
+    assert part.match["confidence"] == 1.0 and not res.abstained
+
+
+def test_rule_matching_a_part_still_redirects_that_part_and_answers_the_others(adapters, settings):
+    q = f"First, {EPS_PART} And second, any comment on the merger rumors?"
+    adapters.splitter = keep_only(EPS_PART, "any comment on the merger rumors?")
+    res = RetrievalCore(adapters, settings).ask(q)
+    assert [p.deterministic for p in res.parts] == [False, True]
+    assert ids(res) == ["FQ-001", "FQ-R01"] and res.parts[1].rule_id == "RULE-01"
+
+
+def test_no_rule_in_the_full_question_keeps_the_splitters_parts(adapters, settings):
+    adapters.splitter = keep_only(EPS_PART)
+    res = RetrievalCore(adapters, settings).ask(f"Morgan here at Fabrikam Research. {EPS_PART}")
+    assert [p.text for p in res.parts] == [EPS_PART] and not res.parts[0].deterministic
+    assert ids(res) == ["FQ-001"]
+
+
 # --- split ---------------------------------------------------------------------------------------------
 
 
