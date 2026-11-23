@@ -402,7 +402,7 @@ Approved by the human in the M2 plan review (`.squad/decisions.md`, "M2 plan rev
 | Azure Monitor Private Link Scope (`<base>-ampls`, global) | `ingestion_access_mode = "PrivateOnly"`, `query_access_mode = "Open"` (demo only); the workspace and Application Insights are scoped resources |
 | Private endpoint `<base>-pe-monitor` | In `snet-private-endpoints`, subresource `azuremonitor`, registered in the five Azure Monitor zones ([Private DNS zones](#bring-your-own-vnet-and-dns)) |
 | Role assignment | App system-assigned identity → `Monitoring Metrics Publisher` on Application Insights |
-| App settings | `APPLICATIONINSIGHTS_CONNECTION_STRING` (endpoints and resource ID) and `APPLICATIONINSIGHTS_AUTHENTICATION_STRING = "Authorization=AAD"` (system-assigned form) |
+| App settings | `APPLICATIONINSIGHTS_CONNECTION_STRING` (endpoints and resource ID) and `APPLICATIONINSIGHTS_AUTHENTICATION_STRING = "Authorization=AAD"` (system-assigned form); `APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL = "true"` (see trade-offs) |
 
 **How the app's telemetry stays private without route-all.** With regional VNet integration the app uses the
 VNet's DNS: Azure DNS plus every private zone linked to the VNet. The Azure Monitor names (for example
@@ -426,6 +426,12 @@ Those are RFC1918 addresses, so App Service sends them through VNet integration 
 - **The app must authenticate.** Local auth is off, so telemetry sent without an Entra token is rejected. M3
   must configure `azure-monitor-opentelemetry` with `credential=DefaultAzureCredential()` (the app code does
   not do this yet).
+- **Statsbeat is disabled.** The Python exporter sends its own usage telemetry ("statsbeat") to a fixed
+  Microsoft endpoint (`westus-0.in.applicationinsights.azure.com` outside Europe), not to our Application
+  Insights. Usage data collection doesn't support Private Link: inside this VNet that name resolves through
+  `privatelink.monitor.azure.com`, which has no record for it, so every attempt failed DNS and logged a
+  warning. `APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL = "true"` turns it off. Application telemetry is not
+  affected.
 
 References:
 
@@ -433,6 +439,8 @@ References:
 - https://learn.microsoft.com/azure/azure-monitor/fundamentals/private-link-security (access modes)
 - https://learn.microsoft.com/azure/azure-monitor/app/azure-ad-authentication (`Monitoring Metrics Publisher`,
   `APPLICATIONINSIGHTS_AUTHENTICATION_STRING`)
+- https://learn.microsoft.com/azure/azure-monitor/app/application-insights-faq#what-usage-data-does-microsoft-collect
+  (statsbeat endpoints, no Private Link support, `APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL` for Python)
 - https://learn.microsoft.com/azure/app-service/overview-vnet-integration#azure-dns-private-zones and
   [#routes](https://learn.microsoft.com/azure/app-service/overview-vnet-integration#routes)
 
