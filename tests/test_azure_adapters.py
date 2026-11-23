@@ -371,9 +371,30 @@ def test_build_tsquery_keeps_multiword_synonyms_as_phrases():
     groups = [{"terms": ["DCP", "days claims payable"]}]
     q = build_tsquery("Where did DCP end the year?", groups)
     assert "(days <-> claims <-> payable)" in q.split(" | ")
-    assert {"where", "did", "dcp", "end", "the", "year"} <= set(q.replace("(", "").split(" | "))
     assert build_tsquery("revenue", groups) == "revenue"
     assert build_tsquery("", groups) == ""
+
+
+def test_build_tsquery_matched_synonym_outweighs_generic_words():
+    from app.adapters.postgres import build_tsquery
+
+    groups = [{"terms": ["DCP", "days claims payable", "days in claims payable"]}]
+    q = build_tsquery("Where did DCP end the year?", groups)
+    assert q.split(" | ") == ["dcp", "(days <-> claims <-> payable)", "(days <-> in <-> claims <-> payable)"]
+    plain = build_tsquery("Where did revenue end the year?", groups)
+    assert plain == "where | did | revenue | end | the | year"
+
+
+def test_build_tsquery_keeps_figures_whole_and_alongside_synonyms():
+    from app.adapters.postgres import build_tsquery
+
+    assert build_tsquery("was the 88.9 in line", []).split(" | ") == ["was", "the", "88.9", "in", "line"]
+    groups = [{"terms": ["MCR", "medical loss ratio"]}]
+    assert build_tsquery("Was MCR 88.9 in line?", groups).split(" | ") == [
+        "88.9",
+        "mcr",
+        "(medical <-> loss <-> ratio)",
+    ]
 
 
 def test_expand_query_adds_synonym_group_terms_on_word_boundaries():
