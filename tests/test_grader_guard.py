@@ -104,3 +104,39 @@ def test_score_is_covered_required_points_over_required_points():
     ]
     assert score(points, graded) == 2 / 3
     assert score([OPTIONAL], [GradedPoint(OPTIONAL.id, "covered")]) == 0.0
+
+
+# N2 (#34): a model `incorrect` on a key point whose figures all match the quote is at most `partial`.
+
+
+def test_incorrect_with_a_verbatim_quote_whose_figures_match_is_downgraded_to_partial():
+    answer = "MBR came in at 88.9% in the fourth quarter."
+    got = _one(MBR, "incorrect", answer, answer)
+    assert got.verdict == "partial" and got.figure_check.result == "match"
+    assert got.evidence_quote == answer
+
+
+def test_incorrect_with_a_verbatim_quote_and_no_figure_match_stays_incorrect():
+    answer = "MBR came in higher than we planned in the fourth quarter."
+    got = _one(MBR, "incorrect", answer, answer)
+    assert got.verdict == "incorrect" and got.figure_check.result == "absent"
+    assert _one(MBR, "incorrect", "The fourth-quarter MBR came in at 88.6%.").verdict == "incorrect"
+
+
+# L1 (#34): `covered` on a key point without figures needs a quote that shares a content word with it.
+
+
+def test_covered_without_figures_and_with_content_word_overlap_stays_covered():
+    got = _one(TREND, "covered", "Pressure was in outpatient and behavioral health.")
+    assert got.verdict == "covered" and got.figure_check.result == "none"
+
+
+def test_covered_without_figures_and_without_content_word_overlap_is_partial():
+    got = _one(TREND, "covered", "We do assume utilization moderates.")
+    assert got.verdict == "partial" and got.evidence_quote == "We do assume utilization moderates."
+
+
+def test_covered_on_a_figure_bearing_point_is_unaffected_by_the_overlap_rule():
+    answer = "It was 88.9% for the period."
+    got = _one(MBR, "covered", answer, answer)
+    assert got.verdict == "covered" and got.figure_check.result == "match"
