@@ -529,8 +529,8 @@ def test_mock_store_current_document_and_reference_roundtrip():
 # ---------------------------------------------------------------- readiness and diagnostics
 
 
-def test_readyz_in_mock_mode_is_ready_and_public(client):
-    resp = client.get("/readyz")
+def test_readyz_in_mock_mode_is_ready_for_admin(client):
+    resp = client.get("/readyz", headers={"X-Mock-Role": "Admin"})
     assert resp.status_code == 200 and resp.json()["status"] == "ready"
     assert {"postgres", "search", "foundry_chat", "foundry_embeddings", "document_intelligence"} <= set(
         resp.json()["dependencies"]

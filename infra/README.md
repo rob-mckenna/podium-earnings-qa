@@ -470,6 +470,41 @@ Set up the app registration as follows:
   az ad sp update --id <appId> --set appRoleAssignmentRequired=true
   ```
 
+- **Consent.** When assignment is required, users can't consent for themselves, so the first sign-in shows
+  Entra's **"Need admin approval"** page (AADSTS90094) until consent exists. Running `admin-consent` without an
+  admin role fails with `Authorization_RequestDenied`. There are two paths.
+
+  **Preferred: a tenant admin grants consent.** A **Cloud Application Administrator**, **Application
+  Administrator** or **Privileged Role Administrator** grants tenant-wide consent once, by any one of:
+
+  ```bash
+  az ad app permission admin-consent --id <app-id>
+  ```
+
+  - Entra admin center → Enterprise applications → podium-earnings-qa → Permissions →
+    **Grant admin consent for <tenant>**.
+  - Open `https://login.microsoftonline.com/<tenant-id>/adminconsent?client_id=<app-id>`.
+
+  **No admin available: the owner toggles assignment.** Only the app-registration/enterprise-app **owner** can
+  do this (Global Reader can't). Confirm the CLI's *user*, since `az account show` alone doesn't prove it:
+
+  ```bash
+  az ad signed-in-user show --query userPrincipalName -o tsv      # must be the owner
+  az ad sp update --id <app-id> --set appRoleAssignmentRequired=false
+  # each user who already has an app role signs in once and accepts consent (openid profile email)
+  az ad sp update --id <app-id> --set appRoleAssignmentRequired=true
+  az ad sp show --id <app-id> --query appRoleAssignmentRequired -o tsv   # true
+  az ad app permission list-grants --id <app-id> --query "[].{type:consentType,scope:scope}" -o table
+  ```
+
+  Users then sign in again to verify. This leaves **per-user** (`Principal`) grants only, with no `AllPrincipals`
+  grant: every new user needs an app role **and** their own consent (repeat the toggle) or a tenant-wide admin
+  grant. Sources:
+  [Unexpected error when performing consent](https://learn.microsoft.com/entra/identity/enterprise-apps/application-sign-in-unexpected-user-consent-error),
+  [Unexpected consent prompt](https://learn.microsoft.com/entra/identity/enterprise-apps/application-sign-in-unexpected-user-consent-prompt#troubleshooting-steps),
+  [Grant tenant-wide admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent),
+  [Configure enterprise application properties](https://learn.microsoft.com/entra/identity/enterprise-apps/add-application-portal-configure).
+
 **Secretless alternative (not deployed): a managed identity as a federated identity credential.** Easy Auth can
 use a managed identity as a federated credential on the app registration (app setting
 `OVERRIDE_USE_MI_FIC_ASSERTION_CLIENTID`). That runs the confidential code flow with no secret. However, it needs

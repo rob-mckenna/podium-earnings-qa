@@ -71,6 +71,11 @@ class Settings(BaseSettings):
     applicationinsights_connection_string: str = ""
     otel_service_name: str = "podium"
 
+    # true sends the CSP as Content-Security-Policy-Report-Only (browser logs violations, blocks nothing).
+    csp_report_only: bool = False
+    # Set by App Service; when present it names the CSP `wss://` host instead of the request Host header.
+    website_hostname: str = ""
+
     scm_do_build_during_deployment: bool = True
     pip_index_url: str = ""
 
