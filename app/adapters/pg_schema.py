@@ -39,6 +39,55 @@ REHEARSAL_DDL = [
     )""",
 ]
 
+# Live call assist (M6 S2, SQUAD_BOOTSTRAP.md §6): created on first live use, like the rehearsal tables.
+LIVE_DDL = [
+    """CREATE TABLE IF NOT EXISTS live_session (
+        id text PRIMARY KEY,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        started_at timestamptz,
+        ended_at timestamptz,
+        status text NOT NULL CHECK (status IN ('created', 'running', 'stopped', 'ended')),
+        ended_reason text CHECK (ended_reason IN ('stopped', 'max_duration', 'error')),
+        source text NOT NULL CHECK (source IN ('script', 'microphone')),
+        script_id text,
+        speed int NOT NULL DEFAULT 1,
+        gate text NOT NULL CHECK (gate IN ('ir', 'exec')),
+        retriever text NOT NULL,
+        created_by_oid text NOT NULL,
+        created_by_role text NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS live_session_created_idx ON live_session (created_at)",
+    """CREATE TABLE IF NOT EXISTS live_event (
+        id bigserial PRIMARY KEY,
+        session_id text NOT NULL REFERENCES live_session (id) ON DELETE CASCADE,
+        seq int NOT NULL,
+        exec_seq int,
+        ts timestamptz NOT NULL,
+        type text NOT NULL,
+        data jsonb NOT NULL,
+        UNIQUE (session_id, seq)
+    )""",
+    """CREATE TABLE IF NOT EXISTS selection_audit (
+        id bigserial PRIMARY KEY,
+        ts timestamptz NOT NULL,
+        session_id text NOT NULL REFERENCES live_session (id) ON DELETE CASCADE,
+        question_id text NOT NULL,
+        part int NOT NULL,
+        proposed_block_id text,
+        proposed_confidence double precision,
+        selected_block_id text,
+        action text NOT NULL CHECK (action IN ('confirm', 'override', 'clear', 'offline')),
+        source text NOT NULL CHECK (source IN ('podium', 'ir')),
+        gate text NOT NULL,
+        display_id int,
+        actor_oid text NOT NULL,
+        actor_name text NOT NULL,
+        actor_role text NOT NULL,
+        latency_ms int
+    )""",
+    "CREATE INDEX IF NOT EXISTS selection_audit_session_idx ON selection_audit (session_id)",
+]
+
 
 def ddl_statements(dimensions: int) -> list[str]:
     dims = int(dimensions)
@@ -165,6 +214,7 @@ def ddl_statements(dimensions: int) -> list[str]:
         )""",
         "CREATE INDEX IF NOT EXISTS practice_attempt_user_idx ON practice_attempt (user_oid, block_id, ts)",
         *REHEARSAL_DDL,
+        *LIVE_DDL,
     ]
     stmts += [
         f"CREATE TABLE IF NOT EXISTS {t} (id text PRIMARY KEY, data jsonb NOT NULL)" for t in REFERENCE_TABLES

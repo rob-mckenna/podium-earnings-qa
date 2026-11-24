@@ -54,6 +54,11 @@ class Settings(BaseSettings):
     ws_max_bytes_per_s: int = 512 * 1024
     ws_heartbeat_s: float = 20.0
     ws_allowed_origins: str = ""
+    # Live call assist (M6 S2, app.live): silence that closes an analyst question, the per-segment partial
+    # rate limit, and the session cap (then `ended`).
+    live_question_end_silence_ms: int = 700
+    live_partial_min_interval_ms: int = 250
+    live_max_session_s: int = 7200
     speech_diarization_enabled: bool = False
     speech_resource_id: str = ""
 
@@ -128,6 +133,11 @@ class Settings(BaseSettings):
                 raise ValueError(f"{name.upper()} must be > 0")
         if self.ws_heartbeat_s < 0:
             raise ValueError("WS_HEARTBEAT_S must be >= 0")
+        for name in ("live_question_end_silence_ms", "live_max_session_s"):
+            if getattr(self, name) <= 0:
+                raise ValueError(f"{name.upper()} must be > 0")
+        if self.live_partial_min_interval_ms < 0:
+            raise ValueError("LIVE_PARTIAL_MIN_INTERVAL_MS must be >= 0")
         return self
 
     @property

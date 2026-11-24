@@ -17,7 +17,13 @@ from datetime import datetime
 from typing import Any
 
 from app.adapters.azure_common import CALL_TIMEOUT_S, SCOPE_POSTGRES, call, credential
-from app.adapters.pg_schema import MATCH_LOG_EVAL_MODE, REFERENCE_TABLES, REHEARSAL_DDL, ddl_statements
+from app.adapters.pg_schema import (
+    LIVE_DDL,
+    MATCH_LOG_EVAL_MODE,
+    REFERENCE_TABLES,
+    REHEARSAL_DDL,
+    ddl_statements,
+)
 from app.config import Settings
 from app.models import Candidate, KeyPoint, SearchContext
 
@@ -28,6 +34,8 @@ STATEMENT_TIMEOUT_MS = 30_000
 SAVE_DOCUMENT_TIMEOUT_S = 120.0
 PURGE_TIMEOUT_S = 60.0
 REHEARSAL_LOCK_KEY = 5_150_001  # arbitrary application-wide advisory lock id for the rehearsal DDL
+LIVE_LOCK_KEY = 5_150_002  # the same for the live tables
+LIVE_SESSION_UPDATABLE = ("status", "started_at", "ended_at", "ended_reason")
 _BLOCK_COLUMNS = (
     "id",
     "parent_id",
@@ -237,6 +245,8 @@ class PostgresStore:
         self._review_column_ready = False
         self._rehearsal_ready = False
         self._rehearsal_lock = threading.Lock()
+        self._live_ready = False
+        self._live_lock = threading.Lock()
 
     def ensure_schema(self) -> None:
         self.db.ensure_schema()
@@ -744,19 +754,171 @@ class PostgresStore:
 
         return self.db.run("list_rehearsal_turns", work)
 
+    # --- live call assist (M6 S2)
+
+    def _ensure_live_tables(self) -> None:
+        """Create the live tables on first live use, like `_ensure_rehearsal_tables` (own advisory lock)."""
+        if self._live_ready:
+            return
+        with self._live_lock:
+            if self._live_ready:
+                return
+
+            def work(conn: Any) -> None:
+                conn.execute("SELECT pg_advisory_xact_lock(%s)", [LIVE_LOCK_KEY])
+                for stmt in LIVE_DDL:
+                    conn.execute(stmt)
+
+            self.db.run("ensure_live_tables", work)
+            self._live_ready = True
+
+    def add_live_session(self, record: Mapping[str, Any]) -> None:
+        self._ensure_live_tables()
+        r = record
+
+        def work(conn: Any) -> None:
+            conn.execute(
+                "INSERT INTO live_session (id, created_at, status, source, script_id, speed, gate, "
+                "retriever, created_by_oid, created_by_role) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                "ON CONFLICT (id) DO NOTHING",
+                [
+                    r["id"],
+                    r["created_at"],
+                    r["status"],
+                    r["source"],
+                    r.get("script_id"),
+                    r["speed"],
+                    r["gate"],
+                    r["retriever"],
+                    r["created_by_oid"],
+                    r["created_by_role"],
+                ],
+            )
+
+        self.db.run("add_live_session", work)
+
+    def update_live_session(self, session_id: str, fields: Mapping[str, Any]) -> None:
+        unknown = set(fields) - set(LIVE_SESSION_UPDATABLE)
+        if unknown or not fields:
+            raise ValueError("live_session update with unknown or no columns")
+        self._ensure_live_tables()
+        columns = [c for c in LIVE_SESSION_UPDATABLE if c in fields]
+
+        def work(conn: Any) -> None:
+            conn.execute(
+                f"UPDATE live_session SET {', '.join(f'{c} = %s' for c in columns)} WHERE id = %s",
+                [*(fields[c] for c in columns), session_id],
+            )
+
+        self.db.run("update_live_session", work)
+
+    def get_live_session(self, session_id: str) -> dict[str, Any] | None:
+        self._ensure_live_tables()
+
+        def work(conn: Any) -> dict[str, Any] | None:
+            row = conn.execute(
+                "SELECT id, created_at, started_at, ended_at, status, ended_reason, source, script_id, "
+                "speed, gate, retriever, created_by_oid, created_by_role FROM live_session WHERE id = %s",
+                [session_id],
+            ).fetchone()
+            return _iso_times(dict(row)) if row else None
+
+        return self.db.run("get_live_session", work)
+
+    def add_live_event(self, record: Mapping[str, Any]) -> None:
+        self._ensure_live_tables()
+        r = record
+
+        def work(conn: Any) -> None:
+            conn.execute(
+                "INSERT INTO live_event (session_id, seq, exec_seq, ts, type, data) "
+                "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (session_id, seq) DO NOTHING",
+                [r["session_id"], r["seq"], r.get("exec_seq"), r["ts"], r["type"], _jsonb(r["data"])],
+            )
+
+        self.db.run("add_live_event", work)
+
+    def list_live_events(self, session_id: str) -> list[dict[str, Any]]:
+        self._ensure_live_tables()
+
+        def work(conn: Any) -> list[dict[str, Any]]:
+            rows = conn.execute(
+                "SELECT session_id, seq, exec_seq, ts, type, data FROM live_event "
+                "WHERE session_id = %s ORDER BY seq",
+                [session_id],
+            ).fetchall()
+            return [_iso_times(dict(r)) for r in rows]
+
+        return self.db.run("list_live_events", work)
+
+    _AUDIT_COLUMNS = (
+        "ts",
+        "session_id",
+        "question_id",
+        "part",
+        "proposed_block_id",
+        "proposed_confidence",
+        "selected_block_id",
+        "action",
+        "source",
+        "gate",
+        "display_id",
+        "actor_oid",
+        "actor_name",
+        "actor_role",
+        "latency_ms",
+    )
+
+    def add_selection_audit(self, record: Mapping[str, Any]) -> None:
+        self._ensure_live_tables()
+        columns = self._AUDIT_COLUMNS
+
+        def work(conn: Any) -> None:
+            conn.execute(
+                f"INSERT INTO selection_audit ({', '.join(columns)}) "
+                f"VALUES ({', '.join(['%s'] * len(columns))})",
+                [record.get(c) for c in columns],
+            )
+
+        self.db.run("add_selection_audit", work)
+
+    def list_selection_audit(self, session_id: str) -> list[dict[str, Any]]:
+        self._ensure_live_tables()
+
+        def work(conn: Any) -> list[dict[str, Any]]:
+            rows = conn.execute(
+                f"SELECT {', '.join(self._AUDIT_COLUMNS)} FROM selection_audit "
+                "WHERE session_id = %s ORDER BY id",
+                [session_id],
+            ).fetchall()
+            return [_iso_times(dict(r)) for r in rows]
+
+        return self.db.run("list_selection_audit", work)
+
     def purge_before(self, cutoff: datetime) -> dict[str, int]:
         """Retention purge in one transaction (bounded by PURGE_TIMEOUT_S; idempotent, so safe to retry).
 
         Tables that do not exist yet are skipped, so the purge never runs DDL. Turns are deleted explicitly
-        (the foreign key also cascades) so their count is known. `match_log` evaluation rows are kept."""
+        (the foreign key also cascades) so their count is known. `match_log` evaluation rows are kept. Live
+        sessions go by `created_at` (open or ended), their events and audit rows deleted explicitly first
+        (#59)."""
 
         def work(conn: Any) -> dict[str, int]:
             exists = conn.execute(
                 "SELECT to_regclass('practice_attempt') IS NOT NULL AS practice_attempt, "
                 "to_regclass('rehearsal_session') IS NOT NULL AS rehearsal_session, "
-                "to_regclass('match_log') IS NOT NULL AS match_log"
+                "to_regclass('match_log') IS NOT NULL AS match_log, "
+                "to_regclass('live_session') IS NOT NULL AS live_session"
             ).fetchone()
-            counts = {"practice_attempt": 0, "rehearsal_session": 0, "rehearsal_turn": 0, "match_log": 0}
+            counts = {
+                "practice_attempt": 0,
+                "rehearsal_session": 0,
+                "rehearsal_turn": 0,
+                "match_log": 0,
+                "live_session": 0,
+                "live_event": 0,
+                "selection_audit": 0,
+            }
             if exists["practice_attempt"]:
                 cur = conn.execute("DELETE FROM practice_attempt WHERE ts < %s", [cutoff])
                 counts["practice_attempt"] = cur.rowcount
@@ -775,6 +937,16 @@ class PostgresStore:
                     [cutoff, MATCH_LOG_EVAL_MODE],
                 )
                 counts["match_log"] = cur.rowcount
+            if exists["live_session"]:
+                for child in ("live_event", "selection_audit"):
+                    cur = conn.execute(
+                        f"DELETE FROM {child} WHERE session_id IN "
+                        "(SELECT id FROM live_session WHERE created_at < %s)",
+                        [cutoff],
+                    )
+                    counts[child] = cur.rowcount
+                cur = conn.execute("DELETE FROM live_session WHERE created_at < %s", [cutoff])
+                counts["live_session"] = cur.rowcount
             return counts
 
         return self.db.run("purge_before", work, timeout_s=PURGE_TIMEOUT_S)

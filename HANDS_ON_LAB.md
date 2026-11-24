@@ -404,7 +404,8 @@ Open **Discussion tracker** (open vs answered questions) and **Audit**: every pr
 actor, role, action and latency. Optional: switch the source to **Microphone** and read an analyst line aloud;
 the transcript arrives after each pause (the app commits the audio itself; there is no server VAD). Each
 detected question is logged to `match_log` with mode `live` and deleted after `ATTEMPT_RETENTION_DAYS`
-(Module 4).
+(Module 4). The session itself (`live_session`), its event log including partial transcripts (`live_event`)
+and the Audit rows (`selection_audit`) are deleted after the same window; transcripts never appear in the logs.
 
 | Measure | Target |
 |---|---|

@@ -142,7 +142,15 @@ def test_boundary_row_exactly_at_the_cutoff_is_kept_and_one_second_older_is_purg
         }
     )
     counts = retention.purge_expired(store, 90, now=NOW)
-    assert counts == {"practice_attempt": 1, "rehearsal_session": 1, "rehearsal_turn": 0, "match_log": 0}
+    assert counts == {
+        "practice_attempt": 1,
+        "rehearsal_session": 1,
+        "rehearsal_turn": 0,
+        "match_log": 0,
+        "live_session": 0,
+        "live_event": 0,
+        "selection_audit": 0,
+    }
     assert [a["block_id"] for a in store.list_attempts(OID)] == ["FQ-EDGE"]
     assert store.get_rehearsal_session("s-edge") is not None
     assert store.get_rehearsal_session("s-older") is None
@@ -153,7 +161,15 @@ def test_old_sessions_take_their_turns_with_them_and_recent_sessions_are_kept():
     add_session(store, "s-old", 100)
     add_session(store, "s-new", 10)
     counts = retention.purge_expired(store, 90, now=NOW)
-    assert counts == {"practice_attempt": 0, "rehearsal_session": 1, "rehearsal_turn": 2, "match_log": 0}
+    assert counts == {
+        "practice_attempt": 0,
+        "rehearsal_session": 1,
+        "rehearsal_turn": 2,
+        "match_log": 0,
+        "live_session": 0,
+        "live_event": 0,
+        "selection_audit": 0,
+    }
     assert store.get_rehearsal_session("s-old") is None
     assert store.list_rehearsal_turns("s-old") == []
     assert store.get_rehearsal_session("s-new") is not None
