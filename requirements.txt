@@ -16,3 +16,4 @@ pypdfium2==5.15.2
 Pillow==13.0.0
 azure-monitor-opentelemetry==1.8.12
 azure-cognitiveservices-speech==1.53.1
+jsonschema==4.26.0
