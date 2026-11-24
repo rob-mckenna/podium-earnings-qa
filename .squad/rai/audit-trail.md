@@ -12,3 +12,15 @@
 - **2026-11-22 · PR #36 (M5 rehearsal voice) · 🟡 Yellow — re-review, F5** ([issuecomment-7088806589](https://github.com/rob-mckenna/podium-earnings-qa/pull/36#issuecomment-7088806589)). Fixed in 724bbb0, e243f5a.
   - F5: analyst opener must not use `response.instructions` (it would replace session instructions such as persona rules, AI disclosure and `doc_search`); opener sent as `conversation.item.create` + `response.create`.
 - **2026-11-22 · PR #36 (M5 rehearsal voice) · 🟢 Green — F5 re-review** ([issuecomment-7088881341](https://github.com/rob-mckenna/podium-earnings-qa/pull/36#issuecomment-7088881341)). F5 cleared.
+
+## 2026-11-24: PR #76 (M6 S7: #66 topic-carry, #65 low_retrieval_support): 🟡 Yellow
+- Scope: advisory review requested by Rob McKenna; read only; commit baea355. Comment: https://github.com/rob-mckenna/podium-earnings-qa/pull/76#issuecomment-7125004739
+- Evidence: the diff in app/retrieval/core.py, topic.py, practice/api.py and config.py; 4 test files pass in mock; a scratch probe of topic-switch questions in mock showed abstains or correct rules (Azure untested).
+- Conditions:
+  - Azure eval with topic-switch negatives must show zero new confident-wrong answers.
+  - The pgvector floor (0.60) must be validated against the Azure eval.
+- Recommendations:
+  - Give the picker the carried topic as a labelled hint instead of a rewritten question.
+  - Live must apply the IR/Admin role filter to the flag.
+  - The S5 wording must be neutral.
+- No sensitive logging; no Executive exposure today.
