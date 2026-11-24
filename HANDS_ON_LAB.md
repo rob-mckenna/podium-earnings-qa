@@ -270,6 +270,11 @@ checkbox sends that block as context (4.9). Before the seed has run, Ask shows a
 Expand **Timings** for 4.2 (`rules_ms`, `embed_ms`, `search_ms`, `pick_ms`, `pg_ms`, `total_ms`). Voice input
 is not in the Ask page yet (`POST /api/practice/transcribe` exists; the microphone button arrives later).
 
+Each asked question is logged to `match_log` (question text, candidate IDs, scores, timings) for audit and
+evaluation. **Retention:** `match_log` rows from Ask and Rehearsal (and, from M6, Live) are deleted after
+`ATTEMPT_RETENTION_DAYS` (default 90) days, by the same startup-then-daily purge as practice attempts. Rows the
+evaluation suite writes (`mode` = `eval`, synthetic questions from `data/` only) are kept for Module 8.
+
 ✅ **Checkpoint:** 9/9 outcomes; no answer text differs from the approved text; Executive never sees internal text.
 
 ---
@@ -388,6 +393,8 @@ regional client → **FQ-R04**.
 
 Open **Discussion tracker** (open vs answered questions) and **Audit**: every proposal vs IR selection with
 actor, role, action and latency. Optional: switch the source to **Microphone** and read an analyst line aloud.
+Each detected question is logged to `match_log` with mode `live` and deleted after `ATTEMPT_RETENTION_DAYS`
+(Module 4).
 
 | Measure | Target |
 |---|---|

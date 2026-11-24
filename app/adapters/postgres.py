@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import Any
 
 from app.adapters.azure_common import CALL_TIMEOUT_S, SCOPE_POSTGRES, call, credential
-from app.adapters.pg_schema import REFERENCE_TABLES, REHEARSAL_DDL, ddl_statements
+from app.adapters.pg_schema import MATCH_LOG_EVAL_MODE, REFERENCE_TABLES, REHEARSAL_DDL, ddl_statements
 from app.config import Settings
 from app.models import Candidate, KeyPoint, SearchContext
 
@@ -748,14 +748,15 @@ class PostgresStore:
         """Retention purge in one transaction (bounded by PURGE_TIMEOUT_S; idempotent, so safe to retry).
 
         Tables that do not exist yet are skipped, so the purge never runs DDL. Turns are deleted explicitly
-        (the foreign key also cascades) so their count is known."""
+        (the foreign key also cascades) so their count is known. `match_log` evaluation rows are kept."""
 
         def work(conn: Any) -> dict[str, int]:
             exists = conn.execute(
                 "SELECT to_regclass('practice_attempt') IS NOT NULL AS practice_attempt, "
-                "to_regclass('rehearsal_session') IS NOT NULL AS rehearsal_session"
+                "to_regclass('rehearsal_session') IS NOT NULL AS rehearsal_session, "
+                "to_regclass('match_log') IS NOT NULL AS match_log"
             ).fetchone()
-            counts = {"practice_attempt": 0, "rehearsal_session": 0, "rehearsal_turn": 0}
+            counts = {"practice_attempt": 0, "rehearsal_session": 0, "rehearsal_turn": 0, "match_log": 0}
             if exists["practice_attempt"]:
                 cur = conn.execute("DELETE FROM practice_attempt WHERE ts < %s", [cutoff])
                 counts["practice_attempt"] = cur.rowcount
@@ -768,6 +769,12 @@ class PostgresStore:
                 counts["rehearsal_turn"] = cur.rowcount
                 cur = conn.execute("DELETE FROM rehearsal_session WHERE started_at < %s", [cutoff])
                 counts["rehearsal_session"] = cur.rowcount
+            if exists["match_log"]:
+                cur = conn.execute(
+                    "DELETE FROM match_log WHERE ts < %s AND mode IS DISTINCT FROM %s",
+                    [cutoff, MATCH_LOG_EVAL_MODE],
+                )
+                counts["match_log"] = cur.rowcount
             return counts
 
         return self.db.run("purge_before", work, timeout_s=PURGE_TIMEOUT_S)

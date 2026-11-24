@@ -42,7 +42,8 @@ class Settings(BaseSettings):
     voice_token_scope: str = "https://cognitiveservices.azure.com/.default"
     rehearsal_max_session_s: float = 1800.0
     rehearsal_resume_grace_s: float = 60.0
-    # practice_attempt, rehearsal_session and rehearsal_turn rows older than this are purged (app.retention).
+    # practice_attempt, rehearsal_session, rehearsal_turn and non-eval match_log rows older than this are
+    # purged (app.retention).
     attempt_retention_days: int = 90
     # WebSocket guard (app.ws_guard), applied to every app WebSocket: per-frame cap (close 1009), frame and
     # byte rate caps (close 1013), application heartbeat interval (0 = off) and extra allowed Origins
