@@ -578,3 +578,65 @@ def test_topic_context_is_not_used_for_ir_rules(adapters, settings):
     q = "On Medicaid - any comment on rates, and any comment on the merger rumors?"
     res = RetrievalCore(adapters, settings).ask(q)
     assert res.parts[1].deterministic and res.parts[1].rule_id == "RULE-01"
+
+
+# --- #76 revision (Lead R1, Rai 1.3): when the carry must not happen ----------------------------------------
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Congrats on a strong quarter. And what is your appetite for M&A?",
+        "Thanks, and congratulations on the quarter. What is your appetite for M&A?",
+    ],
+)
+def test_a_single_part_question_is_never_given_topic_context_from_its_preamble(adapters, settings, question):
+    adapters.splitter = keep_only(question[question.lower().index("what is") :])
+    retriever, _ = _recording(adapters)
+    res = RetrievalCore(adapters, settings).ask(question, retriever="search")
+    assert len(res.parts) == 1
+    assert retriever.queries == [res.parts[0].text]
+
+
+@pytest.mark.parametrize(
+    "preamble",
+    [
+        "Thanks for the results, two questions:",
+        "Congrats on a strong fourth quarter and the growth in the business. Two questions:",
+        "Great quarter, and thanks for the summary and the cost and value detail. For my part:",
+    ],
+)
+def test_generic_call_words_in_a_pleasantry_are_not_carried(adapters, settings, preamble):
+    parts = ("is acuity stabilizing", "are you seeing more leakage?")
+    adapters.splitter = keep_only(*parts)
+    retriever, _ = _recording(adapters)
+    RetrievalCore(adapters, settings).ask(f"{preamble} {parts[0]}, and {parts[1]}", retriever="search")
+    assert retriever.queries == list(parts)
+
+
+def test_a_generic_word_carried_from_a_pleasantry_does_not_answer_the_results_summary(adapters, settings):
+    q = "Great results. Is acuity stabilizing, and what about headcount?"
+    adapters.splitter = keep_only("Is acuity stabilizing", "what about headcount?")
+    for name in ("search", "pgvector"):
+        res = RetrievalCore(adapters, settings).ask(q, retriever=name)
+        # FQ-022 "Fourth-quarter results summary" is reachable here only via a carried "results".
+        assert ids(res)[1] != "FQ-022"
+
+
+def test_a_generic_topic_word_in_the_part_itself_still_keeps_the_part_text(adapters, settings):
+    parts = ("On Medicaid, is acuity stabilizing", "how is cost tracking?")
+    adapters.splitter = keep_only(*parts)
+    retriever, _ = _recording(adapters)
+    RetrievalCore(adapters, settings).ask(f"{parts[0]}, and {parts[1]}", retriever="search")
+    assert retriever.queries == list(parts)
+
+
+@pytest.mark.parametrize("name", ["search", "pgvector"])
+def test_a_switch_to_a_topic_outside_the_collateral_is_not_answered(adapters, settings, name):
+    q = "On Medicaid, is acuity stabilizing? Separately, are you expanding into Europe?"
+    europe_text = "Separately, are you expanding into Europe?"
+    adapters.splitter = keep_only("On Medicaid, is acuity stabilizing?", europe_text)
+    res = RetrievalCore(adapters, settings).ask(q, retriever=name)
+    europe = res.parts[1]
+    assert europe.text == europe_text  # the displayed part is never rewritten
+    assert not europe.deterministic and europe.abstained and europe.match is None
