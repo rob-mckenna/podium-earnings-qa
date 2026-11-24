@@ -83,6 +83,8 @@
 - **Deviation (additive, flagged):** extra optional variable `pip_index_url` (default empty) so Terraform can set the §8 `PIP_INDEX_URL` app setting; also `WEBSITES_PORT=8000` app setting for the custom startup port. No §9.3 variable or §9.4 output names changed.
 - `voice_model` / `transcribe_model` keep the `<verify ...>` defaults and fail variable validation until real values are set.
 - `semantic_search_sku = "free"` (semantic ranker enabled, no extra cost); `standard` needs approval.
+  **Superseded (2026-11-23, PR #67):** Rob approved `standard` after the free quota ran out; see "AI Search
+  semantic ranker moved to `standard` (PR #67)" below.
 - Foundry and PostgreSQL private endpoints are chained after the account/server child writes to avoid concurrent-write conflicts.
 **Why:** Meets §9 with no resources outside the listed set; keeps secrets out of Terraform and state.
 
@@ -303,6 +305,9 @@ smoke step must run DDL + ingest + seed and an Ask on both retrievers.
   child with its parent among the candidates, child score - parent score < `CHILD_OVER_PARENT_MARGIN` (0.10) ->
   answer the parent. Cold children (parent not a candidate, e.g. lab 4.4) and children asked in their parent's
   context are untouched.
+  **Superseded (2026-11-23, #47, PR #64):** the single `CHILD_OVER_PARENT_MARGIN` is removed; the margin is per
+  retriever (`CHILD_OVER_PARENT_MARGIN_SEARCH` 0.25, `CHILD_OVER_PARENT_MARGIN_PGVECTOR` 0.10); see "Guard 1 margin
+  is per retriever" below.
 - **Guard 2** (approved as settings): `MIN_RETRIEVAL_SCORE` (0 = off) and per-retriever `FAMILY_MARGIN_SEARCH` (0 = off)
   / `FAMILY_MARGIN_PGVECTOR` (0.02, enabled by Rob below). 0.70 threshold and abstain semantics unchanged.
 - **Guard 3** (approved): `match_log.candidates` jsonb entries gain `picked` (the model's choice, before Guard 1).
@@ -627,6 +632,8 @@ picker and guards separate the families there. Follow-ups are in #40.
   `confidence = picker confidence x min(1, swapped score / picked score)` (penalises a swap only by how much weaker
   the swapped block retrieved than the pick, independent of each retriever's score scale). Needs Rob's approval and
   an Azure eval (search and pgvector, x2) before use.
+  **Superseded (2026-11-23, #46, PR #69):** this formula (option B) is dropped; Rob chose option C (guard-swap flag,
+  confidence unchanged); see "Guard-swap flag on Ask parts" below.
 
 ### 2026-11-23: #30 NB1/NB5 - /readyz restricted to Admin/IR; security headers + CSP
 **By:** Backend (approved by Rob McKenna)
@@ -753,6 +760,62 @@ must model the same contract; reject unsupported uploads before they reach the m
 - **Follow-ups:** #53 `match_log` retention; #54 prefer webm/mp4 recording so Firefox doesn't depend on ogg; #56
   upgrade `missing` to `incorrect` on a figure mismatch; #57 `incorrect` with an unrelated quote when no figure
   check applies.
+
+### 2026-11-23: Guard 1 margin is per retriever (#47, E-047, PR #64)
+**By:** Backend (approved by Rob McKenna) · **Merged:** PR #64, `b64901d`
+
+- **Root cause:** Guard 1 compared an absolute 0.10 child-over-parent gap on both retrievers, but the scores are
+  on different scales. Search scores are the semantic reranker score ÷ 4, so 0.10 is only 0.4 of one documented
+  relevance band (https://learn.microsoft.com/azure/search/semantic-search-overview#how-results-are-scored).
+  E-047 on search: FQ-019-P1 0.8086 vs FQ-019 0.5955 (gap 0.213, under one band), picker 0.98 -> no swap ->
+  confident wrong. The pgvector child-to-parent gaps observed for the same items were all within 0.10
+  (0.016–0.031).
+- **Change:** `CHILD_OVER_PARENT_MARGIN` is removed and replaced by `CHILD_OVER_PARENT_MARGIN_SEARCH` (0.25 = one
+  reranker band) and `CHILD_OVER_PARENT_MARGIN_PGVECTOR` (0.10, unchanged), the same pattern as Guard 2's family
+  margins. Not in SQUAD_BOOTSTRAP §8 or Terraform. The threshold, confidence, abstain semantics and API are
+  unchanged; the guard can only swap a child to its own parent, never to another family.
+- **Replay on the #45 Azure logs (8 runs + eval5):** search changes only E-047 (-> FQ-019, correct) and E-116
+  part 2 (FQ-003-P1 -> FQ-003, listed acceptable). Cold children (lab 4.4, E-095) and context follow-ups are
+  untouched. pgvector is unchanged.
+- **Azure eval:** 0 confident wrong answers on either retriever; E-047 now answers FQ-019.
+
+### 2026-11-23: AI Search semantic ranker moved to `standard` (PR #67)
+**By:** Infra (approved by Rob McKenna) · **Merged:** PR #67, `80e08db`
+
+- `semantic_search_sku` changed from `free` to `standard` in `infra/search.tf` after the free plan's monthly
+  allowance ran out during the #64 eval (search-mode queries returned a billing error). Rob approved the change.
+- Terraform plan was an in-place update only (0 add, 1 change, 0 destroy). `search_sku` stays `basic`; public
+  network access and local auth stay disabled; §9 variable and output names are unchanged.
+
+### 2026-11-23: Guard-swap flag on Ask parts (#46, option C, PR #69)
+**By:** Backend (option C chosen by Rob McKenna) · **Merged:** PR #69, `bd220cf`
+
+- Each `AskResult` part gains `guard_swapped` (bool) and `picked_block_id` (string or null), placed beside
+  `alternatives`. They are `true` plus the model's pick only when the part answered and a retrieval guard
+  (child to parent, topic tiebreak) changed the block. Otherwise they are `false` / `null`, which always covers
+  abstains and IR-rule redirects. Only the ID is returned, never that block's text.
+- The Ask UI shows "Swapped by guard · picked <id>".
+- `confidence` is unchanged (the picker's). Option B (`conf * min(1, swapped/picked)`) is **dropped**, not
+  deferred (Rob McKenna): in the post-#64 replay it prevented no confident-wrong answers and left the newly
+  allowed swaps only 0.02–0.04 above 0.70. #46 closes with this PR.
+- Role rule (Lead review B1): `/api/practice/ask` sends the real values only to IR or Admin; Executives get the
+  keys forced to `false` / `null` (same shape for every role). Rehearsal `doc_search` never forwards them.
+- **M6 requirement:** the IR console must show the same "Swapped by guard" label, and the Executive Live view
+  must never pass these fields on.
+- The contract text is the `AskResult` block in SQUAD_BOOTSTRAP.md section 7 (the brief said section 6, but that
+  section has no AskResult). `match_log` already records `picked`/`final`, so there is no schema change.
+
+### 2026-11-23: #46 / #47 close-out — follow-ups and M6 prerequisites (decided by Rob McKenna)
+**By:** Rob McKenna (recorded by Scribe)
+- **Shipped:** #47 per-retriever Guard 1 margin (PR #64); semantic ranker on `standard` (PR #67); #46 option C
+  guard-swap flag (PR #69). Option B dropped.
+- **Follow-ups:** #65 Live must skip non-analyst lines (operator line matched at 0.99 on search); #66 Jamie Rivera
+  Q6 part 2 abstains on both retrievers (expected FQ-019); #68 E-018 intermittent confident wrong answer on search
+  (parent not in candidate set); #71 the "Swapped by guard" explanation is hover-only, unreadable on iPad; #72
+  Playwright re-check of the "Swapped by guard" label.
+- **M6 prerequisites filed:** #59 retention for live tables; #60 harden live WebSockets; #61 server-side role
+  filtering of live events; #62 measure live latency (p95 <= 2.5 s); #63 fix `realtime_transcribe_model` labels and
+  verify capacity 1 for a continuous live stream.
 
 ## Open Questions
 
