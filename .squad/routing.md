@@ -7,7 +7,8 @@ How to decide who handles what.
 | Work Type | Route To | Examples |
 |-----------|----------|----------|
 | Architecture, contracts (§6/§7), milestone planning, issue triage, PR review gate | Lead | API shape changes, decisions.md open questions, M8 README |
-| FastAPI app, adapters, ingestion, retrieval core, grading, voice/realtime + audio proxy, live pipeline | Backend | `app/**` (not `static/`, not `eval/`), `requirements*.txt`, `Dockerfile`, `scripts/run-local.sh`; M0, M1, M3–M6 |
+| FastAPI app, adapters, ingestion, grading, voice/realtime + audio proxy, live pipeline | Backend | `app/**` (not `static/`, not `eval/`, not `retrieval/`), `requirements*.txt`, `Dockerfile`, `scripts/run-local.sh`; M0, M1, M3–M6 |
+| Retrieval core: splitter, topic carry, candidate retrieval, picker prompts and guards, confidence/support flags | Retrieval | `app/retrieval/**`; retrieval revisions when the author is locked out |
 | Vanilla JS/HTML/CSS UI, viewer overlay, AudioWorklet, IR console, exec iPad view, eval dashboard | Frontend | `app/static/**`; UI of M1, M3–M8 |
 | Terraform, plan/apply under guardrail 12, app packaging/deploy, preflight | Infra | `infra/**`, `scripts/package-app.sh`, `scripts/preflight.sh`; M2 |
 | Tests, evaluation harness, latency and labelled-data analysis | Tester | `tests/**`, `app/eval/**`, `scripts/run-eval.sh`; M7 |
