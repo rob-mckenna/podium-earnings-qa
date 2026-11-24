@@ -362,6 +362,7 @@ def test_ask_result_shape_matches_the_api_contract(adapters, settings):
     assert set(payload) == {"question", "retriever", "abstained", "parts"}
     assert set(payload["parts"][0]) == {
         "text", "deterministic", "rule_id", "abstained", "match", "alternatives", "timings",
+        "guard_swapped", "picked_block_id",
     }  # fmt: skip
     assert set(payload["parts"][0]["match"]) == {
         "block_id", "kind", "topic", "speaker", "question", "approved_answer", "if_pressed",
