@@ -192,6 +192,22 @@ class LiveSession:
             if fn in self._subscribers:
                 self._subscribers.remove(fn)
 
+    def attach(
+        self, fn: Subscriber, stream: str, viewers: list[dict[str, Any]] | None = None
+    ) -> list[dict[str, Any]]:
+        """Subscribe and take the connect snapshot under one lock, so no event falls between the two: every
+        frame `fn` gets afterwards has a `seq` above the snapshot's."""
+        with self._lock:
+            self._subscribers.append(fn)
+            return self.snapshot(stream, viewers)
+
+    def viewers_changed(self, viewers: list[dict[str, Any]]) -> None:
+        """Broadcast (and store) one merged `viewers.updated`; the transport does the merging (§7)."""
+        with self._lock:
+            if self.status == "ended":
+                return
+            self._emit("viewers.updated", {"viewers": copy.deepcopy(viewers)})
+
     def start(self) -> None:
         with self._lock:
             if self.status != "created":
@@ -344,6 +360,9 @@ class LiveSession:
         result_parts, retriever = self._ask(text, context)
         elapsed_s = time.perf_counter() - started
         with self._lock:
+            if self.status == "ended":
+                # The session ended while retrieval ran: nothing more is published (#85, S3).
+                return []
             question["parts"] = [
                 {
                     "part": i,
@@ -841,6 +860,11 @@ class LiveSession:
                 if q["parts"]
             ]
         }
+
+    def tracker(self) -> dict[str, Any]:
+        """`GET /tracker`: the `tracker.updated` data now."""
+        with self._lock:
+            return self._tracker()
 
     def _emit_tracker(self) -> None:
         self._emit("tracker.updated", self._tracker())

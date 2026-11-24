@@ -3,6 +3,8 @@
 * `admit(ws, roles)`: before accept, checks the Origin header and the Easy Auth (or mock) principal and its
   role, server side. Any failure is accepted then closed `1008 session_unavailable`, the same generic reason a
   route uses for an unknown, busy or foreign session, so the browser sees the code and learns nothing more.
+* `refuse(ws, key)`: a route's socket-cap refusal (`1013 rate_limited`, before the socket is registered); the
+  key is then held off like a guard close (#75 Lead Q4).
 * `hold_off(ws, key, busy=...)`: before the route claims a session, refuses a reconnect with a retryable
   `1013 rate_limited` if this key's last socket was closed by the guard less than `RECONNECT_MIN_S` ago, or
   (when the route still sees the session as busy) that guard-closed socket has not released its claim yet.
@@ -137,13 +139,43 @@ def _rate_states(ws: Any) -> dict[RateKey, _RateState]:
     return states
 
 
+def _refusals(ws: Any) -> dict[RateKey, float]:
+    refused = getattr(ws.app.state, "ws_refused", None)
+    if refused is None:
+        refused = {}
+        ws.app.state.ws_refused = refused
+    return refused
+
+
+def mark_refused(ws: Any, key: RateKey) -> None:
+    """Hold `key` off for `RECONNECT_MIN_S`, as after a guard close: for a route's own 1013 closes."""
+    refused = _refusals(ws)
+    now = _monotonic()
+    for k in [k for k, at in refused.items() if now - at >= RECONNECT_MIN_S]:
+        del refused[k]
+    refused[key] = now
+
+
+async def refuse(ws: WebSocket, key: RateKey) -> None:
+    """Refuse a socket over a route's cap (`1013 rate_limited`) and hold its key off for `RECONNECT_MIN_S`."""
+    mark_refused(ws, key)
+    _log.info("websocket refused (cap)")
+    await reject(ws, CLOSE_TRY_AGAIN, REASON_RATE)
+
+
 async def hold_off(ws: WebSocket, key: RateKey, *, busy: bool = False) -> bool:
-    """Refuse (`1013 rate_limited`, retryable) a reconnect that comes too soon after a guard close on `key`.
+    """Refuse (`1013 rate_limited`, retryable) a reconnect that comes too soon after a guard close or a cap
+    refusal (`refuse`) on `key`.
 
     `busy`: the route still sees the session as connected. If the socket holding it was closed by the guard,
     it is only tearing down, so the owner is told to retry rather than refused as busy (1008, terminal).
     Call after the owner check and before claiming the session; returns True if the socket was refused.
     """
+    refused_at = _refusals(ws).get(key)
+    if refused_at is not None and _monotonic() - refused_at < RECONNECT_MIN_S:
+        _log.info("websocket reconnect held off")
+        await reject(ws, CLOSE_TRY_AGAIN, REASON_RATE)
+        return True
     state = _rate_states(ws).get(key)
     if state is None or state.closed_at is None:
         return False

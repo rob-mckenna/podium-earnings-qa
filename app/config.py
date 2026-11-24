@@ -59,6 +59,15 @@ class Settings(BaseSettings):
     live_question_end_silence_ms: int = 700
     live_partial_min_interval_ms: int = 250
     live_max_session_s: int = 7200
+    # Live transport (M6 S3, app.live.api): `/ws/live/{id}` socket caps per session (both streams; the last
+    # LIVE_IR_RESERVED_VIEWERS slots are kept for role=ir) and per user, the viewers.updated merge window, and
+    # the per-endpoint inbound caps passed to the WebSocket guard (they can only lower the WS_* values).
+    live_max_viewers: int = 10
+    live_ir_reserved_viewers: int = 2
+    live_max_sockets_per_user: int = 3
+    live_viewers_coalesce_ms: int = 1000
+    live_ws_max_frame_bytes: int = 4096
+    live_ws_max_frames_per_s: float = 10.0
     speech_diarization_enabled: bool = False
     speech_resource_id: str = ""
 
@@ -148,6 +157,18 @@ class Settings(BaseSettings):
                 raise ValueError(f"{name.upper()} must be > 0")
         if self.live_partial_min_interval_ms < 0:
             raise ValueError("LIVE_PARTIAL_MIN_INTERVAL_MS must be >= 0")
+        for name in (
+            "live_max_viewers",
+            "live_max_sockets_per_user",
+            "live_ws_max_frame_bytes",
+            "live_ws_max_frames_per_s",
+        ):
+            if getattr(self, name) <= 0:
+                raise ValueError(f"{name.upper()} must be > 0")
+        if not 0 <= self.live_ir_reserved_viewers < self.live_max_viewers:
+            raise ValueError("LIVE_IR_RESERVED_VIEWERS must be >= 0 and below LIVE_MAX_VIEWERS")
+        if self.live_viewers_coalesce_ms < 0:
+            raise ValueError("LIVE_VIEWERS_COALESCE_MS must be >= 0")
         return self
 
     @property
