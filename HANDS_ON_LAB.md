@@ -376,24 +376,34 @@ from the approved block, feedback cites pages.
 ## Module 7 — Live call assist (15 min)
 
 Setup: **IR console** (`live-ir.html`) on the laptop as ir-demo; **Executive view** (`live-exec.html`) on the
-iPad as exec-demo. IR creates a session: **Script → SIM-A**, gate **IR**, speed ×1; the iPad joins the session code.
+iPad as exec-demo. IR creates a session: **Script → SIM-A**, gate **IR**, speed ×1; the iPad opens the session
+link. The console lists who is viewing. Reminder cards appear on the IR console; the iPad shows a card only after IR
+taps **Show to executive**.
+Optional: create a second session with gate **Executive**. When a proposal is ready the iPad keeps the previous
+answer and shows only a small banner with the question number and part ("Question 2 · Part 1 · Podium proposal
+ready") and **Confirm**, never the analyst's words; the approved text appears only after the tap. Clearing or
+taking offline another part leaves the iPad as it is; only the part on display clears it. IR can still act on
+any question that is open, not only the
+latest one. Reload either page mid-call: it redraws the display, the open candidates and the reminder cards.
 
 | Moment in SIM-A | Expected |
 |---|---|
 | Operator intro, then Avery Chen asks about the EPS range | Transcript streams; at question end candidates appear (≤ 2.5 s); **FQ-001** proposed. Click **Confirm** → iPad shows FQ-001 within ~300 ms |
 | "What gets you to the top end versus the bottom end?" then "how much of that lands in the first half?" | Follow-up → **FQ-001-P1**; nested follow-up → **FQ-001-P2** |
 | Taylor Brooks' two-part medical cost question, then crosstalk | Two parts: **FQ-003** and **FQ-003-P1**; the "Sorry - go ahead" crosstalk is not treated as a question; reminder **Medical cost ratio** |
-| Riley Park: selling season + 340B contract pharmacy | **FQ-007** and **FQ-025-P1**; reminder card **340B** on both screens |
+| Riley Park: selling season + 340B contract pharmacy | **FQ-007** and **FQ-025-P1**; reminder card **340B** on the console; tap **Show to executive** and it appears on the iPad |
 | Jamie Rivera on a noisy line: Medicaid | **FQ-019-P1** and **FQ-019**; reminder **Medicaid** |
 | Casey Novak: stars, then MA margin target | **FQ-004**, then **FQ-005-P1**. **Override drill:** pick **FQ-005** instead and click **Override** — the iPad switches |
 
 Run **SIM-B**: press-report question → **FQ-R01** (deterministic, rule fires mid-sentence); GLP-1 interruption →
-**FQ-009-P1** + reminder **GLP-1**; Europe → **Abstain**, click **Take offline** (iPad shows "Take offline");
+**FQ-009-P1** + reminder **GLP-1**; Europe → **Abstain**, click **Take offline** (the iPad clears quietly; it
+never shows "offline" text);
 regional client → **FQ-R04**.
 
 Open **Discussion tracker** (open vs answered questions) and **Audit**: every proposal vs IR selection with
-actor, role, action and latency. Optional: switch the source to **Microphone** and read an analyst line aloud.
-Each detected question is logged to `match_log` with mode `live` and deleted after `ATTEMPT_RETENTION_DAYS`
+actor, role, action and latency. Optional: switch the source to **Microphone** and read an analyst line aloud;
+the transcript arrives after each pause (the app commits the audio itself; there is no server VAD). Each
+detected question is logged to `match_log` with mode `live` and deleted after `ATTEMPT_RETENTION_DAYS`
 (Module 4).
 
 | Measure | Target |

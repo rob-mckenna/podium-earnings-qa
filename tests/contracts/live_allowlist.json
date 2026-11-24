@@ -1,0 +1,151 @@
+{
+  "$comment": "M6 S0 frozen per-stream allow-list (SQUAD_BOOTSTRAP.md §7). The server filters at fan-out; a role=exec socket always gets the exec stream, whatever roles the principal holds.",
+  "roles": {
+    "Executive": "exec",
+    "IR": "ir",
+    "Admin": "ir"
+  },
+  "event_types": {
+    "heartbeat": {
+      "ir": "always",
+      "exec": "always"
+    },
+    "session.state": {
+      "ir": "always",
+      "exec": "always"
+    },
+    "transcript.partial": {
+      "ir": "always",
+      "exec": "never"
+    },
+    "transcript.final": {
+      "ir": "always",
+      "exec": "never"
+    },
+    "turn.updated": {
+      "ir": "always",
+      "exec": "never"
+    },
+    "question.detected": {
+      "ir": "always",
+      "exec": "never"
+    },
+    "candidates.updated": {
+      "ir": "always",
+      "exec": "never"
+    },
+    "selection.made": {
+      "ir": "always",
+      "exec": "never"
+    },
+    "exec.display": {
+      "ir": "always",
+      "exec": "always"
+    },
+    "reminder.triggered": {
+      "ir": "always",
+      "exec": "after_ir_show"
+    },
+    "reminder.shown": {
+      "ir": "always",
+      "exec": "never"
+    },
+    "tracker.updated": {
+      "ir": "always",
+      "exec": "never"
+    },
+    "latency.sample": {
+      "ir": "always",
+      "exec": "never"
+    },
+    "viewers.updated": {
+      "ir": "always",
+      "exec": "never"
+    }
+  },
+  "connections": {
+    "$comment": "Socket caps per session (Rob, #75 B2; SQUAD_BOOTSTRAP.md §7/§8). Values are §8 setting names. Q3/Q4: Rob, #75 comment 7134594801.",
+    "counted_streams": [
+      "ir",
+      "exec"
+    ],
+    "viewer_cap": "LIVE_MAX_VIEWERS",
+    "reserved_for_ir": "LIVE_IR_RESERVED_VIEWERS",
+    "per_user": "LIVE_MAX_SOCKETS_PER_USER",
+    "cap_close": {
+      "code": 1013,
+      "reason": "rate_limited"
+    },
+    "audio": {
+      "max_per_session": 1,
+      "roles": [
+        "Admin",
+        "IR"
+      ],
+      "counts_towards_caps": false,
+      "second_socket_close": {
+        "code": 1008,
+        "reason": "session_unavailable"
+      },
+      "same_user_resume_close": {
+        "code": 1013,
+        "reason": "rate_limited",
+        "only_for": "same_user_after_guard_close"
+      }
+    },
+    "cap_refusal_retry": "client_backoff",
+    "reconnect_hold_off": {
+      "constant": "RECONNECT_MIN_S",
+      "seconds": 1,
+      "after": [
+        "guard_close",
+        "cap_refusal"
+      ],
+      "key": [
+        "endpoint",
+        "session_id",
+        "user_oid"
+      ]
+    }
+  },
+  "exec_projection": {
+    "$comment": "SQUAD_BOOTSTRAP.md §7 'Executive projection' and 'The iPad view'. events: every Executive frame is the projection of one stored ir event. ipad: how the Executive view folds those frames (Rob, #75 Lead Q1 and Q2).",
+    "events": {
+      "session.state": {
+        "exec_type": "session.state",
+        "display_status": {
+          "offline": "cleared"
+        }
+      },
+      "exec.display": {
+        "exec_type": "exec.display"
+      },
+      "reminder.shown": {
+        "exec_type": "reminder.triggered",
+        "data_from": "reminder.triggered",
+        "keys": "exec_data"
+      }
+    },
+    "ipad": {
+      "answer_from": "exec.display",
+      "keeps_answer_on_display_status": [
+        "showing",
+        "awaiting_confirm"
+      ],
+      "clears_answer_on_display_status": [
+        "none",
+        "cleared"
+      ],
+      "clears_answer_on_session_status": [
+        "ended"
+      ],
+      "banner_on_display_status": "awaiting_confirm",
+      "banner": "Question {n} · Part {m} · Podium proposal ready",
+      "banner_fields": [
+        "question_id",
+        "part"
+      ],
+      "clear_offline_changes_answer": "only_part_on_display"
+    }
+  }
+}

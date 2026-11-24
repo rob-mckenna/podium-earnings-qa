@@ -1,0 +1,9 @@
+{
+  "$comment": "M6 S0 WebSocket close codes and reasons, shared with app/ws_guard.py (S1). Reasons are generic and identical across causes (SQUAD_BOOTSTRAP.md §7).",
+  "codes": {
+    "1000": "session_ended",
+    "1008": "session_unavailable",
+    "1009": "too_big",
+    "1013": "rate_limited"
+  }
+}

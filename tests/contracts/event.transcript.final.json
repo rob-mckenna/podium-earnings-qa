@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "event.transcript.final.json",
+  "title": "Closed transcript segment; IR/Admin only",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "transcript.final"
+    },
+    "data": {
+      "$ref": "#/$defs/data"
+    }
+  },
+  "$defs": {
+    "data": {
+      "type": "object",
+      "required": [
+        "markers",
+        "segment_id",
+        "speaker_id",
+        "speaker_role",
+        "t_end",
+        "t_start",
+        "text"
+      ],
+      "properties": {
+        "segment_id": {
+          "$ref": "common.json#/$defs/segment_id"
+        },
+        "speaker_role": {
+          "$ref": "common.json#/$defs/speaker_role"
+        },
+        "speaker_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "t_start": {
+          "type": "number",
+          "minimum": 0
+        },
+        "t_end": {
+          "type": "number",
+          "minimum": 0
+        },
+        "markers": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "crosstalk",
+              "noise"
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

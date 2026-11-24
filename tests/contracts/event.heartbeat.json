@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "event.heartbeat.json",
+  "title": "Liveness frame from the shared WebSocket guard (S1) every WS_HEARTBEAT_S on both streams. Repeats the stream's current seq (no increment) and is never stored",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "heartbeat"
+    },
+    "data": {
+      "$ref": "#/$defs/data"
+    }
+  },
+  "$defs": {
+    "data": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "select.response.json",
+  "title": "200 response to /select (same shape for every role)",
+  "type": "object",
+  "required": [
+    "display_id"
+  ],
+  "properties": {
+    "display_id": {
+      "anyOf": [
+        {
+          "$ref": "common.json#/$defs/display_id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "additionalProperties": false
+}

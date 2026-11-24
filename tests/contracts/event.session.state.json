@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "event.session.state.json",
+  "title": "Session status and current display; first frame on every connect (snapshot). The exec stream uses exec_data (no `offline`)",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "session.state"
+    },
+    "data": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/data"
+        },
+        {
+          "$ref": "#/$defs/exec_data"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "data": {
+      "type": "object",
+      "required": [
+        "display",
+        "gate",
+        "input",
+        "script_id",
+        "source",
+        "speed",
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "created",
+            "running",
+            "stopped",
+            "ended"
+          ]
+        },
+        "source": {
+          "enum": [
+            "script",
+            "microphone"
+          ]
+        },
+        "script_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "speed": {
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "gate": {
+          "enum": [
+            "ir",
+            "exec"
+          ]
+        },
+        "input": {
+          "enum": [
+            "ok",
+            "reconnecting",
+            "unavailable"
+          ]
+        },
+        "display": {
+          "$ref": "common.json#/$defs/display"
+        }
+      },
+      "additionalProperties": false
+    },
+    "exec_data": {
+      "type": "object",
+      "required": [
+        "display",
+        "gate",
+        "input",
+        "script_id",
+        "source",
+        "speed",
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "created",
+            "running",
+            "stopped",
+            "ended"
+          ]
+        },
+        "source": {
+          "enum": [
+            "script",
+            "microphone"
+          ]
+        },
+        "script_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "speed": {
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "gate": {
+          "enum": [
+            "ir",
+            "exec"
+          ]
+        },
+        "input": {
+          "enum": [
+            "ok",
+            "reconnecting",
+            "unavailable"
+          ]
+        },
+        "display": {
+          "$ref": "common.json#/$defs/exec_display"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

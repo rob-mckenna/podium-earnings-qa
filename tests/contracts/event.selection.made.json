@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "event.selection.made.json",
+  "title": "A /select action (also written to selection_audit); IR/Admin only",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "selection.made"
+    },
+    "data": {
+      "$ref": "#/$defs/data"
+    }
+  },
+  "$defs": {
+    "data": {
+      "type": "object",
+      "required": [
+        "action",
+        "actor_name",
+        "actor_role",
+        "display_id",
+        "latency_ms",
+        "part",
+        "proposed_block_id",
+        "proposed_confidence",
+        "question_id",
+        "selected_block_id",
+        "source"
+      ],
+      "properties": {
+        "question_id": {
+          "$ref": "common.json#/$defs/question_id"
+        },
+        "part": {
+          "$ref": "common.json#/$defs/part"
+        },
+        "action": {
+          "$ref": "common.json#/$defs/action"
+        },
+        "proposed_block_id": {
+          "anyOf": [
+            {
+              "$ref": "common.json#/$defs/block_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "proposed_confidence": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "selected_block_id": {
+          "anyOf": [
+            {
+              "$ref": "common.json#/$defs/block_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "enum": [
+            "podium",
+            "ir"
+          ]
+        },
+        "actor_role": {
+          "$ref": "common.json#/$defs/role"
+        },
+        "actor_name": {
+          "type": "string"
+        },
+        "display_id": {
+          "anyOf": [
+            {
+              "$ref": "common.json#/$defs/display_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "latency_ms": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
