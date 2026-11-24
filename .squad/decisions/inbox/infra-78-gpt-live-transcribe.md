@@ -1,4 +1,4 @@
-### 2026-11-24: #78 gpt-live-transcribe comparison deployment (plan only)
+### 2026-11-24: #78 gpt-live-transcribe comparison deployment (applied)
 
 **By:** Infra (requested by Rob McKenna)
 
@@ -21,3 +21,11 @@
 `app_settings` (+`REALTIME_TRANSCRIBE_DEPLOYMENT_ALT`). The saved plan used `-refresh=false` because PostgreSQL was
 Stopped (nightly governance) and refreshing its Entra admin fails. A refreshed plan run just before computed the same
 diff. Before apply: start PostgreSQL and re-plan with refresh.
+
+#### Applied (Rob approved a80=replan_apply and docs80, 2026-11-24)
+- PostgreSQL was started and the plan was re-run with refresh: `1 to add, 1 to change, 0 to destroy`. The only web app
+  diff was `app_settings` +`REALTIME_TRANSCRIBE_DEPLOYMENT_ALT`, and the command line was unchanged.
+- `Apply complete! Resources: 1 added, 1 changed, 0 destroyed.` The deployment `gpt-live-transcribe` is Succeeded and
+  the app setting is present. The site restarted (startup probe passed); `/healthz` returns 401 through Easy Auth.
+- The state was copied back to the main checkout (the earlier state is kept as `terraform.tfstate.pre-m78.backup`).
+  PostgreSQL was left running for the #76 eval.
