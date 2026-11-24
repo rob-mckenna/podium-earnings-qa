@@ -1,6 +1,7 @@
 """Retrieval guards: child-over-parent (1), optional score/margin abstains (2), pick logging (3)."""
 
 import copy
+import json
 
 import pytest
 
@@ -203,3 +204,50 @@ def test_match_log_exposes_each_swap_as_ids_and_numbers(adapters):
     assert record["result_block_id"] == "FQ-001"  # confidence after a swap is still the picker's
     allowed = {"block_id", "score", "picked", "final", "picker_confidence"}
     assert all(set(c) <= allowed for c in record["candidates"])
+
+
+# --- #46 option C: flag answers a guard swapped ---------------------------------------------------------
+
+
+def swap_fields(part):
+    return part.to_dict()["guard_swapped"], part.to_dict()["picked_block_id"]
+
+
+def test_answer_without_a_swap_is_not_flagged(adapters):
+    part = ask(adapters, [("FQ-001", 0.80), ("FQ-002", 0.40)], "FQ-001")
+    assert part.match["block_id"] == "FQ-001"
+    assert swap_fields(part) == (False, None)
+
+
+def test_child_to_parent_swap_is_flagged_with_the_picked_id_only(adapters):
+    part = ask(adapters, [("FQ-001-P1", 0.70), ("FQ-001", 0.65)], "FQ-001-P1", conf=0.95)
+    assert part.match["block_id"] == "FQ-001"
+    assert swap_fields(part) == (True, "FQ-001-P1")
+    assert part.match["confidence"] == 0.95  # unchanged: option C labels, it does not rescale
+    child_text = adapters.store.get_block("FQ-001-P1")["answer_bullets"][0]
+    assert child_text not in json.dumps(part.to_dict())
+
+
+def test_topic_tiebreak_swap_to_another_family_is_flagged(adapters):
+    part = ask(adapters, [("FQ-001", 0.686), ("FQ-013", 0.572)], "FQ-001", conf=0.98, question=BUYBACK_Q)
+    assert part.match["block_id"] == "FQ-013"
+    assert swap_fields(part) == (True, "FQ-001")
+
+
+@pytest.mark.parametrize(
+    ("pairs", "pick", "conf", "kw"),
+    [
+        ([("FQ-001-P1", 0.70), ("FQ-001", 0.65)], "FQ-001-P1", 0.5, {}),  # swapped, then below threshold
+        ([("FQ-001", 0.60), ("FQ-002", 0.595)], "FQ-001", 0.9, {"family_margin_search": 0.05}),
+        ([("FQ-001", 0.60)], None, 0.0, {}),
+    ],
+)
+def test_abstains_are_never_flagged(adapters, pairs, pick, conf, kw):
+    part = ask(adapters, pairs, pick, conf=conf, **kw)
+    assert part.abstained and swap_fields(part) == (False, None)
+
+
+def test_rule_redirect_is_not_flagged(adapters):
+    adapters.picker = FixedPicker("FQ-001", 0.9)
+    part = RetrievalCore(adapters, make_settings()).ask("Any comment on the acquisition rumors?").parts[0]
+    assert part.deterministic and swap_fields(part) == (False, None)

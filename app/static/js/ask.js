@@ -112,6 +112,16 @@ function renderPageView(section, block) {
   view.append(frame);
 }
 
+// #46: the confidence shown is the picker's score for its original pick; only the picked ID is ever shown.
+// The server sends the flag to IR and Admin only.
+function guardSwapBadge(pickedId) {
+  const picked = pickedId ? `the picked block ${pickedId}` : "the picked block";
+  return el("span", {
+    className: "badge guard",
+    title: `A retrieval guard replaced ${picked} with this approved answer; confidence is the picker's score for the original pick.`,
+  }, pickedId ? `Swapped by guard · picked ${pickedId}` : "Swapped by guard");
+}
+
 // All answer text below is the approved text exactly as returned by the API (textContent only).
 function renderAnswer(section, block, { confidence = null, score = null, isBest = true } = {}) {
   const box = section.answer;
@@ -122,8 +132,10 @@ function renderAnswer(section, block, { confidence = null, score = null, isBest 
   if (section.part.deterministic) {
     box.append(el("span", { className: "badge" }, `Deterministic · ${section.part.rule_id}`));
   }
-  if (confidence !== null) box.append(el("span", { className: "badge" }, `Confidence ${pct(confidence)}`));
-  else if (score !== null) box.append(el("span", { className: "badge warn" }, `Alternative · score ${score.toFixed(2)}`));
+  if (confidence !== null) {
+    box.append(el("span", { className: "badge" }, `Confidence ${pct(confidence)}`));
+    if (section.part.guard_swapped === true) box.append(guardSwapBadge(section.part.picked_block_id));
+  } else if (score !== null) box.append(el("span", { className: "badge warn" }, `Alternative · score ${score.toFixed(2)}`));
   else box.append(el("span", { className: "badge warn" }, "Related block"));
   if (block.speaker) box.append(el("p", { className: "meta" }, block.speaker));
   if (block.question) box.append(el("p", { className: "meta" }, block.question));

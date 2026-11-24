@@ -211,3 +211,66 @@ def test_ask_still_answers_when_the_match_log_write_fails(ingested, ingested_set
         "/api/practice/ask", json={"question": EPS_Q}
     )
     assert r.status_code == 200 and r.json()["parts"][0]["match"]["block_id"] == "FQ-001"
+
+
+# --- #46 B1: the guard-swap flag is for IR and Admin only (Executives get the defaults) -------------------
+
+
+def _swap_client(ingested, settings, role=None, headers=None):
+    import dataclasses
+
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+    from app.models import Candidate
+    from tests.test_retrieval_core import FixedPicker, FixedRetriever
+
+    hits = [Candidate("FQ-001-P1", 0.70, "t", "variant"), Candidate("FQ-001", 0.65, "t", "variant")]
+    adapters = dataclasses.replace(
+        ingested[0], retrievers={"search": FixedRetriever(hits)}, picker=FixedPicker("FQ-001-P1", 0.95)
+    )
+    app = create_app(settings)
+    app.state.adapters = adapters
+    return TestClient(app, headers=headers or {"X-Mock-Role": role})
+
+
+def _swap_fields(r):
+    assert r.status_code == 200
+    part = r.json()["parts"][0]
+    assert part["match"]["block_id"] == "FQ-001" and part["abstained"] is False
+    return part["guard_swapped"], part["picked_block_id"]
+
+
+@pytest.mark.parametrize(
+    ("role", "expected"),
+    [("Executive", (False, None)), ("IR", (True, "FQ-001-P1")), ("Admin", (True, "FQ-001-P1"))],
+)
+def test_guard_swap_flag_is_shown_to_ir_and_admin_and_defaulted_for_executives(
+    ingested, ingested_settings, role, expected
+):
+    r = _swap_client(ingested, ingested_settings, role).post(
+        "/api/practice/ask", json={"question": "a question"}
+    )
+    assert _swap_fields(r) == expected
+
+
+def test_guard_swap_flag_follows_any_ir_or_admin_role_on_an_easy_auth_principal(ingested):
+    from tests.conftest import make_settings
+    from tests.test_auth import principal_header
+
+    settings = make_settings(auth_mode="easyauth")
+    exec_only = {"X-MS-CLIENT-PRINCIPAL": principal_header(roles=("Executive",))}
+    exec_and_ir = {"X-MS-CLIENT-PRINCIPAL": principal_header(roles=("Executive", "IR"))}
+    q = {"question": "a question"}
+    assert _swap_fields(
+        _swap_client(ingested, settings, headers=exec_only).post("/api/practice/ask", json=q)
+    ) == (
+        False,
+        None,
+    )
+    assert _swap_fields(
+        _swap_client(ingested, settings, headers=exec_and_ir).post("/api/practice/ask", json=q)
+    ) == (
+        True,
+        "FQ-001-P1",
+    )
