@@ -9,6 +9,7 @@ from app.models import Candidate, PickResult, SearchContext, SubQuestion
 from app.retrieval.core import RetrievalCore, UnknownRetrieverError
 from app.retrieval.rules import match_rule, parse_rules
 from app.retrieval.schemas import parse_pick, parse_split, valid_spans
+from app.retrieval.topic import load_synonym_terms
 from tests.conftest import DATA_DIR, make_settings
 
 EPS_Q = "What is your adjusted EPS guidance for fiscal 2027 and what are the key assumptions?"
@@ -27,7 +28,7 @@ class FixedPicker:
         self.result = PickResult(block_id, confidence, "fixed")
         self.seen: list[list[Candidate]] = []
 
-    def pick(self, question, candidates):
+    def pick(self, question, candidates, *, context=None):
         self.seen.append(list(candidates))
         return self.result
 
@@ -362,7 +363,7 @@ def test_ask_result_shape_matches_the_api_contract(adapters, settings):
     assert set(payload) == {"question", "retriever", "abstained", "parts"}
     assert set(payload["parts"][0]) == {
         "text", "deterministic", "rule_id", "abstained", "match", "alternatives", "timings",
-        "guard_swapped", "picked_block_id",
+        "guard_swapped", "picked_block_id", "low_retrieval_support",
     }  # fmt: skip
     assert set(payload["parts"][0]["match"]) == {
         "block_id", "kind", "topic", "speaker", "question", "approved_answer", "if_pressed",
@@ -503,3 +504,208 @@ def test_family_key_is_one_rule_shared_by_core_and_search_mapping(block_id, fami
     )
     assert mapped["parent_id"] == parent_block_id(block_id)
     assert (parent_block_id(block_id) or block_id) == family
+
+
+# --- #66: a split part that names no topic of its own carries the topic named earlier in the question -----
+
+JAMIE_Q6 = (
+    "[line noise] Hey, good morning everyone. On Medicaid - how much of the book has received new rates "
+    "for next year, and is acuity stabilizing?"
+)
+
+
+class RecordingRetriever:
+    def __init__(self, inner):
+        self.inner, self.queries = inner, []
+
+    def search(self, query, k, context=None, query_vector=None):
+        self.queries.append(query)
+        return self.inner.search(query, k, context, query_vector=query_vector)
+
+
+class TopPicker:
+    """Stands in for a confident model: the top candidate at 0.9, recording the question and context."""
+
+    def __init__(self):
+        self.questions: list[str] = []
+        self.contexts: list[str | None] = []
+
+    def pick(self, question, candidates, *, context=None):
+        self.questions.append(question)
+        self.contexts.append(context)
+        best = sorted(candidates, key=lambda c: (-c.score, c.block_id))[0]
+        return PickResult(best.block_id, 0.9, "top")
+
+
+def _recording(adapters, name="search"):
+    retriever = adapters.retrievers[name] = RecordingRetriever(adapters.retrievers[name])
+    picker = adapters.picker = TopPicker()
+    return retriever, picker
+
+
+def test_jamie_q6_part_2_carries_the_medicaid_topic_and_matches_fq_019(adapters, settings):
+    retriever, picker = _recording(adapters)
+    res = RetrievalCore(adapters, settings).ask(JAMIE_Q6, retriever="search")
+    assert [p.text for p in res.parts] == [
+        "On Medicaid - how much of the book has received new rates for next year",
+        "is acuity stabilizing?",
+    ]  # the displayed part text is unchanged
+    assert retriever.queries[0] == res.parts[0].text  # part 1 names its own topic: query unchanged
+    assert "Medicaid" in retriever.queries[1] and "is acuity stabilizing?" in retriever.queries[1]
+    assert (
+        picker.questions[1] == res.parts[1].text
+    )  # #76 R2b: the picker sees the part, never the carried string
+    assert ids(res)[1] == "FQ-019"
+
+
+def test_a_part_that_names_its_own_topic_does_not_take_a_sibling_topic(adapters, settings):
+    retriever, _ = _recording(adapters)
+    q = (
+        "First, how much buyback is assumed in the guide, and second, does that change your path to "
+        "three times leverage?"
+    )
+    res = RetrievalCore(adapters, settings).ask(q, retriever="search")
+    assert len(res.parts) == 2
+    assert retriever.queries == [p.text for p in res.parts]
+
+
+def test_topic_context_is_carried_forward_only_and_nothing_earlier_means_unchanged(adapters, settings):
+    retriever, _ = _recording(adapters)
+    core = RetrievalCore(adapters, settings)
+    core.ask("Is acuity stabilizing, and how are Medicaid rates for next year?", retriever="search")
+    core.ask("Is acuity stabilizing?", retriever="search")
+    assert retriever.queries[0] == "Is acuity stabilizing"
+    assert retriever.queries[-1] == "Is acuity stabilizing?"
+
+
+def test_topic_context_is_not_used_for_ir_rules(adapters, settings):
+    adapters.splitter = keep_only("On Medicaid - any comment on rates", "any comment on the merger rumors?")
+    q = "On Medicaid - any comment on rates, and any comment on the merger rumors?"
+    res = RetrievalCore(adapters, settings).ask(q)
+    assert res.parts[1].deterministic and res.parts[1].rule_id == "RULE-01"
+
+
+# --- #76 R2b (Lead decision 7135613205): part 1 is never carried; picker and guards see the part text -----
+
+Q6_PARTS = ("how much of the book has received new rates for next year", "is acuity stabilizing?")
+Q6_DROPPED_PREAMBLE = f"On Medicaid - {Q6_PARTS[0]}, and {Q6_PARTS[1]}"
+
+
+@pytest.mark.parametrize("name", ["search", "pgvector"])
+def test_t1_part_1_is_never_carried_even_when_the_splitter_dropped_its_preamble(adapters, settings, name):
+    adapters.splitter = keep_only(*Q6_PARTS)
+    retriever, _ = _recording(adapters, name)
+    res = RetrievalCore(adapters, settings).ask(Q6_DROPPED_PREAMBLE, retriever=name)
+    assert [p.text for p in res.parts] == list(Q6_PARTS)
+    # Part 1 keeps its own text; part 2 still carries the topic from the dropped preamble.
+    assert retriever.queries == [Q6_PARTS[0], f"Medicaid: {Q6_PARTS[1]}"]
+
+
+def test_t2_the_picker_gets_the_part_text_and_the_carried_words_as_separate_context(adapters, settings):
+    adapters.splitter = keep_only(*Q6_PARTS)
+    _, picker = _recording(adapters)
+    RetrievalCore(adapters, settings).ask(Q6_DROPPED_PREAMBLE, retriever="search")
+    assert picker.questions == list(Q6_PARTS)
+    assert picker.contexts == [None, "Medicaid"]
+
+
+def test_t3_a_topic_switch_retrieves_with_the_carry_but_the_picker_sees_the_bare_part(adapters, settings):
+    parts = ("On star ratings, how confident are you in the bonus year", "what about headcount?")
+    adapters.splitter = keep_only(*parts)
+    retriever, picker = _recording(adapters)
+    RetrievalCore(adapters, settings).ask(f"{parts[0]}, and {parts[1]}?", retriever="search")
+    assert retriever.queries == [parts[0], "star ratings: what about headcount?"]
+    assert picker.questions == list(parts)
+    assert picker.contexts == [None, "star ratings"]
+
+
+def test_t4_the_topic_tiebreak_sees_the_part_text_not_the_carried_topic(adapters, settings):
+    # P10 wording. "Medicaid" is not a synonym term in data/synonyms.json, so a synthetic group makes the
+    # tiebreak treat it as a named topic; FQ-001 and FQ-019 sit inside topic_score_window.
+    parts = ("On Medicaid, is acuity stabilizing", "what tax rate is assumed in the guide?")
+    adapters.splitter = keep_only(*parts)
+    adapters.retrievers = {
+        "search": FixedRetriever(
+            [Candidate("FQ-001", 0.80, "t", "variant"), Candidate("FQ-019", 0.78, "t", "variant")]
+        )
+    }
+    adapters.picker = FixedPicker("FQ-001", 0.9)
+    synonyms = [*load_synonym_terms(DATA_DIR), ("medicaid", "medicaid rates")]
+    res = RetrievalCore(adapters, settings, synonyms=synonyms).ask(
+        f"{parts[0]}, and {parts[1]}", retriever="search"
+    )
+    tax = res.parts[1]
+    assert tax.match["block_id"] == "FQ-001"
+    assert tax.guard_swapped is False
+
+
+def test_t7_e004_carries_only_eps_to_retrieval_and_as_picker_context(adapters, settings):
+    q = "Is the 2027 EPS outlook de-risked, and what are the swing factors?"
+    adapters.splitter = keep_only("Is the 2027 EPS outlook de-risked", "what are the swing factors?")
+    retriever, picker = _recording(adapters)
+    RetrievalCore(adapters, settings).ask(q, retriever="search")
+    assert retriever.queries[1] == "EPS: what are the swing factors?"
+    assert picker.questions[1] == "what are the swing factors?"
+    assert picker.contexts == [None, "EPS"]
+
+
+# --- #76 revision (Lead R1, Rai 1.3): when the carry must not happen ----------------------------------------
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Congrats on a strong quarter. And what is your appetite for M&A?",
+        "Thanks, and congratulations on the quarter. What is your appetite for M&A?",
+    ],
+)
+def test_a_single_part_question_is_never_given_topic_context_from_its_preamble(adapters, settings, question):
+    adapters.splitter = keep_only(question[question.lower().index("what is") :])
+    retriever, _ = _recording(adapters)
+    res = RetrievalCore(adapters, settings).ask(question, retriever="search")
+    assert len(res.parts) == 1
+    assert retriever.queries == [res.parts[0].text]
+
+
+@pytest.mark.parametrize(
+    "preamble",
+    [
+        "Thanks for the results, two questions:",
+        "Congrats on a strong fourth quarter and the growth in the business. Two questions:",
+        "Great quarter, and thanks for the summary and the cost and value detail. For my part:",
+    ],
+)
+def test_generic_call_words_in_a_pleasantry_are_not_carried(adapters, settings, preamble):
+    parts = ("is acuity stabilizing", "are you seeing more leakage?")
+    adapters.splitter = keep_only(*parts)
+    retriever, _ = _recording(adapters)
+    RetrievalCore(adapters, settings).ask(f"{preamble} {parts[0]}, and {parts[1]}", retriever="search")
+    assert retriever.queries == list(parts)
+
+
+def test_a_generic_word_carried_from_a_pleasantry_does_not_answer_the_results_summary(adapters, settings):
+    q = "Great results. Is acuity stabilizing, and what about headcount?"
+    adapters.splitter = keep_only("Is acuity stabilizing", "what about headcount?")
+    for name in ("search", "pgvector"):
+        res = RetrievalCore(adapters, settings).ask(q, retriever=name)
+        # FQ-022 "Fourth-quarter results summary" is reachable here only via a carried "results".
+        assert ids(res)[1] != "FQ-022"
+
+
+def test_a_generic_topic_word_in_the_part_itself_still_keeps_the_part_text(adapters, settings):
+    parts = ("On Medicaid, is acuity stabilizing", "how is cost tracking?")
+    adapters.splitter = keep_only(*parts)
+    retriever, _ = _recording(adapters)
+    RetrievalCore(adapters, settings).ask(f"{parts[0]}, and {parts[1]}", retriever="search")
+    assert retriever.queries == list(parts)
+
+
+@pytest.mark.parametrize("name", ["search", "pgvector"])
+def test_a_switch_to_a_topic_outside_the_collateral_is_not_answered(adapters, settings, name):
+    q = "On Medicaid, is acuity stabilizing? Separately, are you expanding into Europe?"
+    europe_text = "Separately, are you expanding into Europe?"
+    adapters.splitter = keep_only("On Medicaid, is acuity stabilizing?", europe_text)
+    res = RetrievalCore(adapters, settings).ask(q, retriever=name)
+    europe = res.parts[1]
+    assert europe.text == europe_text  # the displayed part is never rewritten
+    assert not europe.deterministic and europe.abstained and europe.match is None

@@ -251,3 +251,39 @@ def test_rule_redirect_is_not_flagged(adapters):
     adapters.picker = FixedPicker("FQ-001", 0.9)
     part = RetrievalCore(adapters, make_settings()).ask("Any comment on the acquisition rumors?").parts[0]
     assert part.deterministic and swap_fields(part) == (False, None)
+
+
+# --- #65 part 2 (D3): IR-only "low retrieval support" flag; no change to confidence or abstain ----------
+
+
+def low(part):
+    return part.to_dict()["low_retrieval_support"]
+
+
+@pytest.mark.parametrize(
+    ("retriever", "score", "expected"),
+    [("search", 0.386, True), ("search", 0.50, False), ("pgvector", 0.55, True), ("pgvector", 0.60, False)],
+)
+def test_answer_below_the_retrievers_floor_is_flagged_low_support(adapters, retriever, score, expected):
+    part = ask(adapters, [("FQ-021", score)], "FQ-021", conf=0.99, retriever=retriever)
+    assert part.match["block_id"] == "FQ-021" and not part.abstained
+    assert part.match["confidence"] == 0.99  # a label only: confidence and abstain are unchanged
+    assert low(part) is expected
+
+
+def test_low_support_uses_the_answered_blocks_score_after_a_guard_swap(adapters):
+    part = ask(adapters, [("FQ-001-P1", 0.70), ("FQ-001", 0.45)], "FQ-001-P1", conf=0.95)
+    assert part.match["block_id"] == "FQ-001" and low(part) is True
+
+
+def test_low_support_floors_are_per_retriever_settings(adapters):
+    kw = {"low_retrieval_floor_search": 0.30, "low_retrieval_floor_pgvector": 0.90}
+    assert low(ask(adapters, [("FQ-021", 0.386)], "FQ-021", **kw)) is False
+    assert low(ask(adapters, [("FQ-021", 0.85)], "FQ-021", retriever="pgvector", **kw)) is True
+
+
+def test_abstains_and_rule_redirects_are_never_flagged_low_support(adapters):
+    assert low(ask(adapters, [("FQ-021", 0.20)], "FQ-021", conf=0.5)) is False
+    adapters.picker = FixedPicker("FQ-001", 0.9)
+    part = RetrievalCore(adapters, make_settings()).ask("Any comment on the acquisition rumors?").parts[0]
+    assert part.deterministic and low(part) is False

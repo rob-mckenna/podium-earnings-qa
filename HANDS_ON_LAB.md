@@ -264,7 +264,11 @@ retrieval guard answered a different block than the picker chose, followed by th
 that original pick), the page image with the block
 highlighted (Executives always get the redacted image; IR gets a **Show internal** toggle), **If pressed**
 follow-ups, **See placemat**, and **Alternative candidates** (select one to switch the displayed block; **Back to
-best match** returns). A multi-part question shows one section per part. After an answer, the **Follow-up to …**
+best match** returns). A multi-part question shows one section per part; a later part that names no topic of its own (for
+example "is acuity stabilizing?") is searched using the topic said earlier in the question ("On Medicaid - …"), and
+the model choosing among candidates sees the part as asked, with that topic only as labelled context it may ignore.
+The part text shown stays as asked. The first part and a single-part question are never changed this way, and generic
+words from a greeting ("congrats on the quarter", "thanks for the results") are never carried. After an answer, the **Follow-up to …**
 checkbox sends that block as context (4.9). Before the seed has run, Ask shows a "not seeded" message (HTTP 503).
 
 Expand **Timings** for 4.2 (`rules_ms`, `embed_ms`, `search_ms`, `pick_ms`, `pg_ms`, `total_ms`). Voice input

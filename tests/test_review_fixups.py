@@ -120,7 +120,7 @@ def test_pick_rationale_is_not_logged_at_info(caplog, ingested):
     adapters = copy.copy(ingested[0])
 
     class P:
-        def pick(self, question, candidates):
+        def pick(self, question, candidates, *, context=None):
             return PickResult(candidates[0].block_id, 0.95, SECRET)
 
     adapters.picker = P()

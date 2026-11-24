@@ -80,6 +80,16 @@ class Settings(BaseSettings):
     min_retrieval_score: float = 0.0
     family_margin_search: float = 0.0
     family_margin_pgvector: float = 0.02
+    # #65 (D3): label an answer "low retrieval support" (IR/Admin only) when its block's retrieval score is
+    # below this floor. No effect on confidence or abstain. search: 0.50 = semantic reranker score 2.0, the
+    # documented "somewhat relevant" band (learn.microsoft.com/azure/search/semantic-search-overview). It is
+    # a "check before confirming" hint, not a right/wrong split: in the #76 R2 Azure eval one wrong answer
+    # scored 0.448 (flagged) and another 0.548 (not flagged), and 17 of 125 correct answers scored below 0.50.
+    # pgvector (RRF, 1.0 = first in both legs): when both legs return results, a block only one of them found
+    # scores at most 0.5, so below 0.60 means one leg only or ranked ~40th or lower in both (R2: lowest
+    # correct 0.650). Tester re-derives both floors from labelled data in M7.
+    low_retrieval_floor_search: float = 0.50
+    low_retrieval_floor_pgvector: float = 0.60
     # Topic tiebreak: a topic-matching candidate this close in score replaces a non-matching pick.
     topic_score_window: float = 0.15
     # AI coaching tips: approved_only drops tips with figures not in the block; drop_all drops any figure tip.

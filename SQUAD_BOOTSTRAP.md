@@ -336,7 +336,7 @@ input: scripted simulation (default, deterministic) | microphone
 - **Low retrieval support (D3, S7 #76):** every AskResult part — and so every `candidates.updated` part —
   carries `low_retrieval_support` (real value for IR/Admin only): `true` when the answered (post-guard) block's
   retrieval score is below the retriever's floor (`LOW_RETRIEVAL_FLOOR_SEARCH` 0.50,
-  `LOW_RETRIEVAL_FLOOR_PGVECTOR` 0.60 — provisional until the Azure eval). It is an indicator only; confidence,
+  `LOW_RETRIEVAL_FLOOR_PGVECTOR` 0.60 — kept after the #76 R2 Azure eval; re-derived from labelled data in M7). It is an indicator only; confidence,
   the 0.70 threshold and abstain are unchanged (gating is revisited in M7).
 - **Scripted mode** replays `data/live_simulation_script.json` with its timing offsets (speed ×1/×2), emitting
   partial and final transcripts per segment, so demos and tests are deterministic.
@@ -580,9 +580,10 @@ callers holding `IR` or `Admin`; for everyone else (Executive) both keys are alw
 
 **`low_retrieval_support`** (bool, every part; IR/Admin only, `false` for other roles; D3, S7 #76): the answered
 block's retrieval score is below the retriever's floor (`LOW_RETRIEVAL_FLOOR_SEARCH`, default 0.50 = semantic
-reranker 2.0, "somewhat relevant" in Learn's scoring table; `LOW_RETRIEVAL_FLOOR_PGVECTOR`, default 0.60, provisional until the Azure eval
-on pgvector). The score is the final (post-guard) block's. Advisory only: it does not change confidence, abstain,
-or the answer. Always `false` on abstains and IR-rule redirects. Rehearsal `doc_search` never forwards it.
+reranker 2.0, "somewhat relevant" in Learn's scoring table; `LOW_RETRIEVAL_FLOOR_PGVECTOR`, default 0.60,
+kept after the #76 R2 Azure eval; re-derived from labelled data in M7). The score is the final (post-guard) block's. Advisory only: it does not change confidence, abstain,
+or the answer. It is a "check before confirming" hint, not a right/wrong split: in R2 about 1 in 7 correct search
+answers carried it and one wrong answer did not. Always `false` on abstains and IR-rule redirects. Rehearsal `doc_search` never forwards it.
 
 `Scorecard`:
 ```json
@@ -941,7 +942,7 @@ resumable by its owner within `REHEARSAL_RESUME_GRACE_S`. Only 1008 tells the pa
 | `WS_ALLOWED_ORIGINS` | `""` | Extra allowed `Origin`s, comma-separated; the app's own host (`WEBSITE_HOSTNAME` / request `Host`) is always allowed; a missing Origin closes 1008. Non-positive caps or a negative heartbeat fail startup |
 | `LIVE_WS_MAX_FRAME_BYTES` / `LIVE_WS_MAX_FRAMES_PER_S` | `4096` / `10` | Per-endpoint caps on `/ws/live/{id}` passed to the guard (`max_frame_bytes` / `max_frames_per_s`; 1009 / 1013); they can only lower the `WS_*` values; burst = `WS_FRAME_BURST` × rate / `WS_MAX_FRAMES_PER_S` (20) |
 | `LIVE_AUDIO_MAX_FRAME_BYTES` / `LIVE_AUDIO_MAX_FRAMES_PER_S` | `65536` / `50` | Per-endpoint caps on `/ws/live/{id}/audio` passed to the guard (1009 / 1013); they can only lower the `WS_*` values (burst 100); `WS_MAX_BYTES_PER_S` still applies |
-| `LOW_RETRIEVAL_FLOOR_SEARCH` / `LOW_RETRIEVAL_FLOOR_PGVECTOR` | `0.50` / `0.60` | D3 indicator floors for `low_retrieval_support` (S7 #76). Search 0.50 = semantic reranker 2.0 ("somewhat relevant" in Learn's scoring table); the pgvector floor is **provisional until the Azure eval**. Never changes confidence or abstain |
+| `LOW_RETRIEVAL_FLOOR_SEARCH` / `LOW_RETRIEVAL_FLOOR_PGVECTOR` | `0.50` / `0.60` | D3 indicator floors for `low_retrieval_support` (S7 #76). Search 0.50 = semantic reranker 2.0 ("somewhat relevant" in Learn's scoring table); the pgvector floor is **kept after the #76 R2 Azure eval; re-derived from labelled data in M7**. Never changes confidence or abstain |
 | `SPEECH_DIARIZATION_ENABLED` / `SPEECH_RESOURCE_ID` | `false` / resource ID | Optional diarization (§3.11) |
 | `SEARCH_ENDPOINT` / `SEARCH_INDEX` / `SEARCH_SYNONYM_MAP` | — / `podium-collateral` / `podium-synonyms` | |
 | `PGHOST` / `PGDATABASE` / `PGUSER` / `PGPORT` / `PGSSLMODE` | `<server>.postgres.database.azure.com` / `podium` / app name / `5432` / `require` | Entra token as password (scope `https://ossrdbms-aad.database.windows.net/.default`), refreshed per new connection |

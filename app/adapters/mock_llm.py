@@ -23,9 +23,12 @@ _QUESTION_JOIN = re.compile(
 
 
 class MockPicker:
-    """Top candidate; confidence is its retrieval score, lifted when it clearly beats the runner-up."""
+    """Top candidate; confidence is its retrieval score, lifted when it clearly beats the runner-up.
+    `context` is accepted and ignored, so mock results do not depend on it."""
 
-    def pick(self, question: str, candidates: Sequence[Candidate]) -> PickResult:
+    def pick(
+        self, question: str, candidates: Sequence[Candidate], *, context: str | None = None
+    ) -> PickResult:
         if not candidates:
             return PickResult(None, 0.0, "no candidates")
         ranked = sorted(candidates, key=lambda c: (-c.score, c.block_id))
