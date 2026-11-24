@@ -308,9 +308,13 @@ input: scripted simulation (default, deterministic) | microphone
   number and part (from `session.state` display `awaiting_confirm`), as "Question 2 · Part 1 · Podium proposal
   ready", with a **Confirm** button — never the analyst's words or any transcript text. No block ID or approved
   text reaches it until the tap, after which `exec.display` brings the block. There is no automatic push of
-  unconfirmed text. Which part is awaiting, and what happens after a confirm, is the gate `exec` queue (§7).
+  unconfirmed text. While a proposal awaits the tap, the iPad keeps the previous block and shows the prompt as a
+  small banner over it (Rob, #75 Lead Q1); the confirmed block replaces it. Which part is awaiting, and what
+  happens after a confirm, is the gate `exec` queue (§7).
 - **Taking an answer offline** (Rob, #75 Q6) clears the iPad quietly: the Executive stream sees the same
   `cleared` display as a normal clear and never any "taken offline" text; only the IR stream records `offline`.
+  A clear or offline changes the iPad only when that part is the one on display (Rob, #75 Lead Q2); on any other
+  part it only closes that part on the IR console.
 - **Reminders (D5):** keyword-triggered approved reminder cards go to the IR console only. IR taps **Show to
   executive** once (`POST …/reminders/{reminder_event_id}/show`); only then does the Executive stream receive the
   card (title, severity, approved text — no keyword, question or related blocks).
@@ -633,10 +637,12 @@ max(1, ⌊`WS_FRAME_BURST` × rate / `WS_MAX_FRAMES_PER_S`⌋), so `/ws/live/{id
 - **Connect snapshot** (Lead finding 1): on every connect, and so on every reconnect, the server sends what a
   client needs to redraw, in this order, every frame repeating the stream's current `seq` and none stored:
   - `ir`: `session.state`; `viewers.updated`; `tracker.updated`; `exec.display` for the block on the iPad, if any
-    (the latest `exec.display`, unless a later `clear` or `offline` of that part, or `ended`); the latest
+    (the latest `exec.display`, unless a later `clear` or `offline` of that part, or `ended`; `awaiting_confirm`
+    keeps it, Q1); the latest
     `candidates.updated` for every part of every selectable question (below), in detection order; every
     `reminder.triggered` of the session in trigger order, with the current `shown_to_exec`.
-  - `exec`: `session.state` (Executive shape); `exec.display` for the block on the iPad, if any; the reminder
+  - `exec`: `session.state` (Executive shape); `exec.display` for the block on the iPad, if any (also while
+    `awaiting_confirm`: the previous block stays under the banner, Q1; `exec-gate-snapshot` below); the reminder
     cards still on the iPad (below), as Executive `reminder.triggered`, in the order shown.
 - `heartbeat` (the guard's liveness frame, sent on live sockets through its frame factory) uses the envelope
   with `data: {}` and, like a snapshot, repeats the stream's current `seq`; it is not stored. A client that sees
@@ -678,23 +684,32 @@ Executive sees). The server filters at fan-out. ✓ = sent, — = never sent.
   block's regions. Figures on screen come from that approved block. `clear` and `offline` send no `exec.display`;
   they change `session.state.display.status` to `cleared` / `offline` on the `ir` stream. On the `exec` stream
   both are `cleared`: the iPad clears the answer quietly and Executive frames never carry "offline" (Q6).
-  `clear` / `offline` on the part on display clear the iPad; on any other open part they only close that part
-  (tracker) and leave the display as it is.
+  `clear` / `offline` change the iPad only when that part is the one on display (Rob, #75 Lead Q2): the server
+  sends `session.state` `cleared` / `offline` and, if a proposal still awaits the Executive (gate=`exec`), a
+  second `session.state` with that `awaiting_confirm`, so the block goes and the banner stays (`ir-gate` below).
+  On any other open part they only close that part (tracker) and leave the block on the iPad as it is; if that
+  part is the one `awaiting_confirm` names, the banner moves to the next part in the gate `exec` queue.
+- **The iPad view** (`live_allowlist.json` `exec_projection.ipad`): the answer area shows the block of the
+  latest `exec.display`. `session.state` display `showing` and `awaiting_confirm` keep it; `none`, `cleared`
+  (including `offline`, sent as `cleared`) and session `ended` clear it. `awaiting_confirm` only adds the small
+  banner "Question N · Part M · Podium proposal ready" (from `question_id` and `part`, part counted from 1) with
+  **Confirm** over the kept block; any other `session.state` removes the banner.
 - **Reminder cards on the iPad:** a reminder card stays on the iPad until the next `exec.display` (a new
   `display_id`), a display `cleared` (including `offline`, sent as `cleared`), session `ended`, or a local dismiss
   by the Executive. The page keeps dismissed `reminder_event_id`s for the session (`sessionStorage`) and skips them
   in a snapshot. The cards "still on the iPad" in a snapshot are those shown since the current display began.
 - **`session.state.display`** by status: `awaiting_confirm` (gate=`exec` only) names `question_id` and `part`
-  with `block_id` and `display_id` null — the iPad shows "Question 2 · Part 1 · Podium proposal ready" (part
-  counted from 1) and **Confirm**, never the analyst's words, and the approved text appears only after the tap
+  with `block_id` and `display_id` null — the iPad keeps the previous block (Q1) and shows the small banner
+  "Question 2 · Part 1 · Podium proposal ready" (part counted from 1) and **Confirm**, never the analyst's
+  words, and the proposed approved text appears only after the tap
   brings `exec.display` (blind confirm, Q2); `showing` names
   all four; `none` / `cleared` / `offline` name nothing.
 - **Executive frames never contain** `guard_swapped`, `picked_block_id`, `confidence`, `alternatives`,
   `low_retrieval_support`, transcript or question text, internal notes or object IDs; the Executive schemas are
   closed (`additionalProperties: false`).
 - **Executive projection** (Lead finding 2): `live_event` stores the `ir` frame. Every Executive frame is a fixed
-  projection of one stored `ir` event (`live_allowlist.json` `exec_projection`), and that row's `exec_seq` is the
-  Executive `seq`. `session.state` → `session.state`, identical except that `display.status` `offline` is sent as
+  projection of one stored `ir` event (`live_allowlist.json` `exec_projection.events`), and that row's
+  `exec_seq` is the Executive `seq`. `session.state` → `session.state`, identical except that `display.status` `offline` is sent as
   `cleared` (Q6); `exec.display` → identical; `reminder.shown` (IR's tap, D5) → `reminder.triggered` carrying the
   first five keys (Executive shape) of that reminder's stored `reminder.triggered`. Nothing else reaches the
   Executive stream; the keyword-triggered `reminder.triggered` row never has an `exec_seq`. Snapshots and
@@ -760,14 +775,50 @@ iPad reconnects at 13:02:47 (`exec` seq 2), while FQ-001 is on display and the M
 {"type": "reminder.triggered", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 2, "ts": "2027-01-29T13:02:47.205Z", "data": {"reminder_event_id": "R-1", "reminder_id": "REM-01", "title": "Medicaid", "severity": "info", "approved_text": "2027 Medicaid rates improving and better aligned with acuity; modest margin improvement. Do not name individual states."}}
 ```
 
-Blind confirm on a gate=`exec` session (`exec` stream): the iPad shows "Question 2 · Part 1 · Podium proposal
-ready" and **Confirm**; it sends `{"question_id": "Q-2", "part": 0, "block_id": null, "action": "confirm"}` and the
-approved block arrives only with `exec.display`:
+Blind confirm on a gate=`exec` session, with Rob's #75 Lead Q1 and Q2 (an excerpt of the `ir` stream: transcript,
+tracker and latency frames are left out). FQ-001 is on the iPad when Q-2 is detected. While Q-2 part 0 awaits the
+tap the iPad keeps FQ-001 and shows the small banner "Question 2 · Part 1 · Podium proposal ready" with
+**Confirm**; it sends `{"question_id": "Q-2", "part": 0, "block_id": null, "action": "confirm"}` and the
+approved block arrives only with `exec.display`. IR's **Clear** of Q-2 part 1 (not on display) changes nothing on
+the iPad; IR's **Take offline** of Q-2 part 0 (on display) while Q-3 awaits drops the block and keeps the banner:
+
+```jsonl ir-gate
+{"type": "exec.display", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 31, "ts": "2027-01-29T13:00:40.100Z", "data": {"question_id": "Q-1", "part": 0, "block_id": "FQ-001", "display_id": 1}}
+{"type": "session.state", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 32, "ts": "2027-01-29T13:00:40.101Z", "data": {"status": "running", "source": "script", "script_id": "SIM-A", "speed": 1, "gate": "exec", "input": "ok", "display": {"status": "showing", "display_id": 1, "question_id": "Q-1", "part": 0, "block_id": "FQ-001"}}}
+{"type": "question.detected", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 33, "ts": "2027-01-29T13:00:58.300Z", "data": {"question_id": "Q-2", "text": "What gets you to the top end versus the bottom end, and how much of that lands in the first half?", "parts": [{"part": 0, "text": "What gets you to the top end versus the bottom end"}, {"part": 1, "text": "how much of that lands in the first half?"}], "follow_up_of": "Q-1", "context_block_id": "FQ-001", "speaker_id": "AN-1", "segment_ids": ["S-6"]}}
+{"type": "candidates.updated", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 34, "ts": "2027-01-29T13:00:59.366Z", "data": {"question_id": "Q-2", "part": 0, "retriever": "search", "result": {"text": "What gets you to the top end versus the bottom end", "deterministic": false, "rule_id": null, "abstained": false, "match": {"block_id": "FQ-001-P1", "kind": "if_pressed", "topic": "FY2027 EPS guidance", "speaker": "Morgan Lee (CFO)", "question": "...", "approved_answer": ["..."], "if_pressed": [], "pages": [9], "regions": [{"page": 9, "polygon": [0.92, 1.1, 10.1, 1.1, 10.1, 3.2, 0.92, 3.2]}], "placemat_ref": "PM-CFO", "confidence": 0.88}, "alternatives": [], "timings": {"rules_ms": 1, "split_ms": 210, "embed_ms": 80, "search_ms": 120, "pick_ms": 640, "pg_ms": 15, "total_ms": 1066}, "guard_swapped": false, "picked_block_id": null, "low_retrieval_support": false}}}
+{"type": "session.state", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 35, "ts": "2027-01-29T13:00:59.367Z", "data": {"status": "running", "source": "script", "script_id": "SIM-A", "speed": 1, "gate": "exec", "input": "ok", "display": {"status": "awaiting_confirm", "display_id": null, "question_id": "Q-2", "part": 0, "block_id": null}}}
+{"type": "candidates.updated", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 36, "ts": "2027-01-29T13:00:59.540Z", "data": {"question_id": "Q-2", "part": 1, "retriever": "search", "result": {"text": "how much of that lands in the first half?", "deterministic": false, "rule_id": null, "abstained": false, "match": {"block_id": "FQ-001-P2", "kind": "if_pressed", "topic": "FY2027 EPS guidance", "speaker": "Morgan Lee (CFO)", "question": "...", "approved_answer": ["..."], "if_pressed": [], "pages": [9], "regions": [{"page": 9, "polygon": [0.92, 1.1, 10.1, 1.1, 10.1, 3.2, 0.92, 3.2]}], "placemat_ref": "PM-CFO", "confidence": 0.84}, "alternatives": [], "timings": {"rules_ms": 1, "split_ms": 210, "embed_ms": 80, "search_ms": 120, "pick_ms": 640, "pg_ms": 15, "total_ms": 1066}, "guard_swapped": false, "picked_block_id": null, "low_retrieval_support": false}}}
+{"type": "selection.made", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 37, "ts": "2027-01-29T13:01:03.400Z", "data": {"question_id": "Q-2", "part": 1, "action": "clear", "proposed_block_id": "FQ-001-P2", "proposed_confidence": 0.84, "selected_block_id": null, "source": "ir", "actor_role": "IR", "actor_name": "IR Demo", "display_id": null, "latency_ms": 3860}}
+{"type": "selection.made", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 38, "ts": "2027-01-29T13:01:05.879Z", "data": {"question_id": "Q-2", "part": 0, "action": "confirm", "proposed_block_id": "FQ-001-P1", "proposed_confidence": 0.88, "selected_block_id": "FQ-001-P1", "source": "podium", "actor_role": "Executive", "actor_name": "Exec Demo", "display_id": 2, "latency_ms": 6513}}
+{"type": "exec.display", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 39, "ts": "2027-01-29T13:01:05.880Z", "data": {"question_id": "Q-2", "part": 0, "block_id": "FQ-001-P1", "display_id": 2}}
+{"type": "session.state", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 40, "ts": "2027-01-29T13:01:05.881Z", "data": {"status": "running", "source": "script", "script_id": "SIM-A", "speed": 1, "gate": "exec", "input": "ok", "display": {"status": "showing", "display_id": 2, "question_id": "Q-2", "part": 0, "block_id": "FQ-001-P1"}}}
+{"type": "question.detected", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 41, "ts": "2027-01-29T13:01:40.020Z", "data": {"question_id": "Q-3", "text": "On medical cost trend, what are you assuming for utilization in 2027?", "parts": [{"part": 0, "text": "On medical cost trend, what are you assuming for utilization in 2027?"}], "follow_up_of": null, "context_block_id": null, "speaker_id": "AN-2", "segment_ids": ["S-9"]}}
+{"type": "candidates.updated", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 42, "ts": "2027-01-29T13:01:41.110Z", "data": {"question_id": "Q-3", "part": 0, "retriever": "search", "result": {"text": "On medical cost trend, what are you assuming for utilization in 2027?", "deterministic": false, "rule_id": null, "abstained": false, "match": {"block_id": "FQ-003", "kind": "focus_question", "topic": "Medical cost trend", "speaker": "Morgan Lee (CFO)", "question": "...", "approved_answer": ["..."], "if_pressed": [], "pages": [12], "regions": [{"page": 12, "polygon": [0.92, 1.1, 10.1, 1.1, 10.1, 3.2, 0.92, 3.2]}], "placemat_ref": "PM-CFO", "confidence": 0.86}, "alternatives": [], "timings": {"rules_ms": 1, "split_ms": 210, "embed_ms": 80, "search_ms": 120, "pick_ms": 640, "pg_ms": 15, "total_ms": 1066}, "guard_swapped": false, "picked_block_id": null, "low_retrieval_support": false}}}
+{"type": "session.state", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 43, "ts": "2027-01-29T13:01:41.111Z", "data": {"status": "running", "source": "script", "script_id": "SIM-A", "speed": 1, "gate": "exec", "input": "ok", "display": {"status": "awaiting_confirm", "display_id": null, "question_id": "Q-3", "part": 0, "block_id": null}}}
+{"type": "selection.made", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 44, "ts": "2027-01-29T13:01:44.300Z", "data": {"question_id": "Q-2", "part": 0, "action": "offline", "proposed_block_id": "FQ-001-P1", "proposed_confidence": 0.88, "selected_block_id": null, "source": "ir", "actor_role": "IR", "actor_name": "IR Demo", "display_id": null, "latency_ms": 44934}}
+{"type": "session.state", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 45, "ts": "2027-01-29T13:01:44.301Z", "data": {"status": "running", "source": "script", "script_id": "SIM-A", "speed": 1, "gate": "exec", "input": "ok", "display": {"status": "offline", "display_id": null, "question_id": null, "part": null, "block_id": null}}}
+{"type": "session.state", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 46, "ts": "2027-01-29T13:01:44.302Z", "data": {"status": "running", "source": "script", "script_id": "SIM-A", "speed": 1, "gate": "exec", "input": "ok", "display": {"status": "awaiting_confirm", "display_id": null, "question_id": "Q-3", "part": 0, "block_id": null}}}
+```
+
+The same frames on the `exec` stream (the projection of the `ir-gate` rows above):
 
 ```jsonl exec-gate
-{"type": "session.state", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 5, "ts": "2027-01-29T13:01:02.410Z", "data": {"status": "running", "source": "script", "script_id": "SIM-A", "speed": 1, "gate": "exec", "input": "ok", "display": {"status": "awaiting_confirm", "display_id": null, "question_id": "Q-2", "part": 0, "block_id": null}}}
+{"type": "exec.display", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 3, "ts": "2027-01-29T13:00:40.100Z", "data": {"question_id": "Q-1", "part": 0, "block_id": "FQ-001", "display_id": 1}}
+{"type": "session.state", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 4, "ts": "2027-01-29T13:00:40.101Z", "data": {"status": "running", "source": "script", "script_id": "SIM-A", "speed": 1, "gate": "exec", "input": "ok", "display": {"status": "showing", "display_id": 1, "question_id": "Q-1", "part": 0, "block_id": "FQ-001"}}}
+{"type": "session.state", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 5, "ts": "2027-01-29T13:00:59.367Z", "data": {"status": "running", "source": "script", "script_id": "SIM-A", "speed": 1, "gate": "exec", "input": "ok", "display": {"status": "awaiting_confirm", "display_id": null, "question_id": "Q-2", "part": 0, "block_id": null}}}
 {"type": "exec.display", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 6, "ts": "2027-01-29T13:01:05.880Z", "data": {"question_id": "Q-2", "part": 0, "block_id": "FQ-001-P1", "display_id": 2}}
 {"type": "session.state", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 7, "ts": "2027-01-29T13:01:05.881Z", "data": {"status": "running", "source": "script", "script_id": "SIM-A", "speed": 1, "gate": "exec", "input": "ok", "display": {"status": "showing", "display_id": 2, "question_id": "Q-2", "part": 0, "block_id": "FQ-001-P1"}}}
+{"type": "session.state", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 8, "ts": "2027-01-29T13:01:41.111Z", "data": {"status": "running", "source": "script", "script_id": "SIM-A", "speed": 1, "gate": "exec", "input": "ok", "display": {"status": "awaiting_confirm", "display_id": null, "question_id": "Q-3", "part": 0, "block_id": null}}}
+{"type": "session.state", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 9, "ts": "2027-01-29T13:01:44.301Z", "data": {"status": "running", "source": "script", "script_id": "SIM-A", "speed": 1, "gate": "exec", "input": "ok", "display": {"status": "cleared", "display_id": null, "question_id": null, "part": null, "block_id": null}}}
+{"type": "session.state", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 10, "ts": "2027-01-29T13:01:44.302Z", "data": {"status": "running", "source": "script", "script_id": "SIM-A", "speed": 1, "gate": "exec", "input": "ok", "display": {"status": "awaiting_confirm", "display_id": null, "question_id": "Q-3", "part": 0, "block_id": null}}}
+```
+
+The iPad reloads at 13:01:02, while Q-2 part 0 awaits: the snapshot redraws the banner and the kept FQ-001.
+
+```jsonl exec-gate-snapshot
+{"type": "session.state", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 5, "ts": "2027-01-29T13:01:02.204Z", "data": {"status": "running", "source": "script", "script_id": "SIM-A", "speed": 1, "gate": "exec", "input": "ok", "display": {"status": "awaiting_confirm", "display_id": null, "question_id": "Q-2", "part": 0, "block_id": null}}}
+{"type": "exec.display", "session_id": "Hk3vR8wQ2zN5tY7uB1mC4x", "seq": 5, "ts": "2027-01-29T13:01:02.204Z", "data": {"question_id": "Q-1", "part": 0, "block_id": "FQ-001", "display_id": 1}}
 ```
 
 **Inbound frames.** The only frame a browser may send on `/ws/live/{id}?role=exec` is the render ack; the
@@ -796,8 +847,8 @@ a render can race a new `exec.display`. Only a malformed frame or any other type
   (question, then part), whose status is `proposed`. An Executive confirm, or any IR/Admin action (`confirm`,
   `override`, `clear`, `offline`) on that part, resolves it, and `awaiting_confirm` moves to the next such part;
   with none left the display returns to what the iPad holds (`showing` the last block, or `none` / `cleared`).
-  While `awaiting_confirm`, the iPad keeps the block it was showing (if any) under the prompt; the confirmed
-  block replaces it.
+  While `awaiting_confirm`, the iPad keeps the previous block (if any) under the small banner (Rob, #75 Lead
+  Q1); the confirmed block replaces it, and a reload redraws both.
 - `confirm`: show the current Podium proposal for (`question_id`, `part`). `block_id` is `null` or must equal
   that proposal (guards against a proposal that changed under the click). Re-confirming the block already on
   display returns its `display_id` and emits nothing.

@@ -86,8 +86,43 @@
     }
   },
   "exec_projection": {
-    "session.state": "session.state",
-    "exec.display": "exec.display",
-    "reminder.shown": "reminder.triggered"
+    "$comment": "SQUAD_BOOTSTRAP.md §7 'Executive projection' and 'The iPad view'. events: every Executive frame is the projection of one stored ir event. ipad: how the Executive view folds those frames (Rob, #75 Lead Q1 and Q2).",
+    "events": {
+      "session.state": {
+        "exec_type": "session.state",
+        "display_status": {
+          "offline": "cleared"
+        }
+      },
+      "exec.display": {
+        "exec_type": "exec.display"
+      },
+      "reminder.shown": {
+        "exec_type": "reminder.triggered",
+        "data_from": "reminder.triggered",
+        "keys": "exec_data"
+      }
+    },
+    "ipad": {
+      "answer_from": "exec.display",
+      "keeps_answer_on_display_status": [
+        "showing",
+        "awaiting_confirm"
+      ],
+      "clears_answer_on_display_status": [
+        "none",
+        "cleared"
+      ],
+      "clears_answer_on_session_status": [
+        "ended"
+      ],
+      "banner_on_display_status": "awaiting_confirm",
+      "banner": "Question {n} · Part {m} · Podium proposal ready",
+      "banner_fields": [
+        "question_id",
+        "part"
+      ],
+      "clear_offline_changes_answer": "only_part_on_display"
+    }
   }
 }

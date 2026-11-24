@@ -142,7 +142,7 @@
         }
       },
       "additionalProperties": false,
-      "description": "What the Executive view shows now (IR stream). awaiting_confirm (gate=exec blind confirm) names the question and part but never a block; showing names all four; none/cleared/offline name nothing.",
+      "description": "What the Executive view shows now (IR stream). awaiting_confirm (gate=exec blind confirm) names the question and part but never a block (the iPad keeps the previous exec.display block under its banner, Rob #75 Lead Q1); showing names all four; none/cleared/offline name nothing.",
       "allOf": [
         {
           "if": {
