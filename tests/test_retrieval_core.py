@@ -9,6 +9,7 @@ from app.models import Candidate, PickResult, SearchContext, SubQuestion
 from app.retrieval.core import RetrievalCore, UnknownRetrieverError
 from app.retrieval.rules import match_rule, parse_rules
 from app.retrieval.schemas import parse_pick, parse_split, valid_spans
+from app.retrieval.topic import load_synonym_terms
 from tests.conftest import DATA_DIR, make_settings
 
 EPS_Q = "What is your adjusted EPS guidance for fiscal 2027 and what are the key assumptions?"
@@ -27,7 +28,7 @@ class FixedPicker:
         self.result = PickResult(block_id, confidence, "fixed")
         self.seen: list[list[Candidate]] = []
 
-    def pick(self, question, candidates):
+    def pick(self, question, candidates, *, context=None):
         self.seen.append(list(candidates))
         return self.result
 
@@ -523,19 +524,21 @@ class RecordingRetriever:
 
 
 class TopPicker:
-    """Stands in for a confident model: the top candidate at 0.9, recording the text it was asked about."""
+    """Stands in for a confident model: the top candidate at 0.9, recording the question and context."""
 
     def __init__(self):
         self.questions: list[str] = []
+        self.contexts: list[str | None] = []
 
-    def pick(self, question, candidates):
+    def pick(self, question, candidates, *, context=None):
         self.questions.append(question)
+        self.contexts.append(context)
         best = sorted(candidates, key=lambda c: (-c.score, c.block_id))[0]
         return PickResult(best.block_id, 0.9, "top")
 
 
-def _recording(adapters):
-    retriever = adapters.retrievers["search"] = RecordingRetriever(adapters.retrievers["search"])
+def _recording(adapters, name="search"):
+    retriever = adapters.retrievers[name] = RecordingRetriever(adapters.retrievers[name])
     picker = adapters.picker = TopPicker()
     return retriever, picker
 
@@ -549,7 +552,9 @@ def test_jamie_q6_part_2_carries_the_medicaid_topic_and_matches_fq_019(adapters,
     ]  # the displayed part text is unchanged
     assert retriever.queries[0] == res.parts[0].text  # part 1 names its own topic: query unchanged
     assert "Medicaid" in retriever.queries[1] and "is acuity stabilizing?" in retriever.queries[1]
-    assert picker.questions[1] == retriever.queries[1]
+    assert (
+        picker.questions[1] == res.parts[1].text
+    )  # #76 R2b: the picker sees the part, never the carried string
     assert ids(res)[1] == "FQ-019"
 
 
@@ -578,6 +583,70 @@ def test_topic_context_is_not_used_for_ir_rules(adapters, settings):
     q = "On Medicaid - any comment on rates, and any comment on the merger rumors?"
     res = RetrievalCore(adapters, settings).ask(q)
     assert res.parts[1].deterministic and res.parts[1].rule_id == "RULE-01"
+
+
+# --- #76 R2b (Lead decision 7135613205): part 1 is never carried; picker and guards see the part text -----
+
+Q6_PARTS = ("how much of the book has received new rates for next year", "is acuity stabilizing?")
+Q6_DROPPED_PREAMBLE = f"On Medicaid - {Q6_PARTS[0]}, and {Q6_PARTS[1]}"
+
+
+@pytest.mark.parametrize("name", ["search", "pgvector"])
+def test_t1_part_1_is_never_carried_even_when_the_splitter_dropped_its_preamble(adapters, settings, name):
+    adapters.splitter = keep_only(*Q6_PARTS)
+    retriever, _ = _recording(adapters, name)
+    res = RetrievalCore(adapters, settings).ask(Q6_DROPPED_PREAMBLE, retriever=name)
+    assert [p.text for p in res.parts] == list(Q6_PARTS)
+    # Part 1 keeps its own text; part 2 still carries the topic from the dropped preamble.
+    assert retriever.queries == [Q6_PARTS[0], f"Medicaid: {Q6_PARTS[1]}"]
+
+
+def test_t2_the_picker_gets_the_part_text_and_the_carried_words_as_separate_context(adapters, settings):
+    adapters.splitter = keep_only(*Q6_PARTS)
+    _, picker = _recording(adapters)
+    RetrievalCore(adapters, settings).ask(Q6_DROPPED_PREAMBLE, retriever="search")
+    assert picker.questions == list(Q6_PARTS)
+    assert picker.contexts == [None, "Medicaid"]
+
+
+def test_t3_a_topic_switch_retrieves_with_the_carry_but_the_picker_sees_the_bare_part(adapters, settings):
+    parts = ("On star ratings, how confident are you in the bonus year", "what about headcount?")
+    adapters.splitter = keep_only(*parts)
+    retriever, picker = _recording(adapters)
+    RetrievalCore(adapters, settings).ask(f"{parts[0]}, and {parts[1]}?", retriever="search")
+    assert retriever.queries == [parts[0], "star ratings: what about headcount?"]
+    assert picker.questions == list(parts)
+    assert picker.contexts == [None, "star ratings"]
+
+
+def test_t4_the_topic_tiebreak_sees_the_part_text_not_the_carried_topic(adapters, settings):
+    # P10 wording. "Medicaid" is not a synonym term in data/synonyms.json, so a synthetic group makes the
+    # tiebreak treat it as a named topic; FQ-001 and FQ-019 sit inside topic_score_window.
+    parts = ("On Medicaid, is acuity stabilizing", "what tax rate is assumed in the guide?")
+    adapters.splitter = keep_only(*parts)
+    adapters.retrievers = {
+        "search": FixedRetriever(
+            [Candidate("FQ-001", 0.80, "t", "variant"), Candidate("FQ-019", 0.78, "t", "variant")]
+        )
+    }
+    adapters.picker = FixedPicker("FQ-001", 0.9)
+    synonyms = [*load_synonym_terms(DATA_DIR), ("medicaid", "medicaid rates")]
+    res = RetrievalCore(adapters, settings, synonyms=synonyms).ask(
+        f"{parts[0]}, and {parts[1]}", retriever="search"
+    )
+    tax = res.parts[1]
+    assert tax.match["block_id"] == "FQ-001"
+    assert tax.guard_swapped is False
+
+
+def test_t7_e004_carries_only_eps_to_retrieval_and_as_picker_context(adapters, settings):
+    q = "Is the 2027 EPS outlook de-risked, and what are the swing factors?"
+    adapters.splitter = keep_only("Is the 2027 EPS outlook de-risked", "what are the swing factors?")
+    retriever, picker = _recording(adapters)
+    RetrievalCore(adapters, settings).ask(q, retriever="search")
+    assert retriever.queries[1] == "EPS: what are the swing factors?"
+    assert picker.questions[1] == "what are the swing factors?"
+    assert picker.contexts == [None, "EPS"]
 
 
 # --- #76 revision (Lead R1, Rai 1.3): when the carry must not happen ----------------------------------------
