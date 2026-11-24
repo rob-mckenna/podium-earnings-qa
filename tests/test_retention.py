@@ -142,7 +142,15 @@ def test_boundary_row_exactly_at_the_cutoff_is_kept_and_one_second_older_is_purg
         }
     )
     counts = retention.purge_expired(store, 90, now=NOW)
-    assert counts == {"practice_attempt": 1, "rehearsal_session": 1, "rehearsal_turn": 0, "match_log": 0}
+    assert counts == {
+        "practice_attempt": 1,
+        "rehearsal_session": 1,
+        "rehearsal_turn": 0,
+        "match_log": 0,
+        "live_session": 0,
+        "live_event": 0,
+        "selection_audit": 0,
+    }
     assert [a["block_id"] for a in store.list_attempts(OID)] == ["FQ-EDGE"]
     assert store.get_rehearsal_session("s-edge") is not None
     assert store.get_rehearsal_session("s-older") is None
@@ -153,7 +161,15 @@ def test_old_sessions_take_their_turns_with_them_and_recent_sessions_are_kept():
     add_session(store, "s-old", 100)
     add_session(store, "s-new", 10)
     counts = retention.purge_expired(store, 90, now=NOW)
-    assert counts == {"practice_attempt": 0, "rehearsal_session": 1, "rehearsal_turn": 2, "match_log": 0}
+    assert counts == {
+        "practice_attempt": 0,
+        "rehearsal_session": 1,
+        "rehearsal_turn": 2,
+        "match_log": 0,
+        "live_session": 0,
+        "live_event": 0,
+        "selection_audit": 0,
+    }
     assert store.get_rehearsal_session("s-old") is None
     assert store.list_rehearsal_turns("s-old") == []
     assert store.get_rehearsal_session("s-new") is not None
@@ -262,7 +278,7 @@ class _CountingResult:
         return self._rows
 
 
-def _pg_store(tables=("practice_attempt", "rehearsal_session", "match_log")):
+def _pg_store(tables=("practice_attempt", "rehearsal_session", "match_log", "live_session")):
     pool = _FakePool()
     real = pool.conn.execute
 
@@ -276,6 +292,7 @@ def _pg_store(tables=("practice_attempt", "rehearsal_session", "match_log")):
                         "practice_attempt": "practice_attempt" in tables,
                         "rehearsal_session": "rehearsal_session" in tables,
                         "match_log": "match_log" in tables,
+                        "live_session": "live_session" in tables,
                     }
                 ]
             )
@@ -287,6 +304,12 @@ def _pg_store(tables=("practice_attempt", "rehearsal_session", "match_log")):
             return _CountingResult([], 2)
         if flat.startswith("DELETE FROM match_log"):
             return _CountingResult([], 7)
+        if flat.startswith("DELETE FROM live_event"):
+            return _CountingResult([], 11)
+        if flat.startswith("DELETE FROM selection_audit"):
+            return _CountingResult([], 4)
+        if flat.startswith("DELETE FROM live_session"):
+            return _CountingResult([], 1)
         return _CountingResult([])
 
     pool.conn.execute = execute
@@ -297,7 +320,15 @@ def test_postgres_purge_is_one_transaction_with_a_timeout_and_deletes_turns_with
     pool, store = _pg_store()
     cutoff = NOW - timedelta(days=90)
     counts = store.purge_before(cutoff)
-    assert counts == {"practice_attempt": 3, "rehearsal_session": 2, "rehearsal_turn": 5, "match_log": 7}
+    assert counts == {
+        "practice_attempt": 3,
+        "rehearsal_session": 2,
+        "rehearsal_turn": 5,
+        "match_log": 7,
+        "live_session": 1,
+        "live_event": 11,
+        "selection_audit": 4,
+    }
     assert len(pool.timeouts) == 1  # one connection = one transaction
     sql = [(s, p) for s, p in pool.conn.statements]
     assert sql[0][0].startswith("SELECT set_config('statement_timeout'")
@@ -307,6 +338,9 @@ def test_postgres_purge_is_one_transaction_with_a_timeout_and_deletes_turns_with
         "rehearsal_turn",
         "rehearsal_session",
         "match_log",
+        "live_event",
+        "selection_audit",
+        "live_session",
     ]
     assert "ts < %s" in deletes[0][0]
     assert "started_at < %s" in deletes[1][0] and "started_at < %s" in deletes[2][0]
@@ -314,6 +348,11 @@ def test_postgres_purge_is_one_transaction_with_a_timeout_and_deletes_turns_with
     match_sql, match_params = deletes[3]
     assert "ts < %s" in match_sql and "mode IS DISTINCT FROM %s" in match_sql
     assert match_params == [cutoff, "eval"]
+    # #59: live children are deleted explicitly, by their session's created_at, before the sessions.
+    for live_sql, live_params in deletes[4:]:
+        assert "created_at < %s" in live_sql and live_params == [cutoff]
+    assert "session_id IN (SELECT id FROM live_session" in deletes[4][0]
+    assert "session_id IN (SELECT id FROM live_session" in deletes[5][0]
     assert not any(s.startswith("CREATE") for s, _ in sql)  # no startup DDL
 
 
@@ -324,6 +363,9 @@ def test_postgres_purge_skips_tables_that_do_not_exist_yet():
         "rehearsal_session": 0,
         "rehearsal_turn": 0,
         "match_log": 0,
+        "live_session": 0,
+        "live_event": 0,
+        "selection_audit": 0,
     }
     assert not any(s.startswith("DELETE") for s, _ in pool.conn.statements)
 
