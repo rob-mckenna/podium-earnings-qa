@@ -564,7 +564,7 @@ def test_a_part_that_names_its_own_topic_does_not_take_a_sibling_topic(adapters,
     assert retriever.queries == [p.text for p in res.parts]
 
 
-def test_topic_context_is_only_carried_forward_and_never_into_a_single_part(adapters, settings):
+def test_topic_context_is_carried_forward_only_and_nothing_earlier_means_unchanged(adapters, settings):
     retriever, _ = _recording(adapters)
     core = RetrievalCore(adapters, settings)
     core.ask("Is acuity stabilizing, and how are Medicaid rates for next year?", retriever="search")

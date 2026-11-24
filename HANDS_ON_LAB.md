@@ -264,7 +264,9 @@ retrieval guard answered a different block than the picker chose, followed by th
 that original pick), the page image with the block
 highlighted (Executives always get the redacted image; IR gets a **Show internal** toggle), **If pressed**
 follow-ups, **See placemat**, and **Alternative candidates** (select one to switch the displayed block; **Back to
-best match** returns). A multi-part question shows one section per part. After an answer, the **Follow-up to …**
+best match** returns). A multi-part question shows one section per part; a part that names no topic of its own (for
+example "is acuity stabilizing?") is matched using the topic said earlier in the question ("On Medicaid - …"),
+while the part text shown stays as asked. After an answer, the **Follow-up to …**
 checkbox sends that block as context (4.9). Before the seed has run, Ask shows a "not seeded" message (HTTP 503).
 
 Expand **Timings** for 4.2 (`rules_ms`, `embed_ms`, `search_ms`, `pick_ms`, `pg_ms`, `total_ms`). Voice input

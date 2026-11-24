@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from app.adapters.mock_text import tokenize
@@ -41,6 +41,32 @@ def coverage(text: str, concepts: Sequence[set[str]]) -> int:
     """How many question concepts the text mentions."""
     lowered = text.lower()
     return sum(any(_contains(lowered, term) for term in concept) for concept in concepts)
+
+
+def topic_vocabulary(topics: Iterable[str | None]) -> frozenset[str]:
+    """Content words (4+ characters) of the collateral's topic names, e.g. "medicaid", "dividend"."""
+    return frozenset(w for t in topics if t for w in tokenize(t) if len(w) >= 4)
+
+
+def topic_mentions(text: str, vocabulary: frozenset[str], groups: Sequence[Sequence[str]]) -> list[str]:
+    """Words or synonym terms in `text` that name a collateral topic, as written, in order of appearance."""
+    lowered = text.lower()
+    spans = [(m.start(), m.end()) for m in re.finditer(r"[a-z0-9]+", lowered) if m.group() in vocabulary]
+    for group in groups:
+        for term in group:
+            m = re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", lowered)
+            if m:
+                spans.append((m.start(), m.end()))
+    out: list[str] = []
+    end = -1
+    for start, stop in sorted(spans, key=lambda s: (s[0], -s[1])):
+        if start < end:  # inside a longer term already taken
+            continue
+        term = text[start:stop]
+        if term.lower() not in {t.lower() for t in out}:
+            out.append(term)
+        end = stop
+    return out
 
 
 def topic_matches(topic: str | None, concepts: Sequence[set[str]]) -> bool:

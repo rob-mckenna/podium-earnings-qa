@@ -26,7 +26,14 @@ from app.models import Candidate, PickResult, SearchContext, SubQuestion, family
 from app.retrieval.normalize import normalise
 from app.retrieval.rules import IRRule, load_ir_rules, match_rule
 from app.retrieval.schemas import valid_spans
-from app.retrieval.topic import coverage, load_synonym_terms, topic_concepts, topic_matches
+from app.retrieval.topic import (
+    coverage,
+    load_synonym_terms,
+    topic_concepts,
+    topic_matches,
+    topic_mentions,
+    topic_vocabulary,
+)
 
 log = logging.getLogger(__name__)
 FETCH_FACTOR = 3  # retrievers return several docs per block; ask for more than K, then aggregate
@@ -77,6 +84,9 @@ class PartResult:
     # #46 option C: set only on an answered part whose block a guard swapped; ID only, never the block's text.
     guard_swapped: bool = False
     picked_block_id: str | None = None
+    # #65 (D3): an answered retrieval part whose block's retrieval score is below the retriever's floor.
+    # A label for IR only; confidence and abstain are unchanged.
+    low_retrieval_support: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -89,6 +99,7 @@ class PartResult:
             "timings": self.timings,
             "guard_swapped": self.guard_swapped,
             "picked_block_id": self.picked_block_id,
+            "low_retrieval_support": self.low_retrieval_support,
         }
 
 
@@ -149,11 +160,38 @@ class RetrievalCore:
         parts = self._split(text)
         split_ms = (time.perf_counter() - t) * 1000
         parts = self._rule_on_full_question(text, parts)
+        queries = self._with_topic_context(text, parts)
         results = [
-            self._answer(part, question, i, context_block_id, name, split_ms, mode, session_id)
-            for i, part in enumerate(parts)
+            self._answer(part, query, question, i, context_block_id, name, split_ms, mode, session_id)
+            for i, (part, query) in enumerate(zip(parts, queries, strict=True))
         ]
         return AskResult(question=question, retriever=name, parts=results)
+
+    def _with_topic_context(self, text: str, parts: list[SubQuestion]) -> list[str]:
+        """#66: retrieval text per part. A part that names no collateral topic of its own (e.g. "is acuity
+        stabilizing?") is retrieved and picked with the topic words said earlier in the question ("On
+        Medicaid - ..."). Only earlier text is used; part text, IR rules and the displayed part are unchanged.
+        """
+        if not any(p.start > 0 for p in parts):
+            return [p.text for p in parts]
+        topics = [b.get("topic") for b in self._a.store.list_blocks(kind="focus_question")]
+        vocabulary = topic_vocabulary(topics)
+        queries = []
+        for p in parts:
+            earlier: list[str] = []
+            if not topic_mentions(p.text, vocabulary, self._synonyms):
+                # The nearest earlier stretch that names a topic: the previous part first, then further back.
+                for start in sorted({0, *(q.start for q in parts if q.start < p.start)}, reverse=True):
+                    if start < p.start and (
+                        earlier := topic_mentions(text[start : p.start], vocabulary, self._synonyms)
+                    ):
+                        break
+            if earlier:
+                trace.get_current_span().set_attribute("podium.topic_context", True)
+                queries.append(f"{' '.join(earlier)}: {p.text}")
+            else:
+                queries.append(p.text)
+        return queries
 
     def _split(self, text: str) -> list[SubQuestion]:
         whole = [SubQuestion(text, 0, len(text))]
@@ -180,6 +218,7 @@ class RetrievalCore:
     def _answer(
         self,
         part: SubQuestion,
+        query: str,
         question: str,
         index: int,
         context_id: str | None,
@@ -207,13 +246,13 @@ class RetrievalCore:
                 result.abstained, confidence = False, 1.0
                 result.match = self._match(block, 1.0, [])
         elif part.text:
-            candidates, blocks = self._candidates(part.text, context_id, retriever_name, clock)
+            candidates, blocks = self._candidates(query, context_id, retriever_name, clock)
             if candidates:
                 with clock.stage("pick_ms"):
-                    pick = self._pick(part.text, candidates)
+                    pick = self._pick(query, candidates)
                 rationale, confidence = pick.rationale, _safe_confidence(pick.confidence)
                 picked_id, picker_confidence = pick.block_id, confidence
-                final_id = self._guarded(picked_id, candidates, blocks, context_id, part.text, retriever_name)
+                final_id = self._guarded(picked_id, candidates, blocks, context_id, query, retriever_name)
                 if final_id is not None and confidence >= self._s.match_confidence_threshold:
                     with clock.stage("pg_ms"):
                         children = self._children(final_id)
@@ -221,6 +260,9 @@ class RetrievalCore:
                     result.match = self._match(blocks[final_id], confidence, children)
                     if final_id != picked_id:
                         result.guard_swapped, result.picked_block_id = True, picked_id
+                    floor = getattr(self._s, f"low_retrieval_floor_{retriever_name}", 0.0)
+                    score = next(c.score for c in candidates if c.block_id == final_id)
+                    result.low_retrieval_support = score < floor
                     result.alternatives = [
                         {"block_id": c.block_id, "topic": blocks[c.block_id].get("topic"), "score": c.score}
                         for c in candidates
