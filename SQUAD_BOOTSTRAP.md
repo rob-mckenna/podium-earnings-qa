@@ -480,7 +480,7 @@ analyst names, section names, synonym terms.
 | `rehearsal_session` / `rehearsal_turn` | `rehearsal_session(id, user_oid, persona_id, provider, sections jsonb, started_at, ended_at)` and `rehearsal_turn(id, session_id, idx, role, text, block_id, scorecard jsonb, ts)`; created on first rehearsal use; sessions purged after `ATTEMPT_RETENTION_DAYS` by `started_at` (open or ended), turns with them |
 | `live_session` | `id` (the unguessable session ID), `created_at`, `started_at`, `ended_at`, `status` (`created`/`running`/`stopped`/`ended`), `ended_reason` (`stopped`/`max_duration`/`error`, null while open), `source` (`script`/`microphone`), `script_id`, `speed`, `gate` (`ir`/`exec`), `retriever`, `created_by_oid`, `created_by_role`; created on first live use. A socket closed by the WebSocket guard (1009/1013, §7) never ends a session |
 | `live_event` | `id` (bigserial), `session_id`, `seq` (the `ir`-stream seq; unique per session), `exec_seq` (the `exec`-stream seq of this event's Executive projection (§7) when one was sent, else null: only on `session.state`, `exec.display` and `reminder.shown` rows — the `reminder.shown` row (IR's tap) carries the Executive `reminder.triggered`, never the keyword-triggered `reminder.triggered` row), `ts`, `type`, `data` (jsonb, exactly the `ir` frame's `data`). Every broadcast event, for replay and latency analysis — **including `transcript.partial` (D8)**; connect snapshots and heartbeats are not stored. Index (`session_id`, `seq`) |
-| `selection_audit` | `id`, `ts`, `session_id`, `question_id`, `part`, `proposed_block_id`, `proposed_confidence`, `selected_block_id`, `action` (`confirm`/`override`/`clear`/`offline`), `source` (`podium`/`ir`), `gate`, `display_id` (null for `clear`/`offline`), `actor_oid` (server side only), `actor_name`, `actor_role`, `latency_ms` (`ir_action_ms`: first `candidates.updated` for the part → action) — one row per accepted `/select`; the proposal is taken from server state, never from the request |
+| `selection_audit` | `id`, `ts`, `session_id`, `question_id`, `part`, `proposed_block_id`, `proposed_confidence`, `selected_block_id`, `action` (`confirm`/`override`/`clear`/`offline`), `source` (`podium`/`ir`), `gate`, `display_id` (null for `clear`/`offline`), `actor_oid` (server side only), `actor_name`, `actor_role`, `latency_ms` (`ir_action_ms`: first `candidates.updated` for the part → action) — one row per accepted `/select`, except an idempotent re-confirm of the block on display (Security, #85); the proposal is taken from server state, never from the request |
 | `eval_run` / `eval_result` | suite, retriever, config snapshot, metrics (jsonb); per-item results |
 
 **Retention:** the app deletes `practice_attempt`, `rehearsal_session` and `rehearsal_turn` rows older than
@@ -847,8 +847,10 @@ a render can race a new `exec.display`. Only a malformed frame or any other type
   offline. Question-level tracker `status`: `open` while any part is `pending`, `proposed` or `abstained`;
   otherwise `answered` if any part was displayed, else `offline` if any part was taken offline, else `cleared`.
   Client and server rule: a question is **selectable** when tracker `status == "open"` or `question_id ==` the
-  `session.state` display's `question_id` (the question on the Executive display stays selectable, so IR can
-  override, clear or take it offline). An Executive (gate=`exec`) can confirm only the part shown as
+  `session.state` display's `question_id`, or it is the question of the block on the iPad (the latest
+  `exec.display`, kept under the `awaiting_confirm` banner). The question on the Executive display stays
+  selectable, so IR can override, clear or take it offline (Rob, #75 edge case 1); the IR snapshot sends
+  `candidates.updated` for exactly these questions. An Executive (gate=`exec`) can confirm only the part shown as
   `awaiting_confirm`; any other part returns `nothing_to_confirm`.
 - **Gate `exec` queue** (Lead finding 4): `awaiting_confirm` names the earliest open part, in detection order
   (question, then part), whose status is `proposed`. An Executive confirm, or any IR/Admin action (`confirm`,
@@ -858,15 +860,16 @@ a render can race a new `exec.display`. Only a malformed frame or any other type
   Q1); the confirmed block replaces it, and a reload redraws both.
 - `confirm`: show the current Podium proposal for (`question_id`, `part`). `block_id` is `null` or must equal
   that proposal (guards against a proposal that changed under the click). Re-confirming the block already on
-  display returns its `display_id` and emits nothing.
+  display returns its `display_id`, emits nothing and writes no `selection_audit` row (idempotent; Security, #85).
 - `override`: IR/Admin show any approved block (`block_id` required; placemats excluded).
 - `clear` / `offline`: IR/Admin; `block_id` must be `null`; no `exec.display`, the display status changes.
-- Every accepted action writes one `selection_audit` row and emits `selection.made` (IR stream); `confirm` and
-  `override` then emit `exec.display` with the next `display_id`. No model is called on this path.
+- Every accepted action except the re-confirm above writes one `selection_audit` row and emits `selection.made`
+  (IR stream); `confirm` and `override` then emit `exec.display` with the next `display_id`. No model is called
+  on this path.
 
 | Status | `detail` | When |
 |---|---|---|
-| 403 | `forbidden` | Executive with gate=`ir`; Executive with any action other than `confirm` (D11); a principal without a Live role |
+| 403 | `forbidden` | Executive with gate=`ir`; Executive with any action other than `confirm` (D11); Executive `confirm` with a non-null `block_id` (blind confirm; Rob, #85 Q6); a principal without a Live role |
 | 404 | `session_not_found` | Unknown session ID |
 | 409 | `session_not_active` | Session is `created` or `ended` |
 | 409 | `question_closed` | `question_id` is known but not selectable (above) |
@@ -925,7 +928,7 @@ resumable by its owner within `REHEARSAL_RESUME_GRACE_S`. Only 1008 tells the pa
 | `REHEARSAL_MAX_SESSION_S` | `1800` | Rehearsal session cap in seconds (30 minutes) |
 | `REHEARSAL_RESUME_GRACE_S` | `60` | Owner-only resume grace after a dropped browser socket |
 | `ATTEMPT_RETENTION_DAYS` | `90` | Days to keep practice attempts, rehearsal sessions/turns and (M6, D9) live sessions with their events — partial transcripts included (D8) — and selection audit (§6); with #53 (an M6 prerequisite) also `match_log` rows except `eval` (reason: §6 **Retention**); a whole number ≥ 1, else startup fails |
-| `LIVE_QUESTION_END_SILENCE_MS` | `700` | Silence that, with interrogative cues, closes an analyst question (§3.7) |
+| `LIVE_QUESTION_END_SILENCE_MS` | `700` | Silence that, with interrogative cues, closes an analyst question (§3.7); script time, so a ×N replay waits window / N (Lead, #85 Q9) |
 | `LIVE_PARTIAL_MIN_INTERVAL_MS` | `250` | At most one `transcript.partial` per segment per interval; the same events are emitted and stored (D8) |
 | `LIVE_MAX_SESSION_S` | `7200` | Live session cap in seconds; then `ended` and close 1000 |
 | `LIVE_MAX_VIEWERS` | `10` | `/ws/live/{id}` sockets per session across both streams (D10); the audio socket is not counted; over a cap closes 1013 `rate_limited` (§7) |

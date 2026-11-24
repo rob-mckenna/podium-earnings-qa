@@ -110,7 +110,10 @@ class LiveSession:
         self.write_failures = dict.fromkeys(TABLES, 0)
         self._seq = {"ir": 0, "exec": 0}
         self._started_mono: float | None = None
-        self._silence_s = settings.live_question_end_silence_ms / 1000
+        # The silence window is script time: a replay at ×N closes a question after window / N (Lead, #85 Q9).
+        self._silence_s = (
+            settings.live_question_end_silence_ms / 1000 / (cfg.speed if cfg.source == "script" else 1)
+        )
         self._partial_gap_s = settings.live_partial_min_interval_ms / 1000
         self._last_partial: dict[str, float] = {}
         # Speaker turns and the analyst floor (D6).
@@ -974,12 +977,7 @@ class LiveSession:
             if shown:
                 frames.append(self._frame("ir", "exec.display", shown, ts))
             for question in self._questions:
-                if not question["parts"]:
-                    continue
-                if (
-                    self._question_status(question) != "open"
-                    and question["question_id"] != display["question_id"]
-                ):
+                if not question["parts"] or not self._selectable(question):
                     continue
                 for state in question["parts"]:
                     if state["result"] is not None:
