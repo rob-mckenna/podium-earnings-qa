@@ -64,7 +64,7 @@
     }
   },
   "connections": {
-    "$comment": "Socket caps per session (Rob, #75 B2; SQUAD_BOOTSTRAP.md §7/§8). Values are §8 setting names.",
+    "$comment": "Socket caps per session (Rob, #75 B2; SQUAD_BOOTSTRAP.md §7/§8). Values are §8 setting names. Q3/Q4: Rob, #75 comment 7134594801.",
     "counted_streams": [
       "ir",
       "exec"
@@ -82,7 +82,30 @@
         "Admin",
         "IR"
       ],
-      "counts_towards_caps": false
+      "counts_towards_caps": false,
+      "second_socket_close": {
+        "code": 1008,
+        "reason": "session_unavailable"
+      },
+      "same_user_resume_close": {
+        "code": 1013,
+        "reason": "rate_limited",
+        "only_for": "same_user_after_guard_close"
+      }
+    },
+    "cap_refusal_retry": "client_backoff",
+    "reconnect_hold_off": {
+      "constant": "RECONNECT_MIN_S",
+      "seconds": 1,
+      "after": [
+        "guard_close",
+        "cap_refusal"
+      ],
+      "key": [
+        "endpoint",
+        "session_id",
+        "user_oid"
+      ]
     }
   },
   "exec_projection": {

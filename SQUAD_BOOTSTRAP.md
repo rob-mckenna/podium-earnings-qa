@@ -340,7 +340,10 @@ input: scripted simulation (default, deterministic) | microphone
   the 0.70 threshold and abstain are unchanged (gating is revisited in M7).
 - **Scripted mode** replays `data/live_simulation_script.json` with its timing offsets (speed ×1/×2), emitting
   partial and final transcripts per segment, so demos and tests are deterministic.
-- **Microphone mode (Rob, S4):** `gpt-realtime-whisper` (like `gpt-live-transcribe`) has no server VAD, so the
+- **Microphone mode (Rob, S4):** a session has one audio socket (`/ws/live/{id}/audio`, IR/Admin); a second
+  one, from any user, is refused with 1008 and does not retry. Only the same user reconnecting after a guard
+  close gets the retryable 1013 (Q7) (Rob, #75 Lead Q3).
+  `gpt-realtime-whisper` (like `gpt-live-transcribe`) has no server VAD, so the
   transcription session is configured with `turn_detection: null` and the app detects silence itself on the
   PCM16 frames it forwards. It sends `input_audio_buffer.commit` at each pause of at least
   `LIVE_MIC_COMMIT_SILENCE_MS` (700 ms) and forces a commit when `LIVE_MIC_FORCE_COMMIT_MS` (3000 ms) pass
@@ -548,7 +551,7 @@ PostgreSQL.
 | POST | `/api/live/sessions/{id}/turn` | IR, Admin | `{speaker_role: "analyst"|"executive"|"operator", follow_up?: bool}` — IR speaker and follow-up buttons (D6); emits `turn.updated`; `200 {}` |
 | GET | `/api/live/sessions/{id}/tracker` · `/audit` | IR, Admin | Open questions (`tracker.updated` data); selection audit rows (§6) with `actor_name` and `actor_role`, never `actor_oid` (the OID stays server side) |
 | WS | `/ws/live/{session_id}?role=ir|exec` | `ir`: IR, Admin · `exec`: Executive, IR, Admin | Live events, filtered per stream on the server (below) |
-| WS | `/ws/live/{session_id}/audio` | IR, Admin | Microphone PCM16 frames (frame format in S4); audio is forwarded to transcription, never stored or logged; frame format is frozen with the microphone slice |
+| WS | `/ws/live/{session_id}/audio` | IR, Admin | Microphone PCM16 frames (frame format in S4); audio is forwarded to transcription, never stored or logged; frame format is frozen with the microphone slice; one per session: a second gets 1008, only the same user's reconnect after a guard close gets 1013 (Rob, #75 Lead Q3) |
 | POST | `/api/eval/run` | Admin | `{suite, retriever}` → run ID; `GET /api/eval/runs`, `/api/eval/runs/{id}` |
 
 `AskResult`:
@@ -611,17 +614,20 @@ max(1, ⌊`WS_FRAME_BURST` × rate / `WS_MAX_FRAMES_PER_S`⌋), so `/ws/live/{id
   OID) on the app, not on the socket, so rate state survives reconnects: a reconnect carries its debt forward
   instead of getting a fresh burst. The endpoint is the route (`/ws/live/{id}` for both roles,
   `/ws/live/{id}/audio`, `/ws/rehearsal/{id}`). `RECONNECT_MIN_S` = 1 s (a constant in `app/ws_guard.py`, not a
-  setting): a reconnect on the same key less than 1 s after a guard close (1009/1013) is refused with 1013
-  `rate_limited`, and so is one while the guard-closed socket still holds the session.
+  setting): a reconnect on the same key less than 1 s after a guard close or a cap refusal (a 1009/1013 close;
+  Q4) is refused with 1013 `rate_limited`, and so is one while the guard-closed socket still holds the session.
 - **Socket caps (Rob, B2):** `/ws/live/{id}` sockets of both streams count towards `LIVE_MAX_VIEWERS` (10) per
   session. The last `LIVE_IR_RESERVED_VIEWERS` (2) slots are reserved for IR/Admin: a `role=exec` socket is
   refused once the session has `LIVE_MAX_VIEWERS` − `LIVE_IR_RESERVED_VIEWERS` (8) open sockets, while a
   `role=ir` socket may use all 10 (an IR user previewing with `role=exec` counts as `exec`). One user (OID) may
   hold at most `LIVE_MAX_SOCKETS_PER_USER` (3) of these sockets per session. A refused socket is accepted and
-  closed 1013 `rate_limited` before it is registered, so it emits and stores nothing. The microphone socket
-  counts towards neither cap: a session has at most one audio socket (IR/Admin). A second one gets 1008
-  `session_unavailable` (busy), or 1013 if the first was closed by the guard and is still releasing the session
-  (#74 `hold_off`).
+  closed 1013 `rate_limited` before it is registered, so it emits and stores nothing. A cap refusal relies on
+  the client backoff below, and the `RECONNECT_MIN_S` hold-off also applies to it: the same key reconnecting
+  less than 1 s later gets 1013 again (Rob, #75 Lead Q4; #74 `hold_off` covers guard closes today, cap
+  refusals are tracked in #60). The microphone socket counts towards neither cap: a session has at most one
+  audio socket (IR/Admin). A second one gets 1008 `session_unavailable` (busy), whoever opens it, while another
+  audio socket is open or a guard-closed one is still releasing the session. Only the same user (the same
+  guard key) reconnecting after a guard close gets 1013 (#74 `hold_off`), the Q7 resume (Rob, #75 Lead Q3).
 - **Client reconnects:** after 1009 or 1013, or a dropped socket, a client reconnects with exponential backoff
   with jitter: it waits a random time in [d, 2d), with d = 1 s doubling per failed attempt up to 30 s, and resets
   d once a socket has stayed open for 30 s, so the first retry never comes before `RECONNECT_MIN_S`. Clients
@@ -889,9 +895,9 @@ rather than a failed handshake; reasons are generic and identical across causes)
 | Code | Reason | When |
 |---|---|---|
 | 1000 | `session_ended` | After the final `session.state` (`ended`) |
-| 1008 | `session_unavailable` | Unknown or ended session; role not allowed for the requested `role`/socket; missing or disallowed `Origin` (own host or `WS_ALLOWED_ORIGINS`; https except mock mode and localhost); unauthenticated principal; any unexpected or malformed inbound frame (including any frame on `role=ir`; a stale or duplicate ack is ignored, not unexpected); a second audio socket for the session |
+| 1008 | `session_unavailable` | Unknown or ended session; role not allowed for the requested `role`/socket; missing or disallowed `Origin` (own host or `WS_ALLOWED_ORIGINS`; https except mock mode and localhost); unauthenticated principal; any unexpected or malformed inbound frame (including any frame on `role=ir`; a stale or duplicate ack is ignored, not unexpected); a second audio socket for the session, from any user (Q3) |
 | 1009 | `too_big` | Inbound frame over the endpoint's frame cap (`/ws/live/{id}`: `LIVE_WS_MAX_FRAME_BYTES`; audio: `LIVE_AUDIO_MAX_FRAME_BYTES`; never above `WS_MAX_FRAME_BYTES`); nothing more is read from the socket |
-| 1013 | `rate_limited` | Inbound frames per second over the endpoint's cap (`LIVE_WS_MAX_FRAMES_PER_S`; audio: `LIVE_AUDIO_MAX_FRAMES_PER_S`; never above `WS_MAX_FRAMES_PER_S`, burst scaled as above), bytes per second over `WS_MAX_BYTES_PER_S`, a reconnect on the same key less than `RECONNECT_MIN_S` after a guard close, or a socket cap (`LIVE_MAX_VIEWERS` with `LIVE_IR_RESERVED_VIEWERS` kept for `role=ir`; `LIVE_MAX_SOCKETS_PER_USER`) |
+| 1013 | `rate_limited` | Inbound frames per second over the endpoint's cap (`LIVE_WS_MAX_FRAMES_PER_S`; audio: `LIVE_AUDIO_MAX_FRAMES_PER_S`; never above `WS_MAX_FRAMES_PER_S`, burst scaled as above), bytes per second over `WS_MAX_BYTES_PER_S`, a reconnect on the same key less than `RECONNECT_MIN_S` after a guard close or a cap refusal (Q4; for audio, the same user's resume, Q3), or a socket cap (`LIVE_MAX_VIEWERS` with `LIVE_IR_RESERVED_VIEWERS` kept for `role=ir`; `LIVE_MAX_SOCKETS_PER_USER`) |
 
 These codes and reasons are the shared guard's (`app/ws_guard.py`, S1 #74) and the same on every app socket,
 rehearsal included. 1009 and 1013 close only that socket; they never end a session (Rob, #75 Q7). A live
@@ -1203,6 +1209,7 @@ do not give the coding agent Azure credentials.
 | Real-time fan-out | Native WebSockets, in-memory session state | Azure Managed Redis pub/sub across instances; sticky sessions for audio sockets |
 | Document storage | PDF and page images in PostgreSQL `bytea` | Azure Blob Storage with a private endpoint, if the target environment's policy allows it |
 | Edge | App Service with Entra sign-in | Azure Front Door + WAF per the target's mobile/iPad access model (managed devices, Conditional Access) |
+| Live socket limits | Per-session caps (`LIVE_MAX_VIEWERS`, `LIVE_MAX_SOCKETS_PER_USER`); cap refusals rely on client backoff and the 1 s `RECONNECT_MIN_S` hold-off (Q4); one audio socket per session, a second gets 1008 (Q3) | Connection quotas and rate limits at the edge (Front Door/WAF) per tenant; audio socket handover between IR users |
 | Live access | Any IR/Admin controls; any Executive with the session link views (D10) | Per-session Executive allow-list; invitation by IR |
 | Content lifecycle | One synthetic PDF | IR authoring workflow, versioned approvals, change control, disclosure sign-off |
 | Resilience | Single region | Zone redundancy, backups, DR plan for PostgreSQL and Search |
