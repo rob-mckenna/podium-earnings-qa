@@ -29,7 +29,7 @@ The design has these properties:
 | `main.tf` | Name suffix, naming and tags, resource group, optional Key Vault |
 | `network.tf` | VNet, subnets, NSGs (or bring-your-own), private DNS zones and links, private endpoints |
 | `ai.tf` | Foundry resource (`AIServices`, `S0`), Foundry project, sequential model deployments |
-| `search.tf` | Azure AI Search (semantic ranker `free`, Entra only) |
+| `search.tf` | Azure AI Search (semantic ranker `standard` plan, Entra only). The `free` plan returns a billing error once its monthly allowance is used; `standard` keeps the same free allowance, then bills pay-as-you-go per query, and needs Basic tier or higher |
 | `postgres.tf` | PostgreSQL Flexible Server (Entra only, app identity as administrator, `VECTOR`, database `podium`) |
 | `app.tf` | App Service plan, web app, all §8 app settings, Easy Auth v2 |
 | `rbac.tf` | Role assignments for the app identity and the deployer |

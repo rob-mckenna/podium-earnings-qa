@@ -5,7 +5,7 @@ resource "azurerm_search_service" "main" {
   sku                 = var.search_sku
   tags                = local.tags
 
-  semantic_search_sku           = "free"
+  semantic_search_sku           = "standard"
   public_network_access_enabled = false
   local_authentication_enabled  = false
 
