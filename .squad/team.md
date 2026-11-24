@@ -14,6 +14,7 @@
 |------|------|---------|--------|
 | Lead | Lead / Architect | .squad/agents/lead/charter.md | 🏗️ Active |
 | Backend | Backend Dev (incl. voice/realtime) | .squad/agents/backend/charter.md | 🔧 Active |
+| Retrieval | Retrieval Engineer | .squad/agents/retrieval/charter.md | 🔎 Active |
 | Frontend | Frontend Dev | .squad/agents/frontend/charter.md | ⚛️ Active |
 | Infra | Infrastructure Engineer | .squad/agents/infra/charter.md | ⚙️ Active |
 | Tester | Tester / Eval | .squad/agents/tester/charter.md | 🧪 Active |
