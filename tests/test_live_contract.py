@@ -707,3 +707,48 @@ def test_q1_ipad_keeps_the_previous_block_under_a_small_banner_while_awaiting_co
     text = _flat(LIVE_TEXT)
     assert "keeps the previous block" in text and "Rob, #75 Lead Q1" in text
     assert "small banner" in text
+
+
+def _on_display(ir: list[dict[str, Any]]) -> tuple[str, int] | None:
+    """(question_id, part) whose block is on the iPad after the `ir` events, from `session.state`."""
+    part = None
+    for event in ir:
+        if event["type"] == "session.state":
+            display = event["data"]["display"]
+            if display["status"] == "showing":
+                part = (display["question_id"], display["part"])
+            elif display["status"] != "awaiting_confirm":
+                part = None
+    return part
+
+
+def test_q2_clear_or_offline_changes_the_ipad_only_for_the_part_on_display():
+    """Rob Q2: IR's clear or offline changes the iPad only when it targets the part on display; any other part
+    only closes (tracker). A pending banner stays when the block under it is cleared."""
+    assert IPAD["clear_offline_changes_answer"] == "only_part_on_display"
+    ir, _ = _gate_traces()
+
+    def view(upto: int) -> tuple[tuple[str, int] | None, str | None]:
+        return _ipad([p for e in ir[:upto] if (p := _project(e, {}))])
+
+    acts = [
+        k
+        for k, e in enumerate(ir)
+        if e["type"] == "selection.made" and e["data"]["action"] in {"clear", "offline"}
+    ]
+    seen = set()
+    for k in acts:
+        target = (ir[k]["data"]["question_id"], ir[k]["data"]["part"])
+        end = next((m for m in range(k + 1, len(ir)) if ir[m]["type"] == "selection.made"), len(ir))
+        before, after = view(k), view(end)
+        if target == _on_display(ir[:k]):
+            assert after == (None, before[1]), (ir[k], before, after)
+            seen.add("on_display")
+        else:
+            assert after == before, (ir[k], before, after)
+            assert not [e for e in ir[k + 1 : end] if e["type"] == "session.state"]
+            seen.add("other_part")
+        assert before[1] is not None, "each drill runs while a proposal awaits the Executive"
+    assert seen == {"on_display", "other_part"}
+    text = _flat(LIVE_TEXT)
+    assert "only when that part is the one on display" in text and "Rob, #75 Lead Q2" in text
