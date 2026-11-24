@@ -480,6 +480,13 @@ def test_match_log_live_question_text_is_purged_and_53_is_an_m6_prerequisite():
         line for line in SETTINGS.splitlines() if line.startswith("| `ATTEMPT_RETENTION_DAYS` |")
     )
     assert "`match_log`" in retention
+    reason = (
+        "`eval` rows are kept because the evaluation suite (§3.8) writes only synthetic questions from "
+        "`data/`; no API can set `mode`."
+    )
+    assert _flat(BOOTSTRAP).count(reason) == 1, "#81 review: the eval exemption reason lives once, in §6"
+    assert "(reason: §6 **Retention**)" in row and "(reason: §6 **Retention**)" in retention
+    assert model.count("except `mode = 'eval'`") == 1
 
 
 def test_reconnect_snapshots_rebuild_the_ir_console_and_the_ipad():

@@ -472,7 +472,7 @@ analyst names, section names, synonym terms.
 | `question_variant` | `variant_id`, `focus_question_id`, `block_id`, `text`, `source` |
 | `retrieval_doc` | `id`, `doc_type` (`block`/`variant`), `block_id`, `parent_id`, `kind`, `section`, `executive_id`, `topic`, `pages`, `text`, `tsv` (tsvector), `embedding` vector(`EMBEDDING_DIMENSIONS`) with HNSW cosine index — the pgvector retriever |
 | `ir_rule`, `reminder`, `executive`, `analyst_persona`, `synonym_group` | `id`, `data` (jsonb: the record from `data/`); loaded by the seed |
-| `match_log` | `id`, `ts`, `mode` (`ask`/`flashcard`/`rehearsal`/`live`/`eval`), `session_id`, `question`, `sub_index`, `retriever`, `result_block_id`, `abstained`, `rule_id`, `confidence`, `candidates` (jsonb), `timings` (jsonb); purged after `ATTEMPT_RETENTION_DAYS` by `ts`, except `mode` = `eval` rows (#53, a prerequisite for M6: live mode writes the detected question text to `question`) |
+| `match_log` | `id`, `ts`, `mode` (`ask`/`flashcard`/`rehearsal`/`live`/`eval`), `session_id`, `question`, `sub_index`, `retriever`, `result_block_id`, `abstained`, `rule_id`, `confidence`, `candidates` (jsonb), `timings` (jsonb); purged after `ATTEMPT_RETENTION_DAYS` by `ts`, except `mode` = `eval` rows (reason: §6 **Retention**) (#53, a prerequisite for M6: live mode writes the detected question text to `question`) |
 | `practice_attempt` | `id`, `ts`, `user_oid`, `block_id`, `input_mode`, `answer_text`, `verdicts` (jsonb), `score`, `coaching` (jsonb); purged after `ATTEMPT_RETENTION_DAYS` by `ts` |
 | `rehearsal_session` / `rehearsal_turn` | `rehearsal_session(id, user_oid, persona_id, provider, sections jsonb, started_at, ended_at)` and `rehearsal_turn(id, session_id, idx, role, text, block_id, scorecard jsonb, ts)`; created on first rehearsal use; sessions purged after `ATTEMPT_RETENTION_DAYS` by `started_at` (open or ended), turns with them |
 | `live_session` | `id` (the unguessable session ID), `created_at`, `started_at`, `ended_at`, `status` (`created`/`running`/`stopped`/`ended`), `ended_reason` (`stopped`/`max_duration`/`error`, null while open), `source` (`script`/`microphone`), `script_id`, `speed`, `gate` (`ir`/`exec`), `retriever`, `created_by_oid`, `created_by_role`; created on first live use. A socket closed by the WebSocket guard (1009/1013, §7) never ends a session |
@@ -487,7 +487,8 @@ warning and waits for the next run. From M6 the same task and the same `ATTEMPT_
 `live_session` rows by `created_at` (open or ended) together with their `live_event` and `selection_audit` rows,
 deleted explicitly as children in the same transaction (#59). With #53 — a prerequisite for M6 (Rob, #7) —
 the same task also deletes `match_log` rows older than `ATTEMPT_RETENTION_DAYS` by `ts`, except `mode = 'eval'`
-rows. Live mode keeps writing `match_log`, so live question text follows the same window.
+rows. `eval` rows are kept because the evaluation suite (§3.8) writes only synthetic questions from `data/`;
+no API can set `mode`. Live mode keeps writing `match_log`, so live question text follows the same window.
 
 **Live transcripts (D8):** transcript-derived text is stored in exactly two places: `live_event.data` (`text`
 of `transcript.partial` / `transcript.final` — partials are the cumulative text of the open segment, at most one
@@ -917,7 +918,7 @@ resumable by its owner within `REHEARSAL_RESUME_GRACE_S`. Only 1008 tells the pa
 | `VOICE_PROVIDER` | `realtime` | `realtime` \| `gpt-live` |
 | `REHEARSAL_MAX_SESSION_S` | `1800` | Rehearsal session cap in seconds (30 minutes) |
 | `REHEARSAL_RESUME_GRACE_S` | `60` | Owner-only resume grace after a dropped browser socket |
-| `ATTEMPT_RETENTION_DAYS` | `90` | Days to keep practice attempts, rehearsal sessions/turns and (M6, D9) live sessions with their events — partial transcripts included (D8) — and selection audit (§6); with #53 (an M6 prerequisite) also `match_log` rows except `eval`; a whole number ≥ 1, else startup fails |
+| `ATTEMPT_RETENTION_DAYS` | `90` | Days to keep practice attempts, rehearsal sessions/turns and (M6, D9) live sessions with their events — partial transcripts included (D8) — and selection audit (§6); with #53 (an M6 prerequisite) also `match_log` rows except `eval` (reason: §6 **Retention**); a whole number ≥ 1, else startup fails |
 | `LIVE_QUESTION_END_SILENCE_MS` | `700` | Silence that, with interrogative cues, closes an analyst question (§3.7) |
 | `LIVE_PARTIAL_MIN_INTERVAL_MS` | `250` | At most one `transcript.partial` per segment per interval; the same events are emitted and stored (D8) |
 | `LIVE_MAX_SESSION_S` | `7200` | Live session cap in seconds; then `ended` and close 1000 |
