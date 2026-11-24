@@ -516,24 +516,27 @@ def _assert_exec_shape(event: dict[str, Any]) -> None:
 
 
 def _project(event: dict[str, Any], triggered: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
-    """Reference Executive projection of one stored `ir` event (§7); None when nothing reaches the iPad."""
-    exec_type = ALLOWLIST["exec_projection"].get(event["type"])
-    if exec_type is None:
+    """Reference Executive projection of one stored `ir` event (§7, `exec_projection.events`); None when
+    nothing reaches the iPad."""
+    rule = ALLOWLIST["exec_projection"]["events"].get(event["type"])
+    if rule is None:
         return None
     data = json.loads(json.dumps(event["data"]))
-    if event["type"] == "reminder.shown":
+    if "data_from" in rule:
         source = triggered[data["reminder_event_id"]]
-        keys = load("event.reminder.triggered.json")["$defs"]["exec_data"]["required"]
+        keys = load(f"event.{rule['data_from']}.json")["$defs"][rule["keys"]]["required"]
         data = {k: source[k] for k in keys}
-    elif event["type"] == "session.state" and data["display"]["status"] == "offline":
-        data["display"]["status"] = "cleared"
-    return {"type": exec_type, "data": data}
+    if "display_status" in rule:
+        status = data["display"]["status"]
+        data["display"]["status"] = rule["display_status"].get(status, status)
+    return {"type": rule["exec_type"], "data": data}
 
 
 def test_exec_projection_covers_exactly_the_exec_stream_types():
-    projection = ALLOWLIST["exec_projection"]
+    projection = {t: rule["exec_type"] for t, rule in ALLOWLIST["exec_projection"]["events"].items()}
     assert set(projection.values()) | {"heartbeat"} == EXEC_ALLOWED
     assert projection["reminder.shown"] == "reminder.triggered"
+    assert ALLOWLIST["exec_projection"]["events"]["session.state"]["display_status"] == {"offline": "cleared"}
     assert "reminder.triggered" not in projection, "a triggered reminder reaches the iPad only via IR's tap"
     assert all(ALLOWLIST["event_types"][t]["ir"] == "always" for t in projection)
 
@@ -618,3 +621,89 @@ def test_jsonschema_is_a_dev_dependency_only():
 
     assert "jsonschema" not in pins("requirements.txt")
     assert "jsonschema" in pins("requirements-dev.txt")
+
+
+# --- Rob's answers to Lead's #75 open questions (comment 7133727748): Q1 and Q2 --------------------------
+
+IPAD = ALLOWLIST["exec_projection"].get("ipad", {})
+
+
+def _ipad(frames: list[dict[str, Any]]) -> tuple[tuple[str, int] | None, str | None]:
+    """Reference iPad (`exec_projection.ipad`) after `frames`: (block shown and its display_id, banner)."""
+    answer: tuple[str, int] | None = None
+    banner: str | None = None
+    for frame in frames:
+        data = frame["data"]
+        if frame["type"] == IPAD["answer_from"]:
+            answer = (data["block_id"], data["display_id"])
+        elif frame["type"] == "session.state":
+            display = data["display"]
+            if (
+                data["status"] in IPAD["clears_answer_on_session_status"]
+                or display["status"] in IPAD["clears_answer_on_display_status"]
+            ):
+                answer = None
+            else:
+                assert display["status"] in IPAD["keeps_answer_on_display_status"], display
+            banner = None
+            if display["status"] == IPAD["banner_on_display_status"]:
+                number = int(display["question_id"].removeprefix("Q-"))
+                banner = IPAD["banner"].format(n=number, m=display["part"] + 1)
+    return answer, banner
+
+
+def _gate_traces() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    return _trace("ir-gate"), _trace("exec-gate")
+
+
+def test_gate_exec_trace_is_the_projection_of_the_ir_gate_trace():
+    """The gate=exec example is one session on both streams: gap-free seq per stream, and every Executive
+    frame is the projection of one stored `ir` event."""
+    ir, ex = _gate_traces()
+    for events in ir, ex:
+        seqs = [e["seq"] for e in events]
+        assert all(b - a == 1 for a, b in zip(seqs, seqs[1:], strict=False)), seqs
+        assert len({e["session_id"] for e in events} | {ir[0]["session_id"]}) == 1
+    projected = [p for e in ir if (p := _project(e, {}))]
+    assert projected == [{"type": e["type"], "data": e["data"]} for e in ex]
+    for event in ex:
+        _assert_exec_shape(event)
+
+
+def test_q1_ipad_keeps_the_previous_block_under_a_small_banner_while_awaiting_confirm():
+    """Rob Q1: while a new proposal awaits the Executive's tap, the iPad keeps the previous block and shows
+    only "Question N · Part M · Podium proposal ready"; the proposed block arrives only after the tap."""
+    assert IPAD["answer_from"] == "exec.display"
+    assert "awaiting_confirm" in IPAD["keeps_answer_on_display_status"]
+    assert "awaiting_confirm" not in IPAD["clears_answer_on_display_status"]
+    assert IPAD["banner"] == "Question {n} · Part {m} · Podium proposal ready"
+    assert IPAD["banner_fields"] == ["question_id", "part"]
+    ir, ex = _gate_traces()
+    waiting = next(
+        k
+        for k, e in enumerate(ex)
+        if e["type"] == "session.state" and e["data"]["display"]["status"] == "awaiting_confirm"
+    )
+    question, part = ex[waiting]["data"]["display"]["question_id"], ex[waiting]["data"]["display"]["part"]
+    proposal = next(
+        e["data"]["result"]["match"]["block_id"]
+        for e in ir
+        if e["type"] == "candidates.updated"
+        and (e["data"]["question_id"], e["data"]["part"]) == (question, part)
+    )
+    previous = _ipad(ex[:waiting])
+    assert previous[0] is not None and previous[1] is None
+    assert _ipad(ex[: waiting + 1]) == (previous[0], "Question 2 · Part 1 · Podium proposal ready")
+    assert f'"{proposal}"' not in json.dumps(ex[: waiting + 1]), (
+        "the proposal reaches the iPad only after the tap"
+    )
+    shown = next(k for k, e in enumerate(ex) if k > waiting and e["type"] == "exec.display")
+    assert ex[shown]["data"]["block_id"] == proposal
+    assert _ipad(ex[: shown + 2]) == ((proposal, previous[0][1] + 1), None)
+    snapshot = _trace("exec-gate-snapshot")
+    assert [e["type"] for e in snapshot] == ["session.state", "exec.display"]
+    assert len({e["seq"] for e in snapshot}) == 1
+    assert _ipad(snapshot) == _ipad(ex[: waiting + 1]), "a reload while awaiting redraws the kept block"
+    text = _flat(LIVE_TEXT)
+    assert "keeps the previous block" in text and "Rob, #75 Lead Q1" in text
+    assert "small banner" in text
