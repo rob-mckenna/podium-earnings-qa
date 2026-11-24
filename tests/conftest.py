@@ -102,7 +102,8 @@ def ingested_settings() -> Settings:
 def client_for(adapters, settings: Settings, role: str) -> TestClient:
     app = create_app(settings)
     app.state.adapters = adapters
-    return TestClient(app, headers={"X-Mock-Role": role})
+    # Browsers always send Origin on a WebSocket handshake; the WebSocket guard requires it (app.ws_guard).
+    return TestClient(app, headers={"X-Mock-Role": role, "Origin": "http://testserver"})
 
 
 @pytest.fixture

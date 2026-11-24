@@ -342,8 +342,21 @@ with recent turns as text, and an unanswered question is asked again; after the 
 another user's session; the socket is accepted first so the browser sees the code).
 Browser frames: `audio` (base64 PCM16 mono 24 kHz), `text` (a typed answer, used in mock mode
 and tests) and `end`. Server frames: `transcript` (analyst "AI analyst (simulated)" and coach "AI coaching" are
-labelled), `figures.panel`, `scorecard` (labelled "AI coaching"), `status`, `audio`/`audio.clear`, `error` and
-`session.closed`. Each turn is stored as it happens (`rehearsal_session`, `rehearsal_turn`). **Retention:** sessions
+labelled), `figures.panel`, `scorecard` (labelled "AI coaching"), `status`, `audio`/`audio.clear`, `error`,
+`heartbeat` (every `WS_HEARTBEAT_S`, 20 s; ignored by the page) and
+`session.closed`.
+
+**Socket guard (every app WebSocket, `app/ws_guard.py`):** the handshake must carry an `Origin` of the app's own host
+(`WEBSITE_HOSTNAME` on App Service, where the request `Host` header is not trusted; the request host locally) or one
+listed in `WS_ALLOWED_ORIGINS`, and a principal with an allowed role, else the socket is accepted and closed
+`1008 session_unavailable`. A frame over `WS_MAX_FRAME_BYTES` (1 MiB) closes `1009 too_big` and nothing after it is
+read. More than `WS_MAX_FRAMES_PER_S` (50 per second, burst `WS_FRAME_BURST` 100) frames or more than
+`WS_MAX_BYTES_PER_S` (512 KiB per second, text counted in UTF-8 bytes) closes `1013 rate_limited`. A route may set
+lower caps of its own, never higher. The rate state belongs to the session and user, not the socket, so a reconnect
+does not get a fresh burst. After 1009/1013 the page reconnects and resumes like any other drop; a reconnect within
+1 s of the close, or while the closed socket is still being torn down, is closed `1013` again and the page retries.
+
+Each turn is stored as it happens (`rehearsal_session`, `rehearsal_turn`). **Retention:** sessions
 and their turns are deleted `ATTEMPT_RETENTION_DAYS` (90) days after they started, open or ended; there is no
 per-user delete feature. The realtime model receives only block IDs, topics and follow-up triggers, never figures or answer
 text. In mock mode the analyst is driven by typed text:

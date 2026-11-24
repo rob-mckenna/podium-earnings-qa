@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from starlette.websockets import WebSocketDisconnect
 from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK
 
+from app import ws_guard
 from app.auth import Principal, require_roles
 from app.models import VoiceConfig, VoiceEvent
 from app.rehearsal.personas import load_persona, load_personas, public_persona
@@ -173,22 +174,33 @@ def _parse_inbound(msg: dict[str, Any]) -> tuple[str, Any]:
 
 
 @router.websocket("/ws/rehearsal/{session_id}")
-async def rehearsal_ws(
-    ws: WebSocket, session_id: str, principal: Principal = Depends(require_roles(*ANY_ROLE))
-) -> None:
+async def rehearsal_ws(ws: WebSocket, session_id: str) -> None:
     app = ws.app
     settings, adapters = app.state.settings, app.state.adapters
+    principal = await ws_guard.admit(ws, ANY_ROLE)
+    if principal is None:
+        return
     rs: RehearsalSession | None = app.state.rehearsals.get(session_id)
-    if rs is None or rs.user_oid != principal.oid or rs.connected:
-        await _reject(ws)
+    if rs is None or rs.user_oid != principal.oid:
+        await ws_guard.reject(ws)
+        return
+    key = ("rehearsal", session_id, principal.oid)
+    if await ws_guard.hold_off(ws, key, busy=rs.connected):
+        return
+    if rs.connected:
+        await ws_guard.reject(ws)
         return
     if not rs.resumable(settings.rehearsal_resume_grace_s):
         app.state.rehearsals.pop(session_id, None)
         await _end(adapters.store, rs)
-        await _reject(ws)
+        await ws_guard.reject(ws)
         return
     rs.connected = True
-    await ws.accept()
+
+    def release() -> None:
+        rs.connected = False
+
+    gs = await ws_guard.accept(ws, release=release, key=key)
     rec = rs.recorder
     resumed = rs.started is not None
     if not resumed:
@@ -199,7 +211,7 @@ async def rehearsal_ws(
     session = None
     try:
         if resumed:
-            await ws.send_json(
+            await gs.send_json(
                 {
                     "type": "session.resumed",
                     "turns": [
@@ -232,30 +244,34 @@ async def rehearsal_ws(
                 await session.start(rs.persona["id"])
             except RuntimeError:
                 with contextlib.suppress(Exception):
-                    await ws.send_json({"type": "error", "code": "voice_unavailable"})
+                    await gs.send_json({"type": "error", "code": "voice_unavailable"})
                 reason = "voice_unavailable"
                 session = None
             if session is not None:
-                reason = await _run(ws, session, rs, adapters.store, remaining)
+                reason = await _run(gs, session, rs, adapters.store, remaining)
     finally:
+        if reason == "disconnected":
+            # Release before any await, so a fast reconnect is not refused as busy while the upstream closes.
+            rec.finish()
+            rs.detached_at = time.monotonic()
+            rs.connected = False
         if session is not None:
             with contextlib.suppress(Exception):
                 await session.close()
-        rs.connected = False
         if reason == "disconnected":
-            rec.finish()
             await _persist(adapters.store, rs)
-            rs.detached_at = time.monotonic()
         else:
+            rs.connected = False
             app.state.rehearsals.pop(session_id, None)
             await _end(adapters.store, rs)
             with contextlib.suppress(Exception):
-                await ws.send_json({"type": "session.closed", "reason": reason})
-        with contextlib.suppress(Exception):
-            await ws.close()
+                await gs.send_json({"type": "session.closed", "reason": reason})
+        await gs.close()
 
 
-async def _run(ws: WebSocket, session: Any, rs: RehearsalSession, store: Any, max_s: float) -> str:
+async def _run(
+    ws: ws_guard.GuardedSocket, session: Any, rs: RehearsalSession, store: Any, max_s: float
+) -> str:
     rec = rs.recorder
 
     async def pump() -> str:
@@ -299,19 +315,12 @@ async def _run(ws: WebSocket, session: Any, rs: RehearsalSession, store: Any, ma
         await asyncio.sleep(max_s)
         return "max_duration"
 
-    tasks = [asyncio.create_task(c()) for c in (pump, receive, deadline)]
+    tasks = [asyncio.create_task(c()) for c in (pump, receive, deadline, ws.heartbeat)]
     done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     for t in pending:
         t.cancel()
     await asyncio.gather(*pending, return_exceptions=True)
     return next(iter(done)).result()
-
-
-async def _reject(ws: WebSocket) -> None:
-    """Accept, then close with 1008, so the browser sees the code and not a failed handshake (1006)."""
-    with contextlib.suppress(Exception):
-        await ws.accept()
-        await ws.close(code=1008, reason="session_unavailable")
 
 
 async def _persist(store: Any, rs: RehearsalSession) -> None:
