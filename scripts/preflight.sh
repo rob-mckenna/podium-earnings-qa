@@ -13,7 +13,8 @@
 #
 # Optional environment overrides (defaults are the kit placeholders / defaults):
 #   APPROVED_NPM_REGISTRY, APPROVED_COPILOT_CLI_VERSION, APPROVED_SQUAD_CLI_VERSION
-#   CHAT_MODEL, EMBEDDING_MODEL, VOICE_MODEL, TRANSCRIBE_MODEL, REALTIME_TRANSCRIBE_MODEL, GPT_LIVE_MODEL
+#   CHAT_MODEL, EMBEDDING_MODEL, VOICE_MODEL, TRANSCRIBE_MODEL, REALTIME_TRANSCRIBE_MODEL, GPT_LIVE_MODEL,
+#   REALTIME_TRANSCRIBE_ALT_MODEL
 #
 # On Windows, run it from a bash shell on Windows: Git Bash or MSYS2 (MINGW64/UCRT64), not WSL bash,
 # so it uses the same az login, Terraform and Python.
@@ -42,6 +43,7 @@ VOICE_MODEL="${VOICE_MODEL:-realtime}"          # substring match; set the exact
 TRANSCRIBE_MODEL="${TRANSCRIBE_MODEL:-gpt-transcribe}"  # REST /audio/transcriptions model (not gpt-realtime-whisper)
 REALTIME_TRANSCRIBE_MODEL="${REALTIME_TRANSCRIBE_MODEL:-gpt-realtime-whisper}"
 GPT_LIVE_MODEL="${GPT_LIVE_MODEL:-gpt-live-1}"
+REALTIME_TRANSCRIBE_ALT_MODEL="${REALTIME_TRANSCRIBE_ALT_MODEL:-gpt-live-transcribe}"
 
 FAILS=0
 fail() { echo "  FAIL: $*"; FAILS=$((FAILS + 1)); }
@@ -152,7 +154,7 @@ MODELS="$(az cognitiveservices model list --location "$REGION" \
 if [ -z "$MODELS" ]; then
   warn "could not list models; check in the Foundry portal"
 else
-  for m in "chat:$CHAT_MODEL:exact" "embedding:$EMBEDDING_MODEL:exact" "voice:$VOICE_MODEL:sub" "transcribe:$TRANSCRIBE_MODEL:exact" "realtime-transcribe:$REALTIME_TRANSCRIBE_MODEL:exact" "gpt-live (optional):$GPT_LIVE_MODEL:exact"; do
+  for m in "chat:$CHAT_MODEL:exact" "embedding:$EMBEDDING_MODEL:exact" "voice:$VOICE_MODEL:sub" "transcribe:$TRANSCRIBE_MODEL:exact" "realtime-transcribe:$REALTIME_TRANSCRIBE_MODEL:exact" "gpt-live (optional):$GPT_LIVE_MODEL:exact" "realtime-transcribe-alt (optional):$REALTIME_TRANSCRIBE_ALT_MODEL:exact"; do
     role="${m%%:*}"; rest="${m#*:}"; name="${rest%:*}"; mode="${rest##*:}"
     if [ "$mode" = "exact" ]; then hits="$(echo "$MODELS" | awk -F'\t' -v n="$name" '$1==n')";
     else hits="$(echo "$MODELS" | awk -F'\t' -v n="$name" 'index($1,n)>0')"; fi
@@ -160,6 +162,7 @@ else
       echo "  ok: $role"; echo "$hits" | sort -u | sed 's/^/      /'
     else
       case "$role" in gpt-live*) warn "$role '$name' not offered in $REGION (keep enable_gpt_live = false)";;
+        realtime-transcribe-alt*) warn "$role '$name' not offered in $REGION (set realtime_transcribe_alt_model = null)";;
         *) fail "$role model '$name' not offered in $REGION";; esac
     fi
   done

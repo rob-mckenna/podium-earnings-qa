@@ -28,6 +28,12 @@ output "foundry_project_endpoint" {
   value       = "https://${azurerm_cognitive_account.foundry.custom_subdomain_name}.services.ai.azure.com/api/projects/${azurerm_cognitive_account_project.podium.name}"
 }
 
+# Not in SQUAD_BOOTSTRAP.md 9.4 (#78); additive.
+output "realtime_transcribe_alt_deployment" {
+  description = "Comparison realtime transcription deployment name (REALTIME_TRANSCRIBE_DEPLOYMENT_ALT); empty when not deployed."
+  value       = local.realtime_transcribe_alt_deployment
+}
+
 output "search_service" {
   description = "Azure AI Search service name."
   value       = azurerm_search_service.main.name
