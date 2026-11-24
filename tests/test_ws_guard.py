@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import random
 from types import SimpleNamespace
 
 import pytest
@@ -16,11 +17,23 @@ from starlette.websockets import WebSocket as StarletteWebSocket
 from starlette.websockets import WebSocketDisconnect
 
 from app import ws_guard
-from tests.conftest import make_settings
+from tests.conftest import client_for, make_settings
 from tests.test_auth import principal_header
-from tests.test_rehearsal_api import ANSWERS, create, frames_until, make_client  # noqa: F401 (fixture)
+from tests.test_rehearsal_api import ANSWERS, create, frames_until
 
 ORIGIN = "http://testserver"
+
+
+@pytest.fixture
+def make_client(ingested):
+    adapters, _ = ingested
+
+    def build(**settings_kw):
+        client = client_for(adapters, make_settings(**settings_kw), "Executive")
+        client.app.state.rehearsal_rng = random.Random(0)
+        return client, adapters
+
+    return build
 
 
 def guard_app(roles=("IR", "Admin"), headers=None, **settings_kw):
@@ -120,7 +133,14 @@ def test_bytes_over_the_rate_close_1013():
 
 @pytest.mark.parametrize(
     "origin",
-    [None, "https://evil.example", "null", "http://testserver.evil.example", "http://evil.example/testserver", ""],
+    [
+        None,
+        "https://evil.example",
+        "null",
+        "http://testserver.evil.example",
+        "http://evil.example/testserver",
+        "",
+    ],
 )
 def test_missing_or_foreign_origin_closes_1008(origin):
     client, seen, released = guard_app(headers={"Origin": origin})
@@ -134,7 +154,10 @@ def test_same_host_and_configured_origins_are_allowed():
     for origin, kw in (
         ("https://testserver", {}),
         ("HTTP://TestServer", {}),
-        ("https://ir.contoso.example", {"ws_allowed_origins": "https://ir.contoso.example, https://x.example"}),
+        (
+            "https://ir.contoso.example",
+            {"ws_allowed_origins": "https://ir.contoso.example, https://x.example"},
+        ),
         ("https://app.azurewebsites.net", {"website_hostname": "app.azurewebsites.net"}),
     ):
         client, _, _ = guard_app(headers={"Origin": origin}, **kw)
@@ -174,7 +197,8 @@ def test_easy_auth_missing_bad_or_roleless_principal_closes_1008_generic(header)
 
 def test_easy_auth_principal_with_an_allowed_role_is_admitted():
     client, _, _ = guard_app(
-        auth_mode="easyauth", headers={"X-Mock-Role": None, "X-MS-CLIENT-PRINCIPAL": principal_header(("IR",))}
+        auth_mode="easyauth",
+        headers={"X-Mock-Role": None, "X-MS-CLIENT-PRINCIPAL": principal_header(("IR",))},
     )
     with client.websocket_connect("/ws/t") as ws:
         ws.send_text("hi")

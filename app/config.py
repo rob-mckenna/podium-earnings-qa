@@ -44,6 +44,15 @@ class Settings(BaseSettings):
     rehearsal_resume_grace_s: float = 60.0
     # practice_attempt, rehearsal_session and rehearsal_turn rows older than this are purged (app.retention).
     attempt_retention_days: int = 90
+    # WebSocket guard (app.ws_guard), applied to every app WebSocket: per-frame cap (close 1009), frame and
+    # byte rate caps (close 1013), application heartbeat interval (0 = off) and extra allowed Origins
+    # (comma-separated; the request host and WEBSITE_HOSTNAME are always allowed).
+    ws_max_frame_bytes: int = 1 << 20
+    ws_max_frames_per_s: float = 50.0
+    ws_frame_burst: int = 100
+    ws_max_bytes_per_s: int = 512 * 1024
+    ws_heartbeat_s: float = 20.0
+    ws_allowed_origins: str = ""
     speech_diarization_enabled: bool = False
     speech_resource_id: str = ""
 
@@ -113,6 +122,11 @@ class Settings(BaseSettings):
             raise ValueError("MATCH_CONFIDENCE_THRESHOLD must be between 0 and 1")
         if self.candidate_top_k < 1:
             raise ValueError("CANDIDATE_TOP_K must be >= 1")
+        for name in ("ws_max_frame_bytes", "ws_max_frames_per_s", "ws_frame_burst", "ws_max_bytes_per_s"):
+            if getattr(self, name) <= 0:
+                raise ValueError(f"{name.upper()} must be > 0")
+        if self.ws_heartbeat_s < 0:
+            raise ValueError("WS_HEARTBEAT_S must be >= 0")
         return self
 
     @property
