@@ -46,6 +46,9 @@ locals {
   transcribe_deployment          = var.transcribe_model.name
   realtime_transcribe_deployment = var.realtime_transcribe_model.name
   gpt_live_deployment            = "gpt-live-1"
+  realtime_transcribe_alt_deployment = (
+    var.realtime_transcribe_alt_model == null ? "" : var.realtime_transcribe_alt_model.name
+  )
 }
 
 resource "azurerm_resource_group" "main" {

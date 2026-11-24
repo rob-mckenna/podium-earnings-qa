@@ -200,6 +200,7 @@ These names are fixed by §9.4, and the lab depends on them.
 | `foundry_account` | Foundry resource (Cognitive Services account) name |
 | `foundry_project` | Foundry project name |
 | `foundry_project_endpoint` | `https://<foundry>.services.ai.azure.com/api/projects/<project>`, used by `azure-ai-projects` |
+| `realtime_transcribe_alt_deployment` | Comparison realtime transcription deployment (#78), empty when `realtime_transcribe_alt_model = null` |
 | `search_service` | Azure AI Search service name |
 | `postgres_fqdn` | PostgreSQL FQDN. It resolves to a private IP inside the VNet |
 | `private_endpoint_ips` | Map `foundry`, `search`, `postgres`, plus `keyvault` when `enable_key_vault = true` |
@@ -238,6 +239,7 @@ The §9.3 names are fixed. `pip_index_url` is the one additive variable.
 | `voice_model` | `{ name = "<verify gpt-realtime name>", version = "<verify>", … }` | Validation fails until you set real values from preflight |
 | `transcribe_model` | `{ name = "<verify transcription model>", version = "<verify>", … }` | REST (Audio API) transcription, for example `gpt-transcribe` `2026-07-28`; sets `TRANSCRIBE_DEPLOYMENT`. Must support `/audio/transcriptions` (`gpt-realtime-whisper` does not). Validation fails until you set real values from preflight. The default capacity is 10, the whole GlobalStandard `gpt-transcribe` quota in the demo subscription; a larger value fails with `InsufficientQuota`, and capacity 1 returns 429s on back-to-back requests |
 | `realtime_transcribe_model` | `{ name = "gpt-realtime-whisper", version = "2026-05-06", sku = "GlobalStandard", capacity = 1 }` | Realtime-only transcription for live mode (M6); sets `REALTIME_TRANSCRIBE_DEPLOYMENT`. Existing state needs a one-time `terraform state mv azurerm_cognitive_deployment.transcribe azurerm_cognitive_deployment.realtime_transcribe` |
+| `realtime_transcribe_alt_model` | `{ name = "gpt-live-transcribe", version = "2026-07-28", sku = "GlobalStandard", capacity = 1 }` | Optional comparison realtime transcription deployment (#78); sets `REALTIME_TRANSCRIBE_DEPLOYMENT_ALT`. The app does not read it yet; live mode keeps `REALTIME_TRANSCRIBE_DEPLOYMENT`. Set to `null` where the region does not offer the model |
 | `enable_gpt_live` | `false` | Deploys `gpt-live-1` (`2026-09-10`) and sets `GPT_LIVE_DEPLOYMENT` |
 | `enable_speech_diarization` | `false` | Sets `SPEECH_DIARIZATION_ENABLED` and `SPEECH_RESOURCE_ID` (the Foundry resource) |
 | **`pip_index_url`** | — (**required**) | Not in §9.3. Sets the `PIP_INDEX_URL` app setting (§8) used by the build-time `pip install`. Must be the `<approved-python-index-url>` as an `https://` URL **with no embedded credentials** (`user:pass@` or `token@` is rejected). Credentials would end up in app settings and Terraform state. There is no default, because an empty value would let the build fall back to public PyPI (guardrail 12) |

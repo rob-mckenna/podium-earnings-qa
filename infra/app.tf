@@ -6,14 +6,15 @@ locals {
     AZURE_OPENAI_ENDPOINT    = "https://${local.names.foundry}.openai.azure.com/openai/v1/"
     FOUNDRY_PROJECT_ENDPOINT = "https://${local.names.foundry}.services.ai.azure.com/api/projects/${azurerm_cognitive_account_project.podium.name}"
 
-    CHAT_DEPLOYMENT                = local.chat_deployment
-    EMBEDDING_DEPLOYMENT           = local.embedding_deployment
-    EMBEDDING_DIMENSIONS           = tostring(var.embedding_model.dimensions)
-    VOICE_DEPLOYMENT               = local.voice_deployment
-    TRANSCRIBE_DEPLOYMENT          = local.transcribe_deployment
-    REALTIME_TRANSCRIBE_DEPLOYMENT = local.realtime_transcribe_deployment
-    GPT_LIVE_DEPLOYMENT            = var.enable_gpt_live ? local.gpt_live_deployment : ""
-    VOICE_PROVIDER                 = "realtime"
+    CHAT_DEPLOYMENT                    = local.chat_deployment
+    EMBEDDING_DEPLOYMENT               = local.embedding_deployment
+    EMBEDDING_DIMENSIONS               = tostring(var.embedding_model.dimensions)
+    VOICE_DEPLOYMENT                   = local.voice_deployment
+    TRANSCRIBE_DEPLOYMENT              = local.transcribe_deployment
+    REALTIME_TRANSCRIBE_DEPLOYMENT     = local.realtime_transcribe_deployment
+    REALTIME_TRANSCRIBE_DEPLOYMENT_ALT = local.realtime_transcribe_alt_deployment
+    GPT_LIVE_DEPLOYMENT                = var.enable_gpt_live ? local.gpt_live_deployment : ""
+    VOICE_PROVIDER                     = "realtime"
 
     SPEECH_DIARIZATION_ENABLED = tostring(var.enable_speech_diarization)
     SPEECH_RESOURCE_ID         = var.enable_speech_diarization ? azurerm_cognitive_account.foundry.id : ""
