@@ -362,7 +362,7 @@ def test_ask_result_shape_matches_the_api_contract(adapters, settings):
     assert set(payload) == {"question", "retriever", "abstained", "parts"}
     assert set(payload["parts"][0]) == {
         "text", "deterministic", "rule_id", "abstained", "match", "alternatives", "timings",
-        "guard_swapped", "picked_block_id",
+        "guard_swapped", "picked_block_id", "low_retrieval_support",
     }  # fmt: skip
     assert set(payload["parts"][0]["match"]) == {
         "block_id", "kind", "topic", "speaker", "question", "approved_answer", "if_pressed",
@@ -503,3 +503,78 @@ def test_family_key_is_one_rule_shared_by_core_and_search_mapping(block_id, fami
     )
     assert mapped["parent_id"] == parent_block_id(block_id)
     assert (parent_block_id(block_id) or block_id) == family
+
+
+# --- #66: a split part that names no topic of its own carries the topic named earlier in the question -----
+
+JAMIE_Q6 = (
+    "[line noise] Hey, good morning everyone. On Medicaid - how much of the book has received new rates "
+    "for next year, and is acuity stabilizing?"
+)
+
+
+class RecordingRetriever:
+    def __init__(self, inner):
+        self.inner, self.queries = inner, []
+
+    def search(self, query, k, context=None, query_vector=None):
+        self.queries.append(query)
+        return self.inner.search(query, k, context, query_vector=query_vector)
+
+
+class TopPicker:
+    """Stands in for a confident model: the top candidate at 0.9, recording the text it was asked about."""
+
+    def __init__(self):
+        self.questions: list[str] = []
+
+    def pick(self, question, candidates):
+        self.questions.append(question)
+        best = sorted(candidates, key=lambda c: (-c.score, c.block_id))[0]
+        return PickResult(best.block_id, 0.9, "top")
+
+
+def _recording(adapters):
+    retriever = adapters.retrievers["search"] = RecordingRetriever(adapters.retrievers["search"])
+    picker = adapters.picker = TopPicker()
+    return retriever, picker
+
+
+def test_jamie_q6_part_2_carries_the_medicaid_topic_and_matches_fq_019(adapters, settings):
+    retriever, picker = _recording(adapters)
+    res = RetrievalCore(adapters, settings).ask(JAMIE_Q6, retriever="search")
+    assert [p.text for p in res.parts] == [
+        "On Medicaid - how much of the book has received new rates for next year",
+        "is acuity stabilizing?",
+    ]  # the displayed part text is unchanged
+    assert retriever.queries[0] == res.parts[0].text  # part 1 names its own topic: query unchanged
+    assert "Medicaid" in retriever.queries[1] and "is acuity stabilizing?" in retriever.queries[1]
+    assert picker.questions[1] == retriever.queries[1]
+    assert ids(res)[1] == "FQ-019"
+
+
+def test_a_part_that_names_its_own_topic_does_not_take_a_sibling_topic(adapters, settings):
+    retriever, _ = _recording(adapters)
+    q = (
+        "First, how much buyback is assumed in the guide, and second, does that change your path to "
+        "three times leverage?"
+    )
+    res = RetrievalCore(adapters, settings).ask(q, retriever="search")
+    assert len(res.parts) == 2
+    assert retriever.queries == [p.text for p in res.parts]
+
+
+def test_topic_context_is_only_carried_forward_and_never_into_a_single_part(adapters, settings):
+    retriever, _ = _recording(adapters)
+    core = RetrievalCore(adapters, settings)
+    core.ask("Is acuity stabilizing, and how are Medicaid rates for next year?", retriever="search")
+    core.ask("Is acuity stabilizing?", retriever="search")
+    assert retriever.queries[0] == "Is acuity stabilizing"
+    assert retriever.queries[-1] == "Is acuity stabilizing?"
+
+
+def test_topic_context_is_not_used_for_ir_rules(adapters, settings):
+    adapters.splitter = keep_only("On Medicaid - any comment on rates", "any comment on the merger rumors?")
+    q = "On Medicaid - any comment on rates, and any comment on the merger rumors?"
+    res = RetrievalCore(adapters, settings).ask(q)
+    assert res.parts[1].deterministic and res.parts[1].rule_id == "RULE-01"

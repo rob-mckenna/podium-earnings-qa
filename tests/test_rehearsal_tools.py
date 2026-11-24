@@ -127,4 +127,4 @@ def test_doc_search_never_forwards_the_guard_swap_flag(ingested, ingested_settin
     )
     assert [m["block_id"] for m in res.output["matches"]] == ["FQ-001"]
     dump = json.dumps(res.output) + json.dumps([e.data for e in res.events])
-    assert "guard_swapped" not in dump and "picked_block_id" not in dump
+    assert not any(k in dump for k in ("guard_swapped", "picked_block_id", "low_retrieval_support"))

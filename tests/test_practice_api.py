@@ -274,3 +274,34 @@ def test_guard_swap_flag_follows_any_ir_or_admin_role_on_an_easy_auth_principal(
         True,
         "FQ-001-P1",
     )
+
+
+# --- #65 part 2 (D3): the low-retrieval-support flag is for IR and Admin only ------------------------------
+
+
+def _low_support_client(ingested, role):
+    import dataclasses
+
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+    from app.models import Candidate
+    from tests.conftest import make_settings
+    from tests.test_retrieval_core import FixedPicker, FixedRetriever
+
+    hits = [Candidate("FQ-021", 0.386, "t", "variant")]
+    adapters = dataclasses.replace(
+        ingested[0], retrievers={"search": FixedRetriever(hits)}, picker=FixedPicker("FQ-021", 0.99)
+    )
+    app = create_app(make_settings())
+    app.state.adapters = adapters
+    return TestClient(app, headers={"X-Mock-Role": role})
+
+
+@pytest.mark.parametrize(("role", "expected"), [("Executive", False), ("IR", True), ("Admin", True)])
+def test_low_retrieval_support_is_shown_to_ir_and_admin_and_false_for_executives(ingested, role, expected):
+    r = _low_support_client(ingested, role).post("/api/practice/ask", json={"question": "a question"})
+    assert r.status_code == 200
+    part = r.json()["parts"][0]
+    assert part["match"]["block_id"] == "FQ-021" and part["match"]["confidence"] == 0.99
+    assert part["low_retrieval_support"] is expected
