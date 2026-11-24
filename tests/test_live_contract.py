@@ -46,11 +46,14 @@ EXEC_ALLOWED = EXEC_D5 | {"heartbeat"}
 EXEC_FORBIDDEN = {
     "transcript.partial",
     "transcript.final",
+    "turn.updated",
     "question.detected",
     "candidates.updated",
     "tracker.updated",
     "latency.sample",
     "selection.made",
+    "reminder.shown",
+    "viewers.updated",
 }
 # Keys that must never appear anywhere in a frame an Executive can receive (#61, #46, D3).
 EXEC_FORBIDDEN_KEYS = {
@@ -63,6 +66,10 @@ EXEC_FORBIDDEN_KEYS = {
     "rationale",
     "internal_notes",
     "actor_oid",
+    "actor_name",
+    "speaker_id",
+    "segment_id",
+    "related_ids",
     "keyword",
     "text",
 }
@@ -392,5 +399,222 @@ def test_settings_match_s1_guard_and_s7_floors():
         "LIVE_AUDIO_MAX_FRAMES_PER_S": "50",
         "LOW_RETRIEVAL_FLOOR_SEARCH": "0.50",
         "LOW_RETRIEVAL_FLOOR_PGVECTOR": "0.60",
+        "LIVE_MAX_VIEWERS": "10",
+        "LIVE_IR_RESERVED_VIEWERS": "2",
+        "LIVE_MAX_SOCKETS_PER_USER": "3",
+        "LIVE_VIEWERS_COALESCE_MS": "1000",
+        "LIVE_MIC_COMMIT_SILENCE_MS": "700",
+        "LIVE_MIC_FORCE_COMMIT_MS": "3000",
     }.items() <= rows.items()
     assert not [k for k in rows if k.endswith("_MSGS_PER_S")]
+
+
+# --- revision (Lead) after the #75 reviews: Security B1-B3, Lead 1-4, Fact Checker, Rob's S4 and gate ---
+
+DATA_MODEL = _section("## 6. Data model", "## 7. ")
+SETTINGS = _section("## 8. Configuration", "\n---\n")
+
+
+def _flat(text: str) -> str:
+    """Markdown with line breaks folded, so a phrase can be found wherever the text wraps."""
+    return re.sub(r"\s+", " ", text)
+
+
+def _trace(label: str) -> list[dict[str, Any]]:
+    return next(objs for lbl, objs in BLOCKS if lbl == label)
+
+
+def test_guard_rate_state_is_keyed_and_survives_reconnects():
+    """Security B1 / #74: buckets belong to (endpoint, session ID, user OID), not to one socket, and a
+    reconnect within RECONNECT_MIN_S of a guard close is refused 1013."""
+    text = _flat(LIVE_TEXT)
+    assert "(endpoint, session ID, user OID)" in text
+    assert "survives reconnects" in text
+    assert "`RECONNECT_MIN_S` = 1 s" in text
+    assert re.search(r"less than 1 s after a guard close[^.]*refused with 1013", text)
+
+
+def test_clients_back_off_with_jitter_after_1009_and_1013():
+    text = _flat(LIVE_TEXT)
+    assert re.search(r"after 1009 or 1013[^.]*exponential backoff with jitter", text)
+    assert "any 1009" in text, "uvicorn's own 1009 reason (before --ws-max-size) is still a resumable drop"
+
+
+def test_viewers_updated_is_coalesced_and_only_the_merged_event_is_stored():
+    text = _flat(LIVE_TEXT)
+    assert re.search(r"`viewers\.updated` per `LIVE_VIEWERS_COALESCE_MS`", text)
+    assert "only the merged event is stored" in text
+
+
+def test_socket_caps_reserve_ir_slots_cap_each_user_and_allow_one_audio_socket():
+    """Rob B2: 2 of 10 slots for IR/Admin, at most 3 sockets per user, one audio socket per session outside
+    the cap; the cap close reuses 1013 rate_limited."""
+    caps = ALLOWLIST["connections"]
+    rows = _settings_rows()
+    assert caps["viewer_cap"] == "LIVE_MAX_VIEWERS"
+    assert caps["reserved_for_ir"] == "LIVE_IR_RESERVED_VIEWERS"
+    assert caps["per_user"] == "LIVE_MAX_SOCKETS_PER_USER"
+    assert int(rows["LIVE_IR_RESERVED_VIEWERS"]) < int(rows["LIVE_MAX_VIEWERS"])
+    assert caps["cap_close"] == {"code": 1013, "reason": load("ws_close_codes.json")["codes"]["1013"]}
+    assert caps["audio"] == {"max_per_session": 1, "roles": ["Admin", "IR"], "counts_towards_caps": False}
+    assert set(caps["counted_streams"]) == {"ir", "exec"}
+    text = _flat(LIVE_TEXT)
+    for name in caps["viewer_cap"], caps["reserved_for_ir"], caps["per_user"]:
+        assert f"`{name}`" in text, name
+    assert "at most one audio socket" in text
+
+
+def test_match_log_live_question_text_is_purged_and_53_is_an_m6_prerequisite():
+    """Rob B3: live mode keeps writing match_log.question (analyst speech); #53 purges it after
+    ATTEMPT_RETENTION_DAYS (eval rows exempt) and must land before M6."""
+    row = next(line for line in DATA_MODEL.splitlines() if line.startswith("| `match_log` |"))
+    assert "ATTEMPT_RETENTION_DAYS" in row and "#53" in row and "`eval`" in row
+    model = _flat(DATA_MODEL)
+    assert re.search(r"prerequisite for M6", model)
+    d8 = model[model.index("**Live transcripts (D8):**") :]
+    assert "`match_log.question`" in d8
+    assert "stored only as `live_event.data`" not in model
+    m6 = next(line for line in BOOTSTRAP.splitlines() if line.startswith("| M6 |"))
+    assert "#53" in m6
+    retention = next(
+        line for line in SETTINGS.splitlines() if line.startswith("| `ATTEMPT_RETENTION_DAYS` |")
+    )
+    assert "`match_log`" in retention
+
+
+def test_reconnect_snapshots_rebuild_the_ir_console_and_the_ipad():
+    """Lead finding 1: a reconnecting client gets every frame it needs to redraw, all repeating the stream's
+    current seq; the Executive snapshot stays within the exec shapes."""
+    ir, ex = _trace("ir-snapshot"), _trace("exec-snapshot")
+    for snap in ir, ex:
+        assert len({e["seq"] for e in snap}) == 1
+        assert snap[0]["type"] == "session.state"
+    assert [e["type"] for e in ir] == [
+        "session.state",
+        "viewers.updated",
+        "tracker.updated",
+        "exec.display",
+        "candidates.updated",
+        "reminder.triggered",
+    ]
+    assert [e["type"] for e in ex] == ["session.state", "exec.display", "reminder.triggered"]
+    for event in ex:
+        _assert_exec_shape(event)
+    shown = ir[0]["data"]["display"]
+    assert ex[1]["data"] == {k: shown[k] for k in ("question_id", "part", "block_id", "display_id")}
+    on_display = {e["data"]["question_id"] for e in ir if e["type"] == "candidates.updated"}
+    assert shown["question_id"] in on_display, "the question on display is still selectable (finding 3)"
+    text = _flat(LIVE_TEXT)
+    assert "reminder card stays on the iPad until" in text
+
+
+def _assert_exec_shape(event: dict[str, Any]) -> None:
+    doc = load(f"event.{event['type']}.json")
+    pointer = "/$defs/exec_data" if "exec_data" in doc.get("$defs", {}) else ""
+    target = event["data"] if pointer else event
+    assert errors(target, f"event.{event['type']}.json", pointer) == [], event
+
+
+def _project(event: dict[str, Any], triggered: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    """Reference Executive projection of one stored `ir` event (§7); None when nothing reaches the iPad."""
+    exec_type = ALLOWLIST["exec_projection"].get(event["type"])
+    if exec_type is None:
+        return None
+    data = json.loads(json.dumps(event["data"]))
+    if event["type"] == "reminder.shown":
+        source = triggered[data["reminder_event_id"]]
+        keys = load("event.reminder.triggered.json")["$defs"]["exec_data"]["required"]
+        data = {k: source[k] for k in keys}
+    elif event["type"] == "session.state" and data["display"]["status"] == "offline":
+        data["display"]["status"] = "cleared"
+    return {"type": exec_type, "data": data}
+
+
+def test_exec_projection_covers_exactly_the_exec_stream_types():
+    projection = ALLOWLIST["exec_projection"]
+    assert set(projection.values()) | {"heartbeat"} == EXEC_ALLOWED
+    assert projection["reminder.shown"] == "reminder.triggered"
+    assert "reminder.triggered" not in projection, "a triggered reminder reaches the iPad only via IR's tap"
+    assert all(ALLOWLIST["event_types"][t]["ir"] == "always" for t in projection)
+
+
+def test_exec_stream_is_the_projection_of_the_stored_ir_events():
+    """Lead finding 2: live_event stores the IR frame; the exec_seq row's projection is what the iPad got. The
+    shown reminder comes from reminder.shown, and offline is sent as cleared."""
+    ir, ex = _trace("ir-stream"), _trace("exec-stream")
+    joined = ex[0]["ts"]
+    triggered = {e["data"]["reminder_event_id"]: e["data"] for e in ir if e["type"] == "reminder.triggered"}
+    projected = [p for e in ir if e["ts"] > joined and (p := _project(e, triggered))]
+    received = [{"type": e["type"], "data": e["data"]} for e in ex[1:] if e["type"] != "heartbeat"]
+    assert projected == received
+    for event in ex:
+        _assert_exec_shape(event)
+    shown = next(p for p in received if p["type"] == "reminder.triggered")
+    assert shown["data"]["reminder_event_id"] == "R-1"
+    offline_rows = [
+        e for e in ir if e["type"] == "session.state" and e["data"]["display"]["status"] == "offline"
+    ]
+    assert offline_rows
+    assert all(_project(e, triggered)["data"]["display"]["status"] == "cleared" for e in offline_rows)
+    row = next(line for line in DATA_MODEL.splitlines() if line.startswith("| `live_event` |"))
+    assert "`reminder.shown`" in row and "projection" in row
+
+
+def test_selectable_questions_and_the_exec_gate_queue_are_defined():
+    """Lead findings 3 and 4."""
+    text = _flat(LIVE_TEXT)
+    assert 'tracker `status == "open"` or `question_id ==` the `session.state` display' in text
+    assert re.search(r"earliest open part, in detection order", text)
+
+
+def test_awaiting_confirm_shows_question_number_and_part_never_the_analysts_words():
+    """Rob: with gate=exec, before the tap the iPad shows only the question number and part plus
+    "Podium proposal ready"."""
+    text = _flat(LIVE_TEXT)
+    assert "Question 2 · Part 1 · Podium proposal ready" in text
+    assert "never the analyst's words" in text
+    display = load("common.json")["$defs"]["exec_display"]
+    assert "text" not in json.dumps(display)
+
+
+def test_frame_rate_caps_follow_the_guard_and_only_lower_the_shared_values():
+    """Fact Checker R3: #74 takes max_frames_per_s; the burst keeps the shared window."""
+    text = _flat(LIVE_TEXT + SETTINGS)
+    assert "can only lower" in text
+    assert "`WS_FRAME_BURST` × rate / `WS_MAX_FRAMES_PER_S`" in text
+
+
+def test_reranker_band_is_quoted_from_learn():
+    assert "partially relevant" not in BOOTSTRAP
+    assert BOOTSTRAP.count('"somewhat relevant"') >= 2
+
+
+def test_mic_mode_commits_on_app_side_silence_without_server_vad():
+    """Rob S4: gpt-realtime-whisper has no server VAD; the app commits at each >= 700 ms pause and forces a
+    commit after 3 s."""
+    live = _flat(_section("### 3.7 Live call assist", "### 3.8 "))
+    m6 = next(line for line in BOOTSTRAP.splitlines() if line.startswith("| M6 |"))
+    for text in live, m6:
+        assert "`turn_detection: null`" in text
+        assert "server VAD" not in text.replace("no server VAD", "")
+        assert "server-side VAD" not in text
+    assert "`LIVE_MIC_COMMIT_SILENCE_MS`" in live and "`LIVE_MIC_FORCE_COMMIT_MS`" in live
+    assert ".delta" in live and "#78" in live and "#79" in live
+
+
+def test_acks_and_audit_never_leak_or_drop_on_a_stale_render():
+    """Security (non-blocking): a stale or duplicate ack is ignored, not 1008; /audit sends no OIDs."""
+    text = _flat(LIVE_TEXT)
+    assert re.search(r"stale or duplicate[^.]*is ignored", text)
+    assert "first ack per `display_id` per session" in text
+    audit = next(line for line in LIVE_TEXT.splitlines() if "`/audit`" in line)
+    assert "`actor_name`" in audit and "never `actor_oid`" in audit
+
+
+def test_jsonschema_is_a_dev_dependency_only():
+    def pins(name: str) -> set[str]:
+        lines = (ROOT / name).read_text(encoding="utf-8").splitlines()
+        return {line.split("==")[0].strip().lower() for line in lines if "==" in line}
+
+    assert "jsonschema" not in pins("requirements.txt")
+    assert "jsonschema" in pins("requirements-dev.txt")
