@@ -1,1 +1,12 @@
-[]
+[
+  {
+    "id": "f5725e4c-12dc-4d65-a176-366e47fa960a",
+    "class": "DECISION",
+    "loadGuidance": "ALWAYS",
+    "title": "User directive - keep Squad at v1.1.0",
+    "path": ".squad\\decisions.md",
+    "status": "active",
+    "createdAt": "2026-11-24T18:23:59.110Z",
+    "updatedAt": "2026-11-24T18:23:59.110Z"
+  }
+]

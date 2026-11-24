@@ -1072,6 +1072,10 @@ loop: one worker per session via `asyncio.to_thread`/executor; subscribers only 
 #85 (comment 7137474569). Also S3: drop an `ask` result that lands after `ended`; fix the Q4 example. S3/S4: mic
 max-duration timer.
 **Why:** Rob's go on #85 (Lead revises, Tester re-reviews; Q2 and Q6 decided).
+### 2026-11-24: User directive — keep Squad at v1.1.0
+**By:** Rob McKenna (via Copilot)
+**What:** Keep this repo at Squad v1.1.0. Do not run `squad upgrade` or adopt the v2.0.0 Squad files now. To refresh the team list after roster changes, copy only the regenerated `SQUAD:TEAM-CAPABILITIES` block into the v1.1.0 `squad.agent.md` (as in PR #88).
+**Why:** User request. The v2.0.0 upgrade added an npx fallback, release workflows and other changes that conflict with the project's rules.
 
 ## Open Questions
 
