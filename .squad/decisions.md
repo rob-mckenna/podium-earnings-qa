@@ -817,6 +817,11 @@ must model the same contract; reject unsupported uploads before they reach the m
   filtering of live events; #62 measure live latency (p95 <= 2.5 s); #63 fix `realtime_transcribe_model` labels and
   verify capacity 1 for a continuous live stream.
 
+### 2026-11-24: User directive — keep Squad at v1.1.0
+**By:** Rob McKenna (via Copilot)
+**What:** Keep this repo at Squad v1.1.0. Do not run `squad upgrade` or adopt the v2.0.0 Squad files now. To refresh the team list after roster changes, copy only the regenerated `SQUAD:TEAM-CAPABILITIES` block into the v1.1.0 `squad.agent.md` (as in PR #88).
+**Why:** User request. The v2.0.0 upgrade added an npx fallback, release workflows and other changes that conflict with the project's rules.
+
 ## Open Questions
 
 ### 2026-11-20: OQ-01 — Document Intelligence grey-highlight detection (internal-only text)
