@@ -39,6 +39,38 @@ def test_child_pick_with_parent_candidate_and_no_context_returns_the_parent(adap
 def test_child_wins_when_it_clears_the_margin(adapters):
     part = ask(adapters, [("FQ-001-P1", 0.90), ("FQ-001", 0.50)], "FQ-001-P1")
     assert part.match["block_id"] == "FQ-001-P1"
+    pgvector = ask(adapters, [("FQ-001-P1", 0.80), ("FQ-001", 0.65)], "FQ-001-P1", retriever="pgvector")
+    assert pgvector.match["block_id"] == "FQ-001-P1"
+
+
+# #47: candidates and pick logged by the Azure eval (search retriever, no context) for E-047.
+E047_SEARCH = [
+    ("FQ-019-P1", 0.808565),
+    ("FQ-019", 0.595529),
+    ("FQ-003", 0.496588),
+    ("FQ-003-P2", 0.476561),
+    ("FQ-004-P1", 0.434955),
+]
+
+
+def test_e047_search_child_within_one_reranker_band_of_its_parent_answers_the_parent(adapters):
+    """The search score is the semantic reranker score / 4, so 0.10 was only 0.4 of a relevance band."""
+    part = ask(
+        adapters, E047_SEARCH, "FQ-019-P1", conf=0.98, question="Rate adequacy in Medicaid for next year?"
+    )
+    assert part.match["block_id"] == "FQ-019"
+    record = adapters.store.match_log[-1]
+    assert [c["block_id"] for c in record["candidates"] if c["picked"]] == ["FQ-019-P1"]
+
+
+def test_child_over_parent_margin_is_per_retriever(adapters):
+    """Same gap (0.15): inside one search relevance band, outside the pgvector margin (unchanged)."""
+    pairs = [("FQ-001-P1", 0.80), ("FQ-001", 0.65)]
+    assert ask(adapters, pairs, "FQ-001-P1", retriever="search").match["block_id"] == "FQ-001"
+    assert ask(adapters, pairs, "FQ-001-P1", retriever="pgvector").match["block_id"] == "FQ-001-P1"
+    kw = {"child_over_parent_margin_search": 0.10, "child_over_parent_margin_pgvector": 0.25}
+    assert ask(adapters, pairs, "FQ-001-P1", retriever="search", **kw).match["block_id"] == "FQ-001-P1"
+    assert ask(adapters, pairs, "FQ-001-P1", retriever="pgvector", **kw).match["block_id"] == "FQ-001"
 
 
 def test_cold_child_without_its_parent_candidate_stays_the_child(adapters):
