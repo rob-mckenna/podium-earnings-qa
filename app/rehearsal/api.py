@@ -181,7 +181,13 @@ async def rehearsal_ws(ws: WebSocket, session_id: str) -> None:
     if principal is None:
         return
     rs: RehearsalSession | None = app.state.rehearsals.get(session_id)
-    if rs is None or rs.user_oid != principal.oid or rs.connected:
+    if rs is None or rs.user_oid != principal.oid:
+        await ws_guard.reject(ws)
+        return
+    key = ("rehearsal", session_id, principal.oid)
+    if await ws_guard.hold_off(ws, key, busy=rs.connected):
+        return
+    if rs.connected:
         await ws_guard.reject(ws)
         return
     if not rs.resumable(settings.rehearsal_resume_grace_s):
@@ -194,7 +200,7 @@ async def rehearsal_ws(ws: WebSocket, session_id: str) -> None:
     def release() -> None:
         rs.connected = False
 
-    gs = await ws_guard.accept(ws, release=release)
+    gs = await ws_guard.accept(ws, release=release, key=key)
     rec = rs.recorder
     resumed = rs.started is not None
     if not resumed:
@@ -244,15 +250,18 @@ async def rehearsal_ws(ws: WebSocket, session_id: str) -> None:
             if session is not None:
                 reason = await _run(gs, session, rs, adapters.store, remaining)
     finally:
+        if reason == "disconnected":
+            # Release before any await, so a fast reconnect is not refused as busy while the upstream closes.
+            rec.finish()
+            rs.detached_at = time.monotonic()
+            rs.connected = False
         if session is not None:
             with contextlib.suppress(Exception):
                 await session.close()
-        rs.connected = False
         if reason == "disconnected":
-            rec.finish()
             await _persist(adapters.store, rs)
-            rs.detached_at = time.monotonic()
         else:
+            rs.connected = False
             app.state.rehearsals.pop(session_id, None)
             await _end(adapters.store, rs)
             with contextlib.suppress(Exception):

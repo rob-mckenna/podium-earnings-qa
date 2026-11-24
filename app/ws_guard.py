@@ -3,10 +3,16 @@
 * `admit(ws, roles)`: before accept, checks the Origin header and the Easy Auth (or mock) principal and its
   role, server side. Any failure is accepted then closed `1008 session_unavailable`, the same generic reason a
   route uses for an unknown, busy or foreign session, so the browser sees the code and learns nothing more.
-* `accept(ws, release=...)`: accepts; if `accept()` raises, `release()` undoes the caller's claim (for example
-  "connected") before the error propagates, so the owner can reconnect.
+* `hold_off(ws, key, busy=...)`: before the route claims a session, refuses a reconnect with a retryable
+  `1013 rate_limited` if this key's last socket was closed by the guard less than `RECONNECT_MIN_S` ago, or
+  (when the route still sees the session as busy) that guard-closed socket has not released its claim yet.
+* `accept(ws, release=..., key=...)`: accepts; if `accept()` raises, `release()` undoes the caller's claim
+  (for example "connected") before the error propagates, so the owner can reconnect. A route may pass its own
+  `max_frame_bytes` / `max_frames_per_s`; they can only lower the shared `WS_*` caps, never raise them.
 * `GuardedSocket.receive()`: per-frame size cap (`1009 too_big`) and frame/byte token-bucket rate caps
-  (`1013 rate_limited`). After a violation the socket is closed and nothing more is read from it.
+  (`1013 rate_limited`), text counted in UTF-8 bytes. After a violation the socket is closed and nothing more
+  is read from it. With a `key` (endpoint, session, user OID) the buckets live on the app, not the socket, so
+  a reconnect carries the debt forward instead of getting a fresh burst.
 * `GuardedSocket.heartbeat()`: an application-level `{"type": "heartbeat"}` frame every `WS_HEARTBEAT_S`, so
   idle sockets stay open through proxies and a dead client is noticed when the send fails.
 
@@ -19,7 +25,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import time
+import weakref
 from collections.abc import Callable, Iterable
 from typing import Any
 from urllib.parse import urlsplit
@@ -38,11 +46,16 @@ REASON_UNAVAILABLE = "session_unavailable"
 REASON_TOO_BIG = "too_big"
 REASON_RATE = "rate_limited"
 HEARTBEAT_FRAME = {"type": "heartbeat"}
+RECONNECT_MIN_S = 1.0  # after a guard close (1009/1013), the same key may reconnect only after this long
 
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
 
 _log = logging.getLogger(__name__)
 _tracer = trace.get_tracer("podium.ws")
+
+
+def _monotonic() -> float:
+    return time.monotonic()
 
 
 def _settings(ws: Any) -> Settings:
@@ -54,8 +67,9 @@ def _norm_origin(value: str) -> str:
 
 
 def origin_allowed(ws: Any, settings: Settings) -> bool:
-    """Same host as the request (or `WEBSITE_HOSTNAME`), or listed in `WS_ALLOWED_ORIGINS`. Missing = denied.
+    """`WEBSITE_HOSTNAME` (or, when that is unset, the request host), or listed in `WS_ALLOWED_ORIGINS`.
 
+    A missing Origin is denied. On App Service (`WEBSITE_HOSTNAME` set) the request `Host` is not trusted.
     https is required, except in mock mode and on localhost (`scripts/run-local.sh`).
     """
     origin = ws.headers.get("origin")
@@ -71,9 +85,8 @@ def origin_allowed(ws: Any, settings: Settings) -> bool:
         return False
     if parts.path or parts.query or parts.fragment or parts.username or parts.password or not parts.netloc:
         return False
-    hosts = {
-        h.strip().lower() for h in (settings.website_hostname, ws.headers.get("host")) if h and h.strip()
-    }
+    own = settings.website_hostname.strip() or (ws.headers.get("host") or "").strip()
+    hosts = {own.lower()} if own else set()
     if parts.netloc not in hosts:
         return False
     if parts.scheme == "https":
@@ -113,20 +126,58 @@ async def admit(ws: WebSocket, roles: Iterable[str]) -> Principal | None:
     return principal
 
 
+RateKey = tuple[str, str, str]
+
+
+def _rate_states(ws: Any) -> dict[RateKey, _RateState]:
+    states = getattr(ws.app.state, "ws_rate", None)
+    if states is None:
+        states = {}
+        ws.app.state.ws_rate = states
+    return states
+
+
+async def hold_off(ws: WebSocket, key: RateKey, *, busy: bool = False) -> bool:
+    """Refuse (`1013 rate_limited`, retryable) a reconnect that comes too soon after a guard close on `key`.
+
+    `busy`: the route still sees the session as connected. If the socket holding it was closed by the guard,
+    it is only tearing down, so the owner is told to retry rather than refused as busy (1008, terminal).
+    Call after the owner check and before claiming the session; returns True if the socket was refused.
+    """
+    state = _rate_states(ws).get(key)
+    if state is None or state.closed_at is None:
+        return False
+    if _monotonic() - state.closed_at < RECONNECT_MIN_S or (busy and state.held):
+        _log.info("websocket reconnect held off")
+        await reject(ws, CLOSE_TRY_AGAIN, REASON_RATE)
+        return True
+    return False
+
+
 async def accept(
     ws: WebSocket,
     *,
     release: Callable[[], Any],
+    key: RateKey | None = None,
     max_frame_bytes: int | None = None,
+    max_frames_per_s: float | None = None,
 ) -> GuardedSocket:
-    """Accept the socket. If accept raises, run `release()` (undo the caller's claim), then re-raise."""
+    """Accept the socket. If accept raises, run `release()` (undo the caller's claim), then re-raise.
+
+    `key` = (endpoint, session ID, user OID): rate state shared with earlier sockets on the same key.
+    `max_frame_bytes` / `max_frames_per_s`: per-endpoint caps; the effective cap is the lower of these and the
+    shared `WS_*` value.
+    """
     try:
+        gs = GuardedSocket(
+            ws, _settings(ws), key=key, max_frame_bytes=max_frame_bytes, max_frames_per_s=max_frames_per_s
+        )
         await ws.accept()
     except BaseException as exc:
         release()
         _log.warning("websocket accept failed (%s)", type(exc).__name__)
         raise
-    return GuardedSocket(ws, _settings(ws), max_frame_bytes=max_frame_bytes)
+    return gs
 
 
 class _Bucket:
@@ -146,11 +197,29 @@ class _Bucket:
         return True
 
 
+class _RateState:
+    """Frame and byte buckets for one key, plus when the guard last closed a socket on it."""
+
+    def __init__(self, frames: _Bucket, nbytes: _Bucket) -> None:
+        self.frames, self.bytes = frames, nbytes
+        self.closed_at: float | None = None
+        self.held = False  # the latest socket on this key was closed by the guard
+        self.sockets: weakref.WeakSet[GuardedSocket] = weakref.WeakSet()
+
+    def idle(self, now: float) -> bool:
+        """No open socket, and long enough unused that a new state would be identical (full, no hold-off)."""
+        if len(self.sockets):
+            return False
+        refill = max(self.frames.capacity / self.frames.rate, self.bytes.capacity / self.bytes.rate)
+        last = max(self.frames.at, self.bytes.at, self.closed_at or self.frames.at)
+        return now - last >= max(refill, RECONNECT_MIN_S)
+
+
 def _frame_bytes(msg: dict[str, Any], cap: int) -> int:
-    """Size of a frame in bytes; text is only encoded when its length alone cannot decide against the cap."""
+    """Size of a frame in UTF-8 bytes; text longer than the cap in characters is over it without encoding."""
     text = msg.get("text")
     if text is not None:
-        if len(text) > cap or len(text) * 4 <= cap:
+        if len(text) > cap or text.isascii():
             return len(text)
         return len(text.encode("utf-8", "surrogatepass"))
     data = msg.get("bytes")
@@ -165,17 +234,41 @@ class GuardedSocket:
         ws: WebSocket,
         settings: Settings,
         *,
+        key: RateKey | None = None,
         max_frame_bytes: int | None = None,
-        clock: Callable[[], float] = time.monotonic,
+        max_frames_per_s: float | None = None,
+        clock: Callable[[], float] | None = None,
     ) -> None:
+        for name, value in (("max_frame_bytes", max_frame_bytes), ("max_frames_per_s", max_frames_per_s)):
+            if value is not None and not value > 0:
+                raise ValueError(f"{name} must be > 0")
         self.ws = ws
         self.max_frame_bytes = min(
             max_frame_bytes or settings.ws_max_frame_bytes, settings.ws_max_frame_bytes
         )
+        rate = min(max_frames_per_s or settings.ws_max_frames_per_s, settings.ws_max_frames_per_s)
+        burst = settings.ws_frame_burst
+        if rate < settings.ws_max_frames_per_s:  # keep the shared burst window (burst / rate seconds)
+            burst = max(1, math.floor(burst * rate / settings.ws_max_frames_per_s))
         self.heartbeat_s = settings.ws_heartbeat_s
-        self._frames = _Bucket(settings.ws_max_frames_per_s, settings.ws_frame_burst, clock)
-        byte_capacity = max(self.max_frame_bytes, 2 * settings.ws_max_bytes_per_s)
-        self._bytes = _Bucket(settings.ws_max_bytes_per_s, byte_capacity, clock)
+        self._clock = clock or _monotonic
+        states = _rate_states(ws) if key is not None else None
+        now = self._clock()
+        if states is not None:
+            for k in [k for k, st in states.items() if st.idle(now)]:
+                del states[k]
+        state = states.get(key) if states is not None else None
+        if state is None:
+            byte_capacity = max(self.max_frame_bytes, 2 * settings.ws_max_bytes_per_s)
+            state = _RateState(
+                _Bucket(rate, burst, self._clock),
+                _Bucket(settings.ws_max_bytes_per_s, byte_capacity, self._clock),
+            )
+            if states is not None:
+                states[key] = state
+        state.held = False
+        state.sockets.add(self)
+        self._state = state
         self._send_lock = asyncio.Lock()
         self.closed_code: int | None = None
 
@@ -189,12 +282,14 @@ class GuardedSocket:
         size = _frame_bytes(msg, self.max_frame_bytes)
         if size > self.max_frame_bytes:
             return await self._violation(CLOSE_TOO_BIG, REASON_TOO_BIG)
-        if not self._frames.take(1) or not self._bytes.take(size):
+        if not self._state.frames.take(1) or not self._state.bytes.take(size):
             return await self._violation(CLOSE_TRY_AGAIN, REASON_RATE)
         return msg
 
     async def _violation(self, code: int, reason: str) -> dict[str, Any]:
         self.closed_code = code
+        self._state.closed_at = self._clock()
+        self._state.held = True
         _log.warning("websocket closed by guard (%s)", reason)
         trace.get_current_span().add_event(
             "ws.guard.close", {"ws.close.code": code, "ws.close.reason": reason}

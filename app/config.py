@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     attempt_retention_days: int = 90
     # WebSocket guard (app.ws_guard), applied to every app WebSocket: per-frame cap (close 1009), frame and
     # byte rate caps (close 1013), application heartbeat interval (0 = off) and extra allowed Origins
-    # (comma-separated; the request host and WEBSITE_HOSTNAME are always allowed).
+    # (comma-separated; WEBSITE_HOSTNAME, or the request host when that is unset, is always allowed).
     ws_max_frame_bytes: int = 1 << 20
     ws_max_frames_per_s: float = 50.0
     ws_frame_burst: int = 100
