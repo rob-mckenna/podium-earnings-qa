@@ -503,7 +503,9 @@ PostgreSQL.
 `guard_swapped` / `picked_block_id` (additive, #46): `true` plus the block ID the model picked when a retrieval
 guard (child → parent, topic tiebreak) answered a different block than the picker chose; otherwise `false` / `null`
 (always for abstains and IR-rule redirects). Only the ID is returned, never that block's text. `confidence` stays
-the picker's; the UI labels such answers "swapped by guard".
+the picker's; the UI labels such answers "swapped by guard". Role rule: the server sends the real values only to
+callers holding `IR` or `Admin`; for everyone else (Executive) both keys are always present but forced to
+`false` / `null`, so the shape is the same for every role. Rehearsal `doc_search` never forwards them.
 
 `Scorecard`:
 ```json

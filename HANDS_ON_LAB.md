@@ -259,8 +259,9 @@ answer text must equal the approved bullets in `data/focus_questions.json`, and 
 | 4.9 | After 4.1, ask `What would put you at the low end of the EPS guide?` | **FQ-001-P1** (context = FQ-001) | Follow-up → if-pressed child |
 
 Each answer shows the approved bullets verbatim, a **Confidence** badge (plus a **Swapped by guard** label when a
-retrieval guard answered a different block than the picker chose; hover it for the picked block ID, and the
-confidence is the picker's score for that original pick), the page image with the block
+retrieval guard answered a different block than the picker chose, followed by the picked block ID, for example
+"Swapped by guard · picked FQ-001-P1"; shown to IR and Admin only, and the confidence is the picker's score for
+that original pick), the page image with the block
 highlighted (Executives always get the redacted image; IR gets a **Show internal** toggle), **If pressed**
 follow-ups, **See placemat**, and **Alternative candidates** (select one to switch the displayed block; **Back to
 best match** returns). A multi-part question shows one section per part. After an answer, the **Follow-up to …**

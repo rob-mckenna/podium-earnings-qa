@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from app.audio import AUDIO_EXTENSIONS, audio_base_type
-from app.auth import require_roles
+from app.auth import Principal, require_roles
 from app.retrieval.core import RetrievalCore, UnknownRetrieverError
 from app.retrieval.rules import RulesNotSeeded, load_rules_from_store
 
@@ -17,6 +17,7 @@ MAX_AUDIO_BYTES = 10 * 1024 * 1024
 
 router = APIRouter(prefix="/api/practice")
 _any_role = require_roles("Executive", "IR", "Admin")
+_GUARD_SWAP_ROLES = frozenset({"IR", "Admin"})
 
 
 class AskRequest(BaseModel):
@@ -40,14 +41,23 @@ def _core(request: Request) -> RetrievalCore:
     return RetrievalCore(state.adapters, state.settings, rules=rules)
 
 
+def _for_role(payload: dict[str, Any], principal: Principal) -> dict[str, Any]:
+    """#46: the guard-swap flag is for IR and Admin; everyone else gets the defaults (same shape, no data)."""
+    if not _GUARD_SWAP_ROLES & set(principal.roles):
+        for part in payload["parts"]:
+            part["guard_swapped"], part["picked_block_id"] = False, None
+    return payload
+
+
 @router.post("/ask")
-def ask(body: AskRequest, request: Request, _principal=Depends(_any_role)) -> dict[str, Any]:
+def ask(body: AskRequest, request: Request, principal: Principal = Depends(_any_role)) -> dict[str, Any]:
     if not body.question.strip():
         raise HTTPException(status_code=422, detail="question must not be blank")
     try:
-        return _core(request).ask(body.question, body.context_block_id, body.retriever).to_dict()
+        result = _core(request).ask(body.question, body.context_block_id, body.retriever)
     except UnknownRetrieverError as exc:
         raise HTTPException(status_code=422, detail="unknown retriever") from exc
+    return _for_role(result.to_dict(), principal)
 
 
 @router.post("/transcribe")

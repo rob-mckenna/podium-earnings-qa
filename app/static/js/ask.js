@@ -113,12 +113,13 @@ function renderPageView(section, block) {
 }
 
 // #46: the confidence shown is the picker's score for its original pick; only the picked ID is ever shown.
+// The server sends the flag to IR and Admin only.
 function guardSwapBadge(pickedId) {
   const picked = pickedId ? `the picked block ${pickedId}` : "the picked block";
   return el("span", {
     className: "badge guard",
     title: `A retrieval guard replaced ${picked} with this approved answer; confidence is the picker's score for the original pick.`,
-  }, "Swapped by guard");
+  }, pickedId ? `Swapped by guard · picked ${pickedId}` : "Swapped by guard");
 }
 
 // All answer text below is the approved text exactly as returned by the API (textContent only).

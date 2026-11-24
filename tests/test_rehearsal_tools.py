@@ -112,7 +112,7 @@ def test_the_panel_figures_come_from_the_block_not_from_what_was_said(tools):
 
 
 def test_doc_search_never_forwards_the_guard_swap_flag(ingested, ingested_settings):
-    """#46 B1: rehearsal is open to Executives, so a swapped answer must reach the tool output as the final ID only."""
+    """#46 B1: rehearsal is open to Executives, so a swapped answer reaches the tool as the final ID only."""
     import dataclasses
 
     from app.models import Candidate
