@@ -109,3 +109,22 @@ def test_the_panel_figures_come_from_the_block_not_from_what_was_said(tools):
     [card] = [e for e in res.events if e.type == "scorecard"]
     assert "9.99" not in json.dumps(card.data["points"][0]["text"])
     assert "9.99" not in json.dumps(tools.panel("FQ-001").data)
+
+
+def test_doc_search_never_forwards_the_guard_swap_flag(ingested, ingested_settings):
+    """#46 B1: rehearsal is open to Executives, so a swapped answer must reach the tool output as the final ID only."""
+    import dataclasses
+
+    from app.models import Candidate
+    from tests.test_retrieval_core import FixedPicker, FixedRetriever
+
+    hits = [Candidate("FQ-001-P1", 0.70, "t", "variant"), Candidate("FQ-001", 0.65, "t", "variant")]
+    adapters = dataclasses.replace(
+        ingested[0], retrievers={"search": FixedRetriever(hits)}, picker=FixedPicker("FQ-001-P1", 0.95)
+    )
+    res = RehearsalTools(RetrievalCore(adapters, ingested_settings), adapters, "sess-1").doc_search(
+        "a question"
+    )
+    assert [m["block_id"] for m in res.output["matches"]] == ["FQ-001"]
+    dump = json.dumps(res.output) + json.dumps([e.data for e in res.events])
+    assert "guard_swapped" not in dump and "picked_block_id" not in dump
