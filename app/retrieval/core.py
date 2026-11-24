@@ -74,6 +74,9 @@ class PartResult:
     match: dict[str, Any] | None = None
     alternatives: list[dict[str, Any]] = field(default_factory=list)
     timings: dict[str, int] = field(default_factory=dict)
+    # #46 option C: set only on an answered part whose block a guard swapped; ID only, never the block's text.
+    guard_swapped: bool = False
+    picked_block_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -84,6 +87,8 @@ class PartResult:
             "match": self.match,
             "alternatives": self.alternatives,
             "timings": self.timings,
+            "guard_swapped": self.guard_swapped,
+            "picked_block_id": self.picked_block_id,
         }
 
 
@@ -214,6 +219,8 @@ class RetrievalCore:
                         children = self._children(final_id)
                     result.abstained = False
                     result.match = self._match(blocks[final_id], confidence, children)
+                    if final_id != picked_id:
+                        result.guard_swapped, result.picked_block_id = True, picked_id
                     result.alternatives = [
                         {"block_id": c.block_id, "topic": blocks[c.block_id].get("topic"), "score": c.score}
                         for c in candidates

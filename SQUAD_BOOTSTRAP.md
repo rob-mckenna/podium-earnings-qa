@@ -494,10 +494,16 @@ PostgreSQL.
               "pages": [19, 20], "regions": [{"page": 19, "polygon": [0.92, 1.1, 10.1, 1.1, 10.1, 3.2, 0.92, 3.2]}],
               "placemat_ref": "PM-HB", "confidence": 0.91},
     "alternatives": [{"block_id": "FQ-005", "topic": "...", "score": 0.62}],
+    "guard_swapped": false, "picked_block_id": null,
     "timings": {"rules_ms": 1, "split_ms": 0, "embed_ms": 80, "search_ms": 120, "pick_ms": 650, "pg_ms": 15, "total_ms": 870}
   }]
 }
 ```
+
+`guard_swapped` / `picked_block_id` (additive, #46): `true` plus the block ID the model picked when a retrieval
+guard (child → parent, topic tiebreak) answered a different block than the picker chose; otherwise `false` / `null`
+(always for abstains and IR-rule redirects). Only the ID is returned, never that block's text. `confidence` stays
+the picker's; the UI labels such answers "swapped by guard".
 
 `Scorecard`:
 ```json
