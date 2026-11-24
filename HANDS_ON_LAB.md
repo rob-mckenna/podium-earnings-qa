@@ -379,6 +379,9 @@ Setup: **IR console** (`live-ir.html`) on the laptop as ir-demo; **Executive vie
 iPad as exec-demo. IR creates a session: **Script → SIM-A**, gate **IR**, speed ×1; the iPad opens the session
 link. The console lists who is viewing. Reminder cards appear on the IR console; the iPad shows a card only after IR
 taps **Show to executive**.
+Optional: create a second session with gate **Executive**. When a proposal is ready the iPad shows the
+question number and "Podium proposal ready" with **Confirm**; the approved text appears only after the tap. IR can
+still act on any question that is open, not only the latest one.
 
 | Moment in SIM-A | Expected |
 |---|---|
@@ -390,7 +393,8 @@ taps **Show to executive**.
 | Casey Novak: stars, then MA margin target | **FQ-004**, then **FQ-005-P1**. **Override drill:** pick **FQ-005** instead and click **Override** — the iPad switches |
 
 Run **SIM-B**: press-report question → **FQ-R01** (deterministic, rule fires mid-sentence); GLP-1 interruption →
-**FQ-009-P1** + reminder **GLP-1**; Europe → **Abstain**, click **Take offline** (iPad shows "Take offline");
+**FQ-009-P1** + reminder **GLP-1**; Europe → **Abstain**, click **Take offline** (the iPad clears quietly; it
+never shows "offline" text);
 regional client → **FQ-R04**.
 
 Open **Discussion tracker** (open vs answered questions) and **Audit**: every proposal vs IR selection with

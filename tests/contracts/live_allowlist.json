@@ -6,6 +6,10 @@
     "Admin": "ir"
   },
   "event_types": {
+    "heartbeat": {
+      "ir": "always",
+      "exec": "always"
+    },
     "session.state": {
       "ir": "always",
       "exec": "always"

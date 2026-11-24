@@ -13,7 +13,7 @@
   "properties": {
     "type": {
       "type": "string",
-      "pattern": "^[a-z]+(\\.[a-z_]+)+$"
+      "pattern": "^[a-z]+(\\.[a-z_]+)*$"
     },
     "session_id": {
       "$ref": "common.json#/$defs/session_id"
@@ -24,9 +24,7 @@
       "minimum": 0
     },
     "ts": {
-      "description": "Server clock, UTC.",
-      "type": "string",
-      "format": "date-time"
+      "$ref": "common.json#/$defs/ts"
     },
     "data": {
       "type": "object"

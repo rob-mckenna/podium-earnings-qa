@@ -48,8 +48,7 @@
                 "$ref": "common.json#/$defs/stream"
               },
               "connected_at": {
-                "type": "string",
-                "format": "date-time"
+                "$ref": "common.json#/$defs/ts"
               }
             },
             "additionalProperties": false

@@ -249,7 +249,7 @@ def test_executive_allowlist_is_exactly_the_d5_set_plus_heartbeat():
 
 
 def test_bootstrap_allowlist_table_matches_the_json():
-    rows = re.findall(r"^\| `([a-z]+\.[a-z_.]+)` \|[^|]*\| ([^|]+) \| ([^|]+) \|$", LIVE_TEXT, flags=re.M)
+    rows = re.findall(r"^\| `([a-z]+(?:\.[a-z_]+)*)` \|[^|]*\| ([^|]+) \| ([^|]+) \|$", LIVE_TEXT, flags=re.M)
     table = {}
     for event_type, ir, ex in rows:
         exec_cell = ex.strip()
