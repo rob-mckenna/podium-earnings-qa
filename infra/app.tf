@@ -90,9 +90,10 @@ resource "azurerm_linux_web_app" "main" {
     http2_enabled          = true
     minimum_tls_version    = "1.2"
     vnet_route_all_enabled = var.route_all_outbound_through_vnet
-    # 256 KiB WebSocket message cap (uvicorn default 16 MiB, #37 S3): above the largest frame the app accepts
-    # (rehearsal audio, 128 Ki base64 chars plus the JSON envelope), so the app's own size errors still apply.
-    app_command_line = "uvicorn app.main:app --host 0.0.0.0 --port 8000 --ws-max-size 262144"
+    # #37 S3: uvicorn bounds each WebSocket message before the app reads it (default 16 MiB after inflate).
+    # 1 MiB = WS_MAX_FRAME_BYTES, so every smaller app cap still closes with the app's own code; no
+    # permessage-deflate, so the cap is wire bytes and there is no decompression amplification.
+    app_command_line = "uvicorn app.main:app --host 0.0.0.0 --port 8000 --ws-max-size 1048576 --ws-per-message-deflate false"
 
     ip_restriction_default_action = length(var.allowed_ip_cidrs) > 0 ? "Deny" : "Allow"
 
