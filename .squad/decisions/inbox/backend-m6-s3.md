@@ -24,8 +24,9 @@
 - **Create.** Returns 201. With `source: script`, a missing `script_id` defaults to the first script in
   `data/live_simulation_script.json`. An unknown `script_id`, or a `script_id` sent with `source: microphone`,
   is a 422 validation error.
-- **`exec_link`** is `/static/live-exec.html#session={id}`. The fragment keeps the session ID out of server and
-  proxy logs. S5 owns the page.
+- **`exec_link`** is `/static/live-exec.html#session={id}`. The fragment keeps the session ID out of the page
+  request and its Referer; the WS and REST paths still carry it, which is acceptable because the ID is not a
+  credential (Rob, #90). S5 owns the page.
 - **`GET /audit`** returns `{"rows": [...], "audit_write_failures": n}`. Rows omit `actor_oid`, which is still
   stored for retention and investigation.
 - **Max duration** (`LIVE_MAX_SESSION_S`) is polled once a second in real time. It ends the session with

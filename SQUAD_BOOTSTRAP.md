@@ -549,7 +549,7 @@ PostgreSQL.
 | POST | `/api/live/sessions/{id}/select` | IR, Admin; Executive only when gate=`exec` and only `confirm` (D11) | `{question_id, part, block_id|null, action}` → `{display_id|null}`; rules and errors under "Live contract" below |
 | POST | `/api/live/sessions/{id}/reminders/{reminder_event_id}/show` | IR, Admin | D5 one tap: send a triggered reminder to the Executive stream; idempotent; `200 {}`; 404 `unknown_reminder` |
 | POST | `/api/live/sessions/{id}/turn` | IR, Admin | `{speaker_role: "analyst"|"executive"|"operator", follow_up?: bool}` — IR speaker and follow-up buttons (D6); emits `turn.updated`; `200 {}` |
-| GET | `/api/live/sessions/{id}/tracker` · `/audit` | IR, Admin | Open questions (`tracker.updated` data); selection audit rows (§6) with `actor_name` and `actor_role`, never `actor_oid` (the OID stays server side) |
+| GET | `/api/live/sessions/{id}/tracker` · `/audit` | IR, Admin | Open questions (`tracker.updated` data); `/audit` → `{rows, audit_write_failures}`: selection audit rows (§6) with `actor_name` and `actor_role`, never `actor_oid` (the OID stays server side), and the number of `selection_audit` writes that failed in this session (non-zero means the audit may be incomplete; Security, #85; Rob, S3) |
 | WS | `/ws/live/{session_id}?role=ir|exec` | `ir`: IR, Admin · `exec`: Executive, IR, Admin | Live events, filtered per stream on the server (below) |
 | WS | `/ws/live/{session_id}/audio` | IR, Admin | Microphone PCM16 frames (frame format in S4); audio is forwarded to transcription, never stored or logged; frame format is frozen with the microphone slice; one per session: a second gets 1008, only the same user's reconnect after a guard close gets 1013 (Rob, #75 Lead Q3) |
 | POST | `/api/eval/run` | Admin | `{suite, retriever}` → run ID; `GET /api/eval/runs`, `/api/eval/runs/{id}` |
@@ -754,6 +754,8 @@ Example `ir` stream (one SIM-A session; snapshot at seq 0, then broadcasts):
 {"type": "session.state", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 19, "ts": "2027-01-29T13:03:35.000Z", "data": {"status": "stopped", "source": "script", "script_id": "SIM-A", "speed": 1, "gate": "ir", "input": "ok", "display": {"status": "offline", "display_id": null, "question_id": null, "part": null, "block_id": null}}}
 ```
 
+C-1's own `viewers.updated` (its connect counts as a change) is left out of this excerpt (Rob, S3).
+
 The same session on the `exec` stream (the iPad joined at 13:00:34; its own seq, no gaps; IR's **Take
 offline** at 13:02:50 reaches the iPad as a plain `cleared`):
 
@@ -880,6 +882,7 @@ a render can race a new `exec.display`. Only a malformed frame or any other type
 | 409 | `proposal_changed` | `confirm` with a `block_id` that is not the current proposal |
 | 409 | `nothing_to_confirm` | `confirm` on a part that abstained or has no proposal yet |
 | 422 | `unknown_block` | `override` with a block ID that is not an approved, non-placemat block; other body errors use FastAPI's 422 list |
+| 429 | `rate_limited` | More than `LIVE_SELECT_MAX_PER_S` requests per second (burst twice that) from one user (OID) in this session; each user in each session has its own budget. Checked in the route after the 404 and 403 checks, before any session state (Rob, S3; Security #85 condition 3) |
 
 ```jsonl select
 {"question_id": "Q-1", "part": 0, "block_id": null, "action": "confirm"}
@@ -893,6 +896,7 @@ a render can race a new `exec.display`. Only a malformed frame or any other type
 {"detail": "unknown_question"}
 {"detail": "proposal_changed"}
 {"detail": "nothing_to_confirm"}
+{"detail": "rate_limited"}
 ```
 
 **WebSocket close codes** (every refusal is accept-then-close, as in Rehearsal, so the browser sees the code
@@ -938,6 +942,7 @@ resumable by its owner within `REHEARSAL_RESUME_GRACE_S`. Only 1008 tells the pa
 | `LIVE_MAX_VIEWERS` | `10` | `/ws/live/{id}` sockets per session across both streams (D10); the audio socket is not counted; over a cap closes 1013 `rate_limited` (§7) |
 | `LIVE_IR_RESERVED_VIEWERS` | `2` | Of `LIVE_MAX_VIEWERS`, slots only `role=ir` (IR/Admin) sockets may use (Rob, B2); must be below `LIVE_MAX_VIEWERS`, else startup fails |
 | `LIVE_MAX_SOCKETS_PER_USER` | `3` | `/ws/live/{id}` sockets one user (OID) may hold per session, both streams (Rob, B2); one more closes 1013 `rate_limited` |
+| `LIVE_SELECT_MAX_PER_S` | `5` | `POST /api/live/sessions/{id}/select` requests per second per user (OID) per session, burst twice that; over it is 429 `rate_limited` (§7; Rob, S3) |
 | `LIVE_VIEWERS_COALESCE_MS` | `1000` | At most one `viewers.updated` per window per session; changes within it are merged and only the merged event is stored (§7) |
 | `LIVE_MIC_COMMIT_SILENCE_MS` | `700` | Microphone mode: the app commits the transcription audio buffer at each pause of at least this long (`turn_detection: null`, no server VAD; Rob, S4) |
 | `LIVE_MIC_FORCE_COMMIT_MS` | `3000` | Microphone mode: forced commit when this long passes without one (Rob, S4) |

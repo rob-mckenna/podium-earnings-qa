@@ -20,6 +20,8 @@ import asyncio
 import contextlib
 import functools
 import logging
+import math
+import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -28,6 +30,7 @@ from typing import Any
 from app.live.clock import iso_ms
 from app.live.runner import run_script
 from app.live.session import LiveSession
+from app.ws_guard import _Bucket as TokenBucket
 
 log = logging.getLogger("app.live")
 
@@ -111,6 +114,7 @@ class LiveHandle:
         self._last_viewers_at: float | None = None
         self._flush: asyncio.TimerHandle | None = None
         self._viewers_lock = asyncio.Lock()
+        self._select_buckets: dict[str, TokenBucket] = {}
 
     # ------------------------------------------------------------------ executors
 
@@ -134,11 +138,28 @@ class LiveHandle:
 
     def detach(self, fn: Callable[..., Any]) -> None:
         """Unsubscribe without awaiting, so it also runs from a cancelled socket handler (a cancelled task
-        cannot await the executor; the frames queued meanwhile are dropped with the connection)."""
-        try:
-            self._control.submit(self.session.unsubscribe, fn)
-        except RuntimeError:  # executor already shut down: the session has ended
-            self.session.unsubscribe(fn)
+        cannot await the executor; the frames queued meanwhile are dropped with the connection). Never on the
+        loop: after `ended` the executors are gone and an input call may still hold the session lock, so the
+        unsubscribe runs on its own short-lived thread (Lead B1, Security condition 1)."""
+        if not self._shut:
+            try:
+                self._control.submit(self.session.unsubscribe, fn)
+                return
+            except RuntimeError:  # shut down between the check and the submit
+                pass
+        threading.Thread(target=self.session.unsubscribe, args=(fn,), name="live-detach", daemon=True).start()
+
+    def select_allowed(self, oid: str) -> bool:
+        """`/select` rate limit (§7 429 `rate_limited`): one token bucket per user (OID) in this session,
+        `LIVE_SELECT_MAX_PER_S` per second with a burst of twice that, so no user's flood reaches the control
+        executor or spends another user's or session's budget."""
+        bucket = self._select_buckets.get(oid)
+        if bucket is None:
+            rate = self.settings.live_select_max_per_s
+            bucket = self._select_buckets[oid] = TokenBucket(
+                rate, max(1, math.floor(2 * rate)), self.clock.monotonic
+            )
+        return bucket.take(1)
 
     # ------------------------------------------------------------------ lifecycle
 

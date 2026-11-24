@@ -68,6 +68,8 @@ class Settings(BaseSettings):
     live_viewers_coalesce_ms: int = 1000
     live_ws_max_frame_bytes: int = 4096
     live_ws_max_frames_per_s: float = 10.0
+    # `/select` requests per second per user (OID) per session, burst twice that; over it is 429 (§7).
+    live_select_max_per_s: float = 5.0
     speech_diarization_enabled: bool = False
     speech_resource_id: str = ""
 
@@ -162,6 +164,7 @@ class Settings(BaseSettings):
             "live_max_sockets_per_user",
             "live_ws_max_frame_bytes",
             "live_ws_max_frames_per_s",
+            "live_select_max_per_s",
         ):
             if getattr(self, name) <= 0:
                 raise ValueError(f"{name.upper()} must be > 0")

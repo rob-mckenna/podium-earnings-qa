@@ -2,8 +2,9 @@
 
 REST controls go to the session's control executor (`app.live.transport`); `/ws/live/{id}?role=ir|exec` runs
 on the shared WebSocket guard (`app.ws_guard`). Roles come only from the validated principal: create, start,
-stop, turn, show, tracker and audit are IR/Admin; `/select` is IR/Admin, or an Executive confirm on a gate
-`exec` session (checked inside the session). An unknown session is 404 `session_not_found` before any 403.
+stop, turn, show, tracker and audit are IR/Admin; `/select` is IR/Admin, or an Executive blind confirm on a
+gate `exec` session (checked in the route and again inside the session), rate-limited per user per session
+(429 `rate_limited`). An unknown session is 404 `session_not_found` before any 403.
 Nothing here generates text: the Executive gets block IDs only after a human confirm or override.
 """
 
@@ -103,7 +104,8 @@ def _urls(session_id: str) -> dict[str, str]:
     return {
         "ws_url": f"/ws/live/{session_id}?role=ir",
         "exec_ws_url": f"/ws/live/{session_id}?role=exec",
-        # The fragment keeps the session ID out of request URLs and access logs (D10: the link carries it).
+        # The fragment keeps the session ID out of the page request (and so its Referer); the WS and REST
+        # paths still carry it in their URLs, acceptable because the ID is not a credential (Rob, S3).
         "exec_link": f"/static/live-exec.html#session={session_id}",
     }
 
@@ -203,6 +205,14 @@ async def select(
     role = acting_role(principal)
     if role is None:
         raise _deny(403, "forbidden")
+    # D11 in the route too (Security S3 condition 3; the session checks again): an Executive may only confirm
+    # blind on a gate=exec session, so its other requests never queue on the control executor.
+    if role == "Executive" and (
+        body.action != "confirm" or body.block_id is not None or handle.session.cfg.gate != "exec"
+    ):
+        raise _deny(403, "forbidden")
+    if not handle.select_allowed(principal.oid):
+        raise _deny(429, "rate_limited")
     display_id = await _live(
         handle,
         handle.session.select,

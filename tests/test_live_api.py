@@ -9,6 +9,8 @@ or internal text.
 from __future__ import annotations
 
 import asyncio
+import functools
+import inspect
 import json
 import logging
 import time
@@ -21,6 +23,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from app import ws_guard
 from app.live.clock import VirtualClock
+from app.live.session import LiveSession
 from app.main import create_app
 from tests.conftest import DATA_DIR, make_settings
 from tests.live_fakes import (
@@ -315,6 +318,112 @@ def test_controls_are_ir_admin_only_and_unknown_sessions_are_404_first():
         assert unknown.status_code == 404 and unknown.json() == {"detail": "unknown_reminder"}
         for detail in (missing, not_active, unknown):
             assert errors(detail.json(), "live.error.json") == []
+
+
+def test_executive_non_confirm_select_is_forbidden_in_the_route_before_the_session(monkeypatch):
+    """Lead B2 (D11, Security S3 condition 3): the route rejects an Executive's override, clear, offline,
+    named confirm or gate=ir confirm with 403 before the request reaches the session's control executor."""
+    calls = []
+    real = LiveSession.select
+    monkeypatch.setattr(LiveSession, "select", lambda self, *a: calls.append(a) or real(self, *a))
+    with live_app() as client:
+        ex_sid = create(client, gate="exec")["session_id"]
+        ir_sid = create(client)["session_id"]
+        exec_headers = as_role("Executive")
+        base = {"question_id": "Q-1", "part": 0}
+        missing = client.post(
+            "/api/live/sessions/nope/select",
+            json={**base, "block_id": None, "action": "clear"},
+            headers=exec_headers,
+        )
+        assert missing.status_code == 404 and missing.json() == {"detail": "session_not_found"}
+        for sid, body in (
+            (ex_sid, {**base, "block_id": "FQ-001", "action": "override"}),
+            (ex_sid, {**base, "block_id": None, "action": "clear"}),
+            (ex_sid, {**base, "block_id": None, "action": "offline"}),
+            (ex_sid, {**base, "block_id": "FQ-001", "action": "confirm"}),
+            (ir_sid, {**base, "block_id": None, "action": "confirm"}),
+        ):
+            r = client.post(f"/api/live/sessions/{sid}/select", json=body, headers=exec_headers)
+            assert r.status_code == 403 and r.json() == {"detail": "forbidden"}, body
+        assert calls == [], "rejected in the route, never queued on the control executor"
+        blind = client.post(
+            f"/api/live/sessions/{ex_sid}/select",
+            json={**base, "block_id": None, "action": "confirm"},
+            headers=exec_headers,
+        )
+        assert blind.json() == {"detail": "session_not_active"} and len(calls) == 1, (
+            "a blind confirm goes through"
+        )
+
+
+def test_select_is_rate_limited_per_user_per_session():
+    """Rob, S3: 429 `rate_limited` over LIVE_SELECT_MAX_PER_S (burst twice that), one budget per user (OID)
+    per session, checked in the route before the session (a not-started session answers 409 when allowed)."""
+    with live_app(live_select_max_per_s=1) as client:
+        clock = client.app.state.live_clock
+        sid = create(client)["session_id"]
+        other_sid = create(client)["session_id"]
+        body = {"question_id": "Q-1", "part": 0, "block_id": None, "action": "confirm"}
+
+        def select(session_id: str, role: str = "IR") -> tuple[int, str]:
+            r = client.post(f"/api/live/sessions/{session_id}/select", json=body, headers=as_role(role))
+            return r.status_code, r.json()["detail"]
+
+        under = (409, "session_not_active")
+        assert [select(sid), select(sid)] == [under, under], "the burst (2) is allowed"
+        over = client.post(f"/api/live/sessions/{sid}/select", json=body)
+        assert over.status_code == 429 and over.json() == {"detail": "rate_limited"}
+        assert errors(over.json(), "live.error.json") == []
+        assert select(sid, "Admin") == under, "another user in the same session has their own budget"
+        assert select(other_sid) == under, "the same user in another session has their own budget"
+        clock.advance(1)
+        assert [select(sid), select(sid)] == [under, (429, "rate_limited")], "one token per second refills"
+
+
+def test_no_live_session_call_runs_on_the_event_loop(monkeypatch):
+    """Security S3 condition 1 (Lead B1): every public `LiveSession` call, including the socket teardown's
+    unsubscribe after the session has ended, runs off the event loop."""
+    on_loop: list[str] = []
+
+    def probe(name: str, fn: Any) -> Any:
+        @functools.wraps(fn)
+        def wrapper(*args: Any, **kw: Any) -> Any:
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                pass
+            else:
+                on_loop.append(name)
+            return fn(*args, **kw)
+
+        return wrapper
+
+    for name, attr in list(vars(LiveSession).items()):
+        if not name.startswith("_") and inspect.isfunction(attr):
+            monkeypatch.setattr(LiveSession, name, probe(name, attr))
+    with live_app() as client:
+        sid = create(client)["session_id"]
+        session = client.app.state.live[sid].session
+        with (
+            client.websocket_connect(f"/ws/live/{sid}?role=ir") as ir,
+            client.websocket_connect(f"/ws/live/{sid}?role=exec", headers=as_role("Executive")) as ex,
+        ):
+            client.post(f"/api/live/sessions/{sid}/start")
+            p = first_proposed(recv_until(ir, status_is("stopped")))
+            body = {"question_id": p["question_id"], "part": p["part"], "block_id": None, "action": "confirm"}
+            assert client.post(f"/api/live/sessions/{sid}/select", json=body).status_code == 200
+            recv_until(ex, lambda f: f["type"] == "exec.display")
+            ex.send_json({"type": "ack", "display_id": 1})
+            assert client.get(f"/api/live/sessions/{sid}/tracker").status_code == 200
+            client.post(f"/api/live/sessions/{sid}/stop")
+            drain_to_close(ir)
+            drain_to_close(ex)
+        deadline = time.monotonic() + 5
+        while session._subscribers and time.monotonic() < deadline:
+            time.sleep(0.01)
+    assert on_loop == []
+    assert session._subscribers == [], "both sockets still unsubscribe after the session ended"
 
 
 def test_create_returns_the_contract_fields_and_validates_the_body():
