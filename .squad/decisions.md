@@ -754,6 +754,293 @@ must model the same contract; reject unsupported uploads before they reach the m
   upgrade `missing` to `incorrect` on a figure mismatch; #57 `incorrect` with an unrelated quote when no figure
   check applies.
 
+### 2026-11-23: Guard 1 margin is per retriever (#47, E-047)
+**By:** Backend
+
+- **Root cause:** Guard 1 compared an absolute 0.10 child-over-parent gap on both retrievers, but the scores are
+  on different scales. Search scores are the semantic reranker score / 4, so 0.10 is only 0.4 of one documented
+  relevance band (https://learn.microsoft.com/azure/search/semantic-search-overview#how-results-are-scored).
+  E-047 on search: FQ-019-P1 0.8086 vs FQ-019 0.5955 (gap 0.213, under one band), picker 0.98 -> no swap ->
+  confident wrong. pgvector gaps for the same items are 0.016-0.031, so the guard always swapped there.
+- **Change:** `CHILD_OVER_PARENT_MARGIN` is replaced by `CHILD_OVER_PARENT_MARGIN_SEARCH` (0.25 = one reranker
+  band) and `CHILD_OVER_PARENT_MARGIN_PGVECTOR` (0.10, unchanged), the same pattern as Guard 2's family margins.
+  Not in SQUAD_BOOTSTRAP §8 or Terraform. The threshold, confidence, abstain semantics and API are unchanged; the
+  guard can only swap a child to its own parent, never to another family.
+- **Replay on the #45 Azure logs (8 runs + eval5):** search changes only E-047 (-> FQ-019, correct) and E-116
+  part 2 (FQ-003-P1 -> FQ-003, listed acceptable). Cold children (lab 4.4, E-095) and context follow-ups are
+  untouched. pgvector is unchanged.
+
+### 2026-11-23: Guard-swap flag on Ask parts (#46, option C, approved by Rob McKenna)
+**By:** Backend
+
+- Each `AskResult` part gains `guard_swapped` (bool) and `picked_block_id` (string or null), placed beside
+  `alternatives`. They are `true` plus the model's pick only when the part answered and a retrieval guard
+  (child to parent, topic tiebreak) changed the block. Otherwise they are `false` / `null`, which always covers
+  abstains and IR-rule redirects. Only the ID is returned, never that block's text.
+- `confidence` is unchanged (the picker's). Option B (`conf * min(1, swapped/picked)`) is **dropped**, not
+  deferred (Rob McKenna): in the post-#64 replay it prevented no confident-wrong answers and left the newly
+  allowed swaps only 0.02–0.04 above 0.70. #46 closes with this PR.
+- Role rule (Lead review B1): `/api/practice/ask` sends the real values only to IR or Admin; Executives get the
+  keys forced to `false` / `null` (same shape for every role). Rehearsal `doc_search` never forwards them.
+- The contract text is the `AskResult` block in SQUAD_BOOTSTRAP.md section 7 (the brief said section 6, but that
+  section has no AskResult). `match_log` already records `picked`/`final`, so there is no schema change.
+
+### 2026-11-24: M6 I1 — uvicorn `--ws-max-size 1048576 --ws-per-message-deflate false` (#37 S3, PR #77)
+**By:** Infra
+
+- **What:** `infra/app.tf` startup is now
+  `uvicorn app.main:app --host 0.0.0.0 --port 8000 --ws-max-size 1048576 --ws-per-message-deflate false`.
+  Applied to the demo with a saved plan (in place, web app `app_command_line` only).
+- **Why 1 MiB:** uvicorn's default bound is 16 MiB, applied after permessage-deflate inflation and before the app
+  sees the message (Security, PR #74 finding 2). 1 MiB equals `WS_MAX_FRAME_BYTES` (S1 guard default), so every
+  app cap is reachable and closes with the app's own code: live control 4,096 B and live audio 65,536 B (S0),
+  rehearsal audio 128 Ki base64 chars and the rehearsal/guard 1 MiB frame cap. The transport bound only catches
+  frames the app would reject anyway. (A first cut used 256 KiB; replaced so the guard's 1 MiB default is not dead.)
+- **Rehearsal frame sizes:** the browser sends 100 ms PCM16 at 24 kHz = 4,800 B → 6,400 base64 chars ≈ 6.5 KB per
+  JSON frame, far under every cap. Live audio at 64 KiB allows ~1.3 s of raw PCM16 per frame.
+- **Why no deflate:** the cap then counts wire bytes; no decompression amplification. Base64 PCM barely compresses,
+  so bandwidth cost is small. Clients that offer deflate get no extension (verified locally with uvicorn 0.54.0).
+- **Contract note (for S0):** an oversize message refused by uvicorn closes 1009 with the websockets library's own
+  reason, not `message_too_big`; the app sees `websocket.disconnect`. If `WS_MAX_FRAME_BYTES` is ever raised above
+  1 MiB, `app.tf` must change with it.
+- `scripts/run-local.sh` still uses uvicorn defaults (not changed in I1; owner's call).
+
+### 2026-11-24: M6 S1 — shared WebSocket guard (PR #74)
+**By:** Backend · **Branch:** `squad/m6-ws-hardening` · **Refs:** #37 (S1, S4, S7), #60
+
+- Every app WebSocket goes through `app/ws_guard.py`: `admit` (Origin + Easy Auth/mock principal + role, server
+  side) → route's own owner/session check → `accept(release=...)` → `GuardedSocket.receive/send_json/heartbeat`.
+- Close codes and reasons (S0 should freeze these): `1008 session_unavailable` for origin, identity, role, owner,
+  busy or unknown session (one generic reason; the socket is accepted first so the browser sees the code);
+  `1009 too_big`; `1013 rate_limited`. After 1009/1013 nothing more is read from the socket.
+- Origin: required. Allowed = `WEBSITE_HOSTNAME` (when set, the request `Host` is not trusted; otherwise the request
+  host), or an entry in `WS_ALLOWED_ORIGINS`. https only, except mock mode and localhost (`run-local.sh`).
+- New settings (defaults): `WS_MAX_FRAME_BYTES=1048576`, `WS_MAX_FRAMES_PER_S=50`, `WS_FRAME_BURST=100`,
+  `WS_MAX_BYTES_PER_S=524288`, `WS_HEARTBEAT_S=20` (0 = off), `WS_ALLOWED_ORIGINS=""`. §8 table text is left to S0.
+- Heartbeat is an application frame `{"type": "heartbeat"}`; live sockets may pass their own envelope factory.
+- A guard 1009/1013 on rehearsal counts as a drop: the session stays resumable by its owner within the grace.
+  **Decided by Rob, Q7 (#7 comment 7124876496)**; 1008 is the only terminal code, live sockets included.
+- Revision (Tester, #74 reviews): rate buckets are keyed by (endpoint, session ID, user OID) via
+  `accept(key=...)`, so a reconnect carries the debt forward. `hold_off()` answers a reconnect within
+  `RECONNECT_MIN_S` (1 s) of a guard close, or while that closed socket still holds the session, with a retryable
+  `1013 rate_limited`, never 1008. Routes may pass `max_frame_bytes` / `max_frames_per_s`; both only lower the shared
+  `WS_*` caps (`min`), and a lowered rate scales the burst to keep the shared window (`burst * rate / WS rate`).
+  The byte-rate bucket counts text in UTF-8 bytes.
+
+### 2026-11-24: #53 — `match_log` retention (eval rows exempt)
+**By:** Backend · **Branch:** `squad/53-match-log-retention` (base `squad/m6-live`) · **Prerequisite for:** M6 (#7, B3)
+
+- `match_log` rows are deleted after `ATTEMPT_RETENTION_DAYS` (default 90) by `ts`, in the existing purge
+  (`app.retention`, startup then daily; same `Database.run` transaction, `PURGE_TIMEOUT_S` and
+  statement_timeout, span `retention.purge` with `podium.purged.match_log`). No new setting: the question text
+  is user data of the same kind as practice and rehearsal data. A row exactly at the cutoff is kept.
+- **Covered modes:** every mode except `eval` — `ask`, `flashcard`, `rehearsal` and `live` (and any future mode).
+  SQL: `DELETE FROM match_log WHERE ts < %s AND mode IS DISTINCT FROM 'eval'` (parameterised).
+- **Eval rows:** identified by `mode = 'eval'` (the existing §6 column; constant `MATCH_LOG_EVAL_MODE` in
+  `app/adapters/pg_schema.py`). No schema change. They are exempt because the M7 evaluation suite asks only
+  synthetic questions from `data/` and reads these rows; no user or analyst question is written with `eval`.
+  `mode` is not settable from any API (`core.ask(mode=...)` is a Python argument; the Ask body is
+  `extra="forbid"`). M7 must keep it that way: a live-suite replay of a SIM script uses `eval`, a real call uses
+  `live`.
+- Logs and spans carry counts only. The table is skipped if it doesn't exist yet (`to_regclass`); no DDL.
+
+### 2026-11-24: M6 S0 — live contract freeze (Backend)
+
+**By:** Backend (requested by Rob McKenna). PR: M6 S0 into `squad/m6-live`.
+
+**What:** SQUAD_BOOTSTRAP.md §3.7/§6/§7/§8 now freeze the live contract; JSON Schemas and the per-stream
+allow-list live in `tests/contracts/`, checked by `tests/test_live_contract.py`. Applies Rob's D2, D3, D5, D6,
+D8 (partials persisted), D9, D10, D11.
+
+**Contract choices beyond the Lead's frozen list (own; for Lead/Security review):**
+- Two streams per session (`ir`, `exec`), `seq` per stream; connect snapshots repeat the current seq and are not
+  stored. A `role=exec` socket gets the exec stream whatever roles the principal holds.
+- Extra IR-only event types needed by D5/D6/D10: `reminder.shown`, `turn.updated`, `viewers.updated`; extra
+  IR/Admin routes `POST …/reminders/{reminder_event_id}/show` and `POST …/turn`.
+- gate=`exec` blind confirm (Rob, #75 Q2, accepted): the iPad shows the question number/part and "Podium
+  proposal ready" (`awaiting_confirm`, no block ID, no transcript text); the approved text appears only after
+  the tap.
+- `clear`/`offline` never send `exec.display`. On the exec stream `offline` is sent as `cleared`, so the iPad
+  clears quietly (Rob, #75 Q6).
+- `/select` acts on any open question (Rob, #75 Q3): errors 403 `forbidden`, 404 `session_not_found`, 409
+  `session_not_active` / `question_closed` / `unknown_question` / `proposal_changed` / `nothing_to_confirm`,
+  422 `unknown_block`.
+- Close codes are the shared guard's (S1 #74): 1000 `session_ended`, 1008 `session_unavailable` (all refusals,
+  generic), 1009 `too_big`, 1013 `rate_limited` (rate or `LIVE_MAX_VIEWERS`). 1009/1013 never end a session;
+  rehearsal stays resumable by its owner (Rob, #75 Q7).
+- `heartbeat` on live sockets is enveloped, `data: {}`, repeats the current seq, both streams, not stored.
+- `LIVE_WS_*` / `LIVE_AUDIO_*` are per-endpoint caps passed to the guard (effective = lower of endpoint and
+  `WS_*`); `*_MSGS_PER_S` renamed `*_FRAMES_PER_S` to match the guard.
+- `LOW_RETRIEVAL_FLOOR_SEARCH=0.50`, `LOW_RETRIEVAL_FLOOR_PGVECTOR=0.60` (S7 #76; pgvector provisional until
+  the Azure eval).
+- Contract tests use `jsonschema==4.26.0` (Rob, #75 Q1); the in-repo validator was removed.
+
+**Why:** Frontend (S5) and the S2/S3 slices need one frozen event model; Security gates the allow-list,
+close codes and D8 persistence.
+
+### 2026-11-24: M6 S0 contract revision (Lead, #75, reviewer lockout)
+**By:** Lead (revision owner, named by Rob McKenna)
+**What:** Applied the Security, Lead and Fact Checker reviews and Rob's #7 decisions to the live contract
+(`SQUAD_BOOTSTRAP.md` §3.7, §4–§8, §10; `tests/contracts/live_allowlist.json`; `HANDS_ON_LAB.md` Module 7):
+- WS rate state per (endpoint, session ID, user OID) that survives reconnects; `RECONNECT_MIN_S` = 1 s (#74).
+  Clients back off with jitter after 1009/1013. `viewers.updated` is merged per `LIVE_VIEWERS_COALESCE_MS`.
+- Socket caps (B2): `LIVE_MAX_VIEWERS` 10 with `LIVE_IR_RESERVED_VIEWERS` 2 for `role=ir`,
+  `LIVE_MAX_SOCKETS_PER_USER` 3, closed 1013 `rate_limited`; one uncounted audio socket per session.
+- #53 (`match_log` retention) is a prerequisite for M6 (B3).
+- Reconnect snapshots re-send display, candidates and reminder cards. Executive frames are a fixed projection of
+  stored `ir` events (`exec_projection`). Defined selectability and the gate `exec` queue.
+- Mic mode (S4): `turn_detection: null`, app-side commits (`LIVE_MIC_COMMIT_SILENCE_MS` 700,
+  `LIVE_MIC_FORCE_COMMIT_MS` 3000); partials only if `.delta` arrives; #79 renewal, #78 model comparison.
+- `jsonschema` moved to `requirements-dev.txt`.
+**Why:** Reviews on #75 and Rob's decisions on #7. Open for Rob: iPad keeps the previous block while
+awaiting confirm; clear/offline affect the iPad only for the part on display; a second audio socket gets 1008.
+
+### 2026-11-24: M6 S0 — Rob's decisions on #75 Q1–Q4 and the two Q1/Q2 edge cases
+**By:** Rob McKenna (recorded by Scribe). Sources: #75 comments 7133727748 (Q1/Q2), 7134496016 (edge cases) and
+7134594801 (Q3/Q4, deferrals); Lead's "Q3/Q4 update" in the #75 description (commits `d0d95f0`, `cc17750`).
+- **Q1:** while a new proposal awaits the Executive's confirmation, the iPad keeps the previous block and shows a
+  small banner "Question N · Part M · Podium proposal ready".
+- **Q2:** clearing or taking a part offline changes the iPad only when it targets the part on display.
+- **Edge case 1:** if IR clears the part on display while another proposal is waiting, the iPad removes the block
+  and keeps the banner.
+- **Edge case 2:** if IR clears the part the banner names, the banner moves to the next waiting part; the block on
+  the iPad doesn't change.
+- **Q3:** a second audio socket for a session is refused with 1008 `session_unavailable` from any user. The 1013
+  resume (Q7) applies only to the same user (same guard key) reconnecting after a guard close.
+- **Q4:** viewer-cap refusals rely on client backoff, and the `RECONNECT_MIN_S` (1 s) hold-off also applies after a
+  cap refusal (tracked in #60).
+- **Deferrals accepted:** Security item 4 (`/select` check order) in #61, shipping with tests alongside `/select`;
+  item 10 (Executive numbering gaps) in #61; item 12 (error-path logging) in #59 (table writes) and #60 (sockets);
+  item 11 closed by #74.
+- Lead's encoding of Q1/Q2 is the next entry; Q3/Q4 are encoded in §3.7, §7, §14 and `live_allowlist.json`
+  `connections`.
+
+### 2026-11-24: M6 S0 — Lead's encoding of Rob's #75 Q1 and Q2 (comment 7133727748)
+**By:** Lead
+
+- **Q1:** while `awaiting_confirm`, the iPad keeps the previous `exec.display` block and shows only the small
+  banner "Question N · Part M · Podium proposal ready" with **Confirm**. A reload during `awaiting_confirm`
+  re-sends `session.state` (awaiting) and the kept `exec.display` in the snapshot. No schema change: the banner
+  still names no block.
+- **Q2:** `clear` / `offline` change the iPad only for the part on display. Encoded detail (Lead): when the part
+  on display is cleared while another proposal awaits, the server sends `session.state` `cleared`/`offline`,
+  then `awaiting_confirm` again, so the block goes and the banner stays. Clearing the part that
+  `awaiting_confirm` names moves the banner to the next queued part (the block stays).
+- `live_allowlist.json` `exec_projection` is now `{events, ipad}`: per-event projection rules plus the iPad
+  model the tests replay (`ir-gate` / `exec-gate` / `exec-gate-snapshot` in §7).
+- Q3, Q4 and the deferred Security items are unchanged (Security re-review).
+
+### 2026-11-24: #76 topic carry — single-part skip and generic-word stoplist (M6 S7)
+**By:** Tester
+- **PR:** #76 (S7), revision after Lead R1 (comment 7125258369) and Rai 🟡 (7125004739)
+- **Decision:** The #66 topic carry never runs on a question that splits into fewer than 2 parts. Topic-name words in
+  `GENERIC_TOPIC_WORDS` (`app/retrieval/topic.py`: quarter, fourth, results, summary, season, guidance, outlook, part,
+  share, value, based, care, business, growth, cost, services, program) are never carried; they still count as a
+  part's own topic, which only suppresses a carry.
+- **Rule for adding words:** call framing/pleasantry vocabulary, or a broad business word that names no single
+  collateral topic on its own. No per-question rules.
+- **Why:** a carried "results" made "Great results. Is acuity stabilizing, and what about headcount?" answer FQ-022
+  (Fourth-quarter results summary) in mock. After the change the carry touches only E-004, SIM-A Q6 part 2 and SIM-A Q7.
+- **Open:** out-of-vocabulary topic switches (Europe, M&A, turnover) are still carried; Azure eval (R2) decides. If any
+  flips to confident-wrong, fallbacks are: drop the preamble from the carry source, extend the stoplist, then Rai's
+  labelled picker hint.
+
+### 2026-11-24: #76 topic carry targets parts 2+ only; picker gets the part plus a labelled context (M6 S7)
+**By:** Retrieval
+- **PR:** #76 (M6 S7, #66 / #65 part 2). Revision by Retrieval under the reviewer lockout (Backend and Tester locked out).
+- **Authority:** Lead decision on the R2 failure (#76 issuecomment-7135613205), after Infra's R2 results
+  (issuecomment-7135344220) against Lead's R2 spec (issuecomment-7131706699) and Rai's 🟡 review (issuecomment-7125004739).
+- **Deviation recorded before coding.** Lead's pre-agreed fallback order was 1 (drop the preamble from the carry
+  source), 2 (extend `GENERIC_TOPIC_WORDS`), 3 (Rai's labelled picker hint). For **C3** (part 1 carried after the live
+  splitter dropped the analyst's preamble) we skip fallback 1 and use Infra's option (b) instead:
+  - **Part 1 is never rewritten.** The carry applies only to parts 2 and later (by `start` order). The carry *source*
+    is unchanged: the nearest earlier stretch from position 0, including a preamble the splitter dropped.
+  - Why not fallback 1: the defect is in the carry *target*. Fallback 1 would remove the only carry that gets pgvector to
+    FQ-019 on SIM-A Q6 part 2 (R2: OFF 0/3, ON 3/3), and it does nothing for C1 (P12's topic comes from part 1 itself).
+- **C1/C6 (topic-switch probes confident-wrong on search): fallback 3, now required.**
+  - Retrieval (embed + search) still uses the carried string `"<topic words>: <part>"`.
+  - The picker gets the **part text** as the question and the carried words as a separate, labelled `context`
+    argument (`Picker.pick(question, candidates, *, context=None)`). `context` is `None` when nothing was carried, and
+    then the picker prompt is byte-for-byte the R2 prompt.
+  - The guards (`_guarded`, `_topic_tiebreak`) get the **part text**, so the carried topic can't steer the tiebreak.
+  - One sentence is added to `PICK_SYSTEM` (Lead's wording); Rai reviews it before R2b.
+- **Unchanged:** no per-question rules; `MATCH_CONFIDENCE_THRESHOLD` 0.70; IR rules and rule matching; guard logic and
+  margins; displayed part text; `GENERIC_TOPIC_WORDS`; single-part skip; `low_retrieval_support` floors (search 0.50,
+  pgvector 0.60; Lead (d)). The carried words are not logged, put in spans or `match_log`; `podium.topic_context`
+  stays a boolean.
+- **If R2b fails:** stop; Lead takes the evidence to Rob (ship #65 alone, or accept the abstains). No further fallback in #76.
+
+### 2026-11-24: #76 R2b — amended criterion 6 ("no regression" on a single run)
+**By:** Lead (final verdict on #76, comment 7138099877; recorded by Scribe at Lead's request)
+- **Rule:** a single-run (×1) regression on a part that was not carried and has the same text is waived only if
+  the outcome is an **abstain** and a re-check of 10 or more runs at the PR head shows no difference from the
+  previous head's rate. A **wrong** answer is never waived.
+- **Why:** the picker isn't deterministic, so a ×1 "no regression" gate can't tell variance from a real
+  regression. That was a flaw in Lead's R2 spec (#76 comment 7135613205 §(c)), not in the code.
+- **Applied once:** E-046 part 1 on pgvector (FQ-019 → abstain, ×1). FQ-019 in 10/10 runs at both `7a64688` and
+  `89c491a` (5/5 on search for each); the part was not carried; aggregate pgvector 115 correct / 22 abstain /
+  0 confident-wrong against 116 / 22 / 0 in R2 OFF. Waived as picker variance; #76 approved on R2b.
+
+### 2026-11-24: M6 S2 live pipeline (Backend)
+**By:** Backend
+**What:** `app/live/session.py` is a transport-free `LiveSession`. Transcript partials/finals go in, and `(stream, frame)` pairs come out to subscribers.
+- Each `ir` frame is stored in `live_event`. The `exec` frame is the fixed projection of that row (`exec_seq`).
+- Questions close after 0.7 s of wall-clock silence (`LIVE_QUESTION_END_SILENCE_MS`). `ask(..., mode="live")` then runs outside the session lock.
+- The iPad changes only on a human confirm or override.
+- `/select` check order: role, then the Executive action, then session status, then awaiting, then the unknown question, then closed, then the block validity, then the proposal match. A re-confirm of the shown block is a no-op with no audit row.
+- Executive numbering gaps are accepted (#61 item 10).
+- Live tables are purged with `ATTEMPT_RETENTION_DAYS`. Write failures log counts and type names only (#59).
+- New settings with defaults: `LIVE_QUESTION_END_SILENCE_MS=700`, `LIVE_PARTIAL_MIN_INTERVAL_MS=250`, `LIVE_MAX_SESSION_S=7200`.
+**Why:** Implements S2 of Lead's M6 plan (#7) against the frozen contract (#75). Socket concerns (#60) stay with S3/S4.
+
+### 2026-11-24: M6 S3 — Security's conditions on the live routes (#85)
+**By:** Security (approval of S2 on #85, comment 7137474569; accepted by Rob McKenna in comment 7138073065)
+Conditions 1–3 block S3; Security gates S3 on them.
+1. **No `LiveSession` call runs on the event loop.** Every session call (`select`, `ack`, `snapshot`,
+   `show_reminder`, `set_turn`, `stop`, and the runner's `answer_due` / `transcript_*` / `input_finished`) runs
+   off the loop, preferably on a small dedicated executor per session so a flood of `/select` or `ack` calls
+   can't exhaust the app's shared default pool. Reason: `_emit` writes to Postgres synchronously while holding
+   the session `RLock`.
+2. **Subscribers only enqueue.** `_fan_out` runs under the lock, so a subscriber only does
+   `loop.call_soon_threadsafe(queue.put_nowait, …)` into a bounded per-connection queue; a consumer that
+   overflows is closed with 1013.
+3. **Role and identity come only from validated Easy Auth claims, on the server.** `create`, `start`, `stop` and
+   non-confirm `/select` are IR/Admin only in the route; an unknown session returns 404 before any role-specific
+   403; `/select` and `ack` are rate-limited per #60.
+- Also from the review: condition 4 (S4) gives mic mode its own max-duration timer. Non-blocking: S3 shows IR when
+  `write_failures["selection_audit"] > 0`, and accepts `ack` only on the exec socket.
+
+### 2026-11-24: M6 S2 — Rob's decisions on #85
+**By:** Rob McKenna (comment 7138073065; recorded by Scribe)
+- **Q2 (SIM-A Q8):** fix the one data field so `follow_up_of` is Q7 (Tester, in S6).
+- **Q6:** an Executive `confirm` that carries a block ID stays 403 `forbidden`; the case is added to the §7 403 row.
+- **Revision:** Lead fixes Q8 (the IR reconnect snapshot, tests first) under the lockout and folds in Security's
+  §6 audit note and the `LIVE_*` settings in `.env.example`. Tester re-reviews, then Rob decides the merge into
+  `squad/m6-live`.
+- **S3 conditions** from Security are accepted (previous entry).
+
+### 2026-11-24: M6 S2 revision under lockout (Lead)
+**By:** Lead (Backend locked out on #85; Tester re-reviews)
+**What:**
+- Q8 (blocking): the IR snapshot sends `candidates.updated` for exactly the selectable questions (`_selectable`):
+  tracker open, the display's question, or the question of the block kept under the gate=exec banner (Rob, #75
+  edge case 1). §7 selectable sentence corrected.
+- Q6 (Rob): an Executive `confirm` with a non-null `block_id` stays 403 `forbidden`; added to the §7 403 row.
+- Q7 (Lead) / Security #85: an idempotent re-confirm of the block on display writes no `selection_audit` row;
+  stated in §6 and §7 `/select`.
+- Q9 (Lead): the question-end silence window is script time; a ×N scripted replay waits window / N (§8 row).
+- Q1 (Lead): cooldown stays per (reminder, analyst); the expected-reminder lists are must-include. No change.
+- Q4 (Lead): `session.state` after a confirm in gate=ir is correct; S3 fixes the §7 example.
+- Q2 (Rob): SIM-A Q8 `follow_up_of` data fix goes to Tester in S6; `data/` unchanged in #85.
+- Q3: deferred to the S6 latency baseline; a retrieval API issue only if D2 fails.
+- `.env.example` gains the three `LIVE_*` settings (already in §8).
+**S3 requirements:** Q5 — no `LiveSession` call (replay runner, `answer_due`/`ask`, `select`) runs on the event
+loop: one worker per session via `asyncio.to_thread`/executor; subscribers only enqueue with
+`call_soon_threadsafe` into a bounded queue (overflow closes 1013). Security's S3 conditions 1–4 are recorded on
+#85 (comment 7137474569). Also S3: drop an `ask` result that lands after `ended`; fix the Q4 example. S3/S4: mic
+max-duration timer.
+**Why:** Rob's go on #85 (Lead revises, Tester re-reviews; Q2 and Q6 decided).
+
 ## Open Questions
 
 ### 2026-11-20: OQ-01 — Document Intelligence grey-highlight detection (internal-only text)
