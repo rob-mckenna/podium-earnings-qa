@@ -27,6 +27,7 @@ from app.retrieval.normalize import normalise
 from app.retrieval.rules import IRRule, load_ir_rules, match_rule
 from app.retrieval.schemas import valid_spans
 from app.retrieval.topic import (
+    GENERIC_TOPIC_WORDS,
     coverage,
     load_synonym_terms,
     topic_concepts,
@@ -171,11 +172,14 @@ class RetrievalCore:
         """#66: retrieval text per part. A part that names no collateral topic of its own (e.g. "is acuity
         stabilizing?") is retrieved and picked with the topic words said earlier in the question ("On
         Medicaid - ..."). Only earlier text is used; part text, IR rules and the displayed part are unchanged.
+        A single-part question is never rewritten (its dropped preamble is usually a pleasantry), and generic
+        call words ("quarter", "results") are never carried.
         """
-        if not any(p.start > 0 for p in parts):
+        if len(parts) < 2:
             return [p.text for p in parts]
         topics = [b.get("topic") for b in self._a.store.list_blocks(kind="focus_question")]
         vocabulary = topic_vocabulary(topics)
+        carried = vocabulary - GENERIC_TOPIC_WORDS
         queries = []
         for p in parts:
             earlier: list[str] = []
@@ -183,7 +187,7 @@ class RetrievalCore:
                 # The nearest earlier stretch that names a topic: the previous part first, then further back.
                 for start in sorted({0, *(q.start for q in parts if q.start < p.start)}, reverse=True):
                     if start < p.start and (
-                        earlier := topic_mentions(text[start : p.start], vocabulary, self._synonyms)
+                        earlier := topic_mentions(text[start : p.start], carried, self._synonyms)
                     ):
                         break
             if earlier:

@@ -43,6 +43,17 @@ def coverage(text: str, concepts: Sequence[set[str]]) -> int:
     return sum(any(_contains(lowered, term) for term in concept) for concept in concepts)
 
 
+# #66/#76: topic-name words that also turn up in call framing and pleasantries ("congrats on the quarter",
+# "thanks for the results", "for my part") or are broad business words that name no single topic on their own.
+# They still count as a part's own topic (that only suppresses a carry) but are never carried to another part.
+GENERIC_TOPIC_WORDS = frozenset(
+    {
+        "quarter", "fourth", "results", "summary", "season", "guidance", "outlook",
+        "part", "share", "value", "based", "care", "business", "growth", "cost", "services", "program",
+    }
+)  # fmt: skip
+
+
 def topic_vocabulary(topics: Iterable[str | None]) -> frozenset[str]:
     """Content words (4+ characters) of the collateral's topic names, e.g. "medicaid", "dividend"."""
     return frozenset(w for t in topics if t for w in tokenize(t) if len(w) >= 4)
