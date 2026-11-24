@@ -192,7 +192,8 @@ class Store(Protocol):
 
     def purge_before(self, cutoff: datetime) -> dict[str, int]:
         """Retention: delete `practice_attempt` rows with `ts` and `rehearsal_session` rows with `started_at`
-        before `cutoff` (open or ended), plus their `rehearsal_turn` rows. Returns per-table counts."""
+        before `cutoff` (open or ended), plus their `rehearsal_turn` rows, and `match_log` rows with `ts`
+        before `cutoff` unless `mode` is `eval`. Returns per-table counts."""
         ...
 
 

@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from app.adapters.pg_schema import REFERENCE_TABLES
+from app.adapters.pg_schema import MATCH_LOG_EVAL_MODE, REFERENCE_TABLES
 from app.models import KeyPoint, VoiceEvent
 
 _CLOSED = object()
@@ -242,7 +242,8 @@ class InMemoryStore:
             return sorted(copy.deepcopy(self._rehearsal_turns.get(session_id, [])), key=lambda t: t["idx"])
 
     def purge_before(self, cutoff: datetime) -> dict[str, int]:
-        """Retention: drop attempts (`ts`) and sessions (`started_at`) before `cutoff`, turns with them."""
+        """Retention: drop attempts (`ts`) and sessions (`started_at`) before `cutoff`, turns with them, and
+        `match_log` rows (`ts`) except evaluation rows."""
         with self._lock:
             kept = [a for a in self._attempts if not _older(a.get("ts"), cutoff)]
             attempts = len(self._attempts) - len(kept)
@@ -252,7 +253,19 @@ class InMemoryStore:
             for sid in old:
                 del self._rehearsal_sessions[sid]
                 turns += len(self._rehearsal_turns.pop(sid, []))
-            return {"practice_attempt": attempts, "rehearsal_session": len(old), "rehearsal_turn": turns}
+            kept_log = [
+                r
+                for r in self.match_log
+                if r.get("mode") == MATCH_LOG_EVAL_MODE or not _older(r.get("ts"), cutoff)
+            ]
+            matches = len(self.match_log) - len(kept_log)
+            self.match_log[:] = kept_log
+            return {
+                "practice_attempt": attempts,
+                "rehearsal_session": len(old),
+                "rehearsal_turn": turns,
+                "match_log": matches,
+            }
 
 
 def _older(value: Any, cutoff: datetime) -> bool:

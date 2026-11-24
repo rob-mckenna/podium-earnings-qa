@@ -9,6 +9,10 @@ from __future__ import annotations
 
 REFERENCE_TABLES = ("ir_rule", "reminder", "executive", "analyst_persona", "synonym_group")
 
+# `match_log.mode` of evaluation-suite rows (synthetic `data/` questions, M7). They are exempt from retention
+# (#53); every other mode (`ask`, `flashcard`, `rehearsal`, `live`) is purged after ATTEMPT_RETENTION_DAYS.
+MATCH_LOG_EVAL_MODE = "eval"
+
 # Also created on first use of rehearsal (PostgresStore._ensure_rehearsal_tables), so a database that was
 # deployed without an ingest, seed or upload still works.
 REHEARSAL_DDL = [
