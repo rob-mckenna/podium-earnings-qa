@@ -761,24 +761,6 @@ must model the same contract; reject unsupported uploads before they reach the m
   upgrade `missing` to `incorrect` on a figure mismatch; #57 `incorrect` with an unrelated quote when no figure
   check applies.
 
-### 2026-11-23: Guard 1 margin is per retriever (#47, E-047)
-**By:** Backend
-
-- **Root cause:** Guard 1 compared an absolute 0.10 child-over-parent gap on both retrievers, but the scores are
-  on different scales. Search scores are the semantic reranker score / 4, so 0.10 is only 0.4 of one documented
-  relevance band (https://learn.microsoft.com/azure/search/semantic-search-overview#how-results-are-scored).
-  E-047 on search: FQ-019-P1 0.8086 vs FQ-019 0.5955 (gap 0.213, under one band), picker 0.98 -> no swap ->
-  confident wrong. pgvector gaps for the same items are 0.016-0.031, so the guard always swapped there.
-- **Change:** `CHILD_OVER_PARENT_MARGIN` is replaced by `CHILD_OVER_PARENT_MARGIN_SEARCH` (0.25 = one reranker
-  band) and `CHILD_OVER_PARENT_MARGIN_PGVECTOR` (0.10, unchanged), the same pattern as Guard 2's family margins.
-  Not in SQUAD_BOOTSTRAP §8 or Terraform. The threshold, confidence, abstain semantics and API are unchanged; the
-  guard can only swap a child to its own parent, never to another family.
-- **Replay on the #45 Azure logs (8 runs + eval5):** search changes only E-047 (-> FQ-019, correct) and E-116
-  part 2 (FQ-003-P1 -> FQ-003, listed acceptable). Cold children (lab 4.4, E-095) and context follow-ups are
-  untouched. pgvector is unchanged.
-
-### 2026-11-23: Guard-swap flag on Ask parts (#46, option C, approved by Rob McKenna)
-**By:** Backend
 ### 2026-11-23: Guard 1 margin is per retriever (#47, E-047, PR #64)
 **By:** Backend (approved by Rob McKenna) · **Merged:** PR #64, `b64901d`
 
@@ -818,8 +800,22 @@ must model the same contract; reject unsupported uploads before they reach the m
   allowed swaps only 0.02–0.04 above 0.70. #46 closes with this PR.
 - Role rule (Lead review B1): `/api/practice/ask` sends the real values only to IR or Admin; Executives get the
   keys forced to `false` / `null` (same shape for every role). Rehearsal `doc_search` never forwards them.
+- **M6 requirement:** the IR console must show the same "Swapped by guard" label, and the Executive Live view
+  must never pass these fields on.
 - The contract text is the `AskResult` block in SQUAD_BOOTSTRAP.md section 7 (the brief said section 6, but that
   section has no AskResult). `match_log` already records `picked`/`final`, so there is no schema change.
+
+### 2026-11-23: #46 / #47 close-out — follow-ups and M6 prerequisites (decided by Rob McKenna)
+**By:** Rob McKenna (recorded by Scribe)
+- **Shipped:** #47 per-retriever Guard 1 margin (PR #64); semantic ranker on `standard` (PR #67); #46 option C
+  guard-swap flag (PR #69). Option B dropped.
+- **Follow-ups:** #65 Live must skip non-analyst lines (operator line matched at 0.99 on search); #66 Jamie Rivera
+  Q6 part 2 abstains on both retrievers (expected FQ-019); #68 E-018 intermittent confident wrong answer on search
+  (parent not in candidate set); #71 the "Swapped by guard" explanation is hover-only, unreadable on iPad; #72
+  Playwright re-check of the "Swapped by guard" label.
+- **M6 prerequisites filed:** #59 retention for live tables; #60 harden live WebSockets; #61 server-side role
+  filtering of live events; #62 measure live latency (p95 <= 2.5 s); #63 fix `realtime_transcribe_model` labels and
+  verify capacity 1 for a continuous live stream.
 
 ### 2026-11-24: M6 I1 — uvicorn `--ws-max-size 1048576 --ws-per-message-deflate false` (#37 S3, PR #77)
 **By:** Infra
@@ -1076,22 +1072,6 @@ loop: one worker per session via `asyncio.to_thread`/executor; subscribers only 
 #85 (comment 7137474569). Also S3: drop an `ask` result that lands after `ended`; fix the Q4 example. S3/S4: mic
 max-duration timer.
 **Why:** Rob's go on #85 (Lead revises, Tester re-reviews; Q2 and Q6 decided).
-- **M6 requirement:** the IR console must show the same "Swapped by guard" label, and the Executive Live view
-  must never pass these fields on.
-- The contract text is the `AskResult` block in SQUAD_BOOTSTRAP.md section 7 (the brief said section 6, but that
-  section has no AskResult). `match_log` already records `picked`/`final`, so there is no schema change.
-
-### 2026-11-23: #46 / #47 close-out — follow-ups and M6 prerequisites (decided by Rob McKenna)
-**By:** Rob McKenna (recorded by Scribe)
-- **Shipped:** #47 per-retriever Guard 1 margin (PR #64); semantic ranker on `standard` (PR #67); #46 option C
-  guard-swap flag (PR #69). Option B dropped.
-- **Follow-ups:** #65 Live must skip non-analyst lines (operator line matched at 0.99 on search); #66 Jamie Rivera
-  Q6 part 2 abstains on both retrievers (expected FQ-019); #68 E-018 intermittent confident wrong answer on search
-  (parent not in candidate set); #71 the "Swapped by guard" explanation is hover-only, unreadable on iPad; #72
-  Playwright re-check of the "Swapped by guard" label.
-- **M6 prerequisites filed:** #59 retention for live tables; #60 harden live WebSockets; #61 server-side role
-  filtering of live events; #62 measure live latency (p95 <= 2.5 s); #63 fix `realtime_transcribe_model` labels and
-  verify capacity 1 for a continuous live stream.
 
 ## Open Questions
 
