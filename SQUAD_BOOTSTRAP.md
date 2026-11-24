@@ -286,19 +286,45 @@ input: scripted simulation (default, deterministic) | microphone
   questions · every Podium proposal vs IR selection audited · stage latency measured end to end
 ```
 
+- **M6 decisions** D1–D11 (Rob, issue #7 comment 7124299210) are referenced below by number.
 - **Real-time transport:** native WebSockets from FastAPI (`/ws/live/{session_id}?role=ir|exec`). Single
   instance for the demo (session state in memory, persisted to PostgreSQL). Scale-out path (not deployed):
   Azure Managed Redis pub/sub for multi-instance fan-out (§14).
-- **Events** (JSON, each with `session_id`, `seq`, `ts`): `session.state`, `transcript.partial`,
-  `transcript.final` (speaker, t_start, t_end, markers), `question.detected` (question_id, text, parts[],
-  follow_up_of), `candidates.updated` (per part), `selection.made` (actor, role, action, block_id, source
-  `podium|ir`), `exec.display` (block_id — the exec view then fetches the approved block), `reminder.triggered`,
-  `tracker.updated`, `latency.sample`.
+- **Events** (frozen in M6 S0; envelope, payloads, examples and JSON Schemas in §7 "Live contract" and
+  `tests/contracts/`): every frame is `{type, session_id, seq, ts, data}`. Types: `session.state`,
+  `transcript.partial`, `transcript.final`, `turn.updated`, `question.detected`, `candidates.updated` (per part),
+  `selection.made`, `exec.display` (`{question_id, part, block_id, display_id}` — the exec view then fetches the
+  approved block from `/api/blocks/{id}` and the redacted page image), `reminder.triggered`, `reminder.shown`,
+  `tracker.updated`, `latency.sample`, `viewers.updated`.
+- **Two streams, filtered on the server:** each session has an `ir` stream (IR/Admin: every event type) and an
+  `exec` stream (Executive view: only `session.state`, `exec.display` and IR-confirmed `reminder.triggered`).
+  The filter runs at fan-out, by the socket's `role`, never in the browser; a `role=exec` socket gets the `exec`
+  stream whatever roles its principal holds. `seq` counts per session per stream, so the Executive stream has no
+  gaps that reveal IR-only traffic.
 - **Gate:** default `ir` — the executive view shows a block only after IR confirms or overrides. Optional
-  `exec` gate lets the executive accept a proposal on the iPad. There is no automatic push of unconfirmed text.
+  `exec` gate lets the executive confirm the current Podium proposal on the iPad (D11: confirm only, no override
+  or search). The iPad is told only that a proposal is waiting (`session.state` display `awaiting_confirm`, no
+  block ID); the block appears after the tap. There is no automatic push of unconfirmed text.
+- **Reminders (D5):** keyword-triggered approved reminder cards go to the IR console only. IR taps **Show to
+  executive** once (`POST …/reminders/{reminder_event_id}/show`); only then does the Executive stream receive the
+  card (title, severity, approved text — no keyword, question or related blocks).
+- **Who may join (D10):** any IR or Admin user may open the console and control a session; any Executive with
+  the session link may view it. The session ID is unguessable; the console lists connected viewers
+  (`viewers.updated`). A per-session Executive allow-list is a production item (§14).
+- **Speaker turns (D6):** diarization is an interface plus mock in M6. In microphone mode IR marks who is
+  speaking (**Analyst** / **Executive** / **Operator**) and **Follow-up** (`POST …/turn`); with no analyst turn open
+  nothing is matched (fail closed).
+- **Persistence (D8):** every broadcast event, **including `transcript.partial`**, is stored in `live_event`
+  (§6); no audio is stored, transcript text is never logged, and live tables follow the 90-day retention.
 - **Latency stages:** `asr_final_ms` (speech end → final transcript), `question_end_ms`, retrieval stages
-  (§3.4), `candidates_emit_ms`, `ir_action_ms` (human, reported separately), `exec_render_ms` (client ack).
-  Target: p95 question-end → first candidate ≤ 2.5 s.
+  (§3.4), `candidates_emit_ms`, `ir_action_ms` (human, reported separately), `exec_render_ms` (client ack:
+  the exec view sends `{"type": "ack", "display_id": n}` after rendering; the server measures from its own
+  `exec.display` send time, never the client clock). Target (D2, gating): p95 question-end → first candidate
+  ≤ 2.5 s in scripted mode on Azure, `search` retriever, ≥ 100 samples; mic end-to-end is reported only.
+- **Low retrieval support (D3):** `candidates.updated` parts carry `low_retrieval_support` (IR/Admin only):
+  `true` when an answered part's retrieval score is below the per-retriever floor
+  (`LOW_RETRIEVAL_FLOOR_SEARCH` / `LOW_RETRIEVAL_FLOOR_PGVECTOR`). It is an indicator only; confidence, the 0.70
+  threshold and abstain are unchanged (gating is revisited in M7).
 - **Scripted mode** replays `data/live_simulation_script.json` with its timing offsets (speed ×1/×2), emitting
   partial and final transcripts per segment, so demos and tests are deterministic.
 
@@ -424,14 +450,24 @@ analyst names, section names, synonym terms.
 | `match_log` | `id`, `ts`, `mode` (`ask`/`flashcard`/`rehearsal`/`live`/`eval`), `session_id`, `question`, `sub_index`, `retriever`, `result_block_id`, `abstained`, `rule_id`, `confidence`, `candidates` (jsonb), `timings` (jsonb) |
 | `practice_attempt` | `id`, `ts`, `user_oid`, `block_id`, `input_mode`, `answer_text`, `verdicts` (jsonb), `score`, `coaching` (jsonb); purged after `ATTEMPT_RETENTION_DAYS` by `ts` |
 | `rehearsal_session` / `rehearsal_turn` | `rehearsal_session(id, user_oid, persona_id, provider, sections jsonb, started_at, ended_at)` and `rehearsal_turn(id, session_id, idx, role, text, block_id, scorecard jsonb, ts)`; created on first rehearsal use; sessions purged after `ATTEMPT_RETENTION_DAYS` by `started_at` (open or ended), turns with them |
-| `live_session` / `live_event` | session metadata; every emitted event (for replay and latency analysis) |
-| `selection_audit` | `id`, `ts`, `session_id`, `question_id`, `part`, `proposed_block_id`, `proposed_confidence`, `selected_block_id`, `action` (`confirm`/`override`/`clear`/`offline`), `actor_oid`, `actor_role`, `latency_ms` |
+| `live_session` | `id` (the unguessable session ID), `created_at`, `started_at`, `ended_at`, `status` (`created`/`running`/`stopped`/`ended`), `ended_reason` (`stopped`/`max_duration`/`error`, null while open), `source` (`script`/`microphone`), `script_id`, `speed`, `gate` (`ir`/`exec`), `retriever`, `created_by_oid`, `created_by_role`; created on first live use |
+| `live_event` | `id` (bigserial), `session_id`, `seq` (the `ir`-stream seq; unique per session), `exec_seq` (the `exec`-stream seq when the event was also sent to the Executive stream, else null), `ts`, `type`, `data` (jsonb, exactly the frame's `data`). Every broadcast event, for replay and latency analysis — **including `transcript.partial` (D8)**; connect snapshots are not stored. Index (`session_id`, `seq`) |
+| `selection_audit` | `id`, `ts`, `session_id`, `question_id`, `part`, `proposed_block_id`, `proposed_confidence`, `selected_block_id`, `action` (`confirm`/`override`/`clear`/`offline`), `source` (`podium`/`ir`), `gate`, `display_id` (null for `clear`/`offline`), `actor_oid`, `actor_role`, `latency_ms` (`ir_action_ms`: first `candidates.updated` for the part → action) — one row per accepted `/select`; the proposal is taken from server state, never from the request |
 | `eval_run` / `eval_result` | suite, retriever, config snapshot, metrics (jsonb); per-item results |
 
 **Retention:** the app deletes `practice_attempt`, `rehearsal_session` and `rehearsal_turn` rows older than
 `ATTEMPT_RETENTION_DAYS` (default 90) at startup and then daily, from an in-app background task (single
 instance). Each purge is one transaction with a timeout and a span; it logs counts only, and a failure logs a
-warning and waits for the next run.
+warning and waits for the next run. From M6 the same task and the same `ATTEMPT_RETENTION_DAYS` (D9) purge
+`live_session` rows by `created_at` (open or ended) together with their `live_event` and `selection_audit` rows,
+deleted explicitly as children in the same transaction (#59).
+
+**Live transcripts (D8):** partial and final transcripts are stored only as `live_event.data` (`text` of
+`transcript.partial` / `transcript.final`; partials are the cumulative text of the open segment, at most one
+per `LIVE_PARTIAL_MIN_INTERVAL_MS` per segment). They follow the retention above, are readable only through
+IR/Admin routes, are never sent on the Executive stream, never logged (logs carry event types, counts and `seq`
+only) and never sent to telemetry. No audio — raw frames, clips or audio-derived features — is ever stored;
+microphone frames on `/ws/live/{id}/audio` are forwarded to transcription and dropped.
 
 **Azure AI Search index `podium-collateral`** (`SEARCH_INDEX`) — one document per block and per variant.
 
@@ -475,12 +511,14 @@ PostgreSQL.
 | GET | `/api/rehearsal/personas` | any | Public rehearsal personas (`id`, `name`, `firm`, `focus_sections`) + `default_provider` |
 | POST | `/api/rehearsal/sessions` | any | `{persona_id, sections[], provider?}` → `{session_id, persona, provider, ws_url, resume_grace_s, labels, ...}`; returns 409 for an unknown or undeployed provider |
 | WS | `/ws/rehearsal/{session_id}` | owner | Inbound frames: `audio`, `text`, `end`. Outbound includes `session.started`, `transcript`, `figures.panel`, `scorecard` (with `label`), `session.resumed`, `session.closed`, `error`; owner-only resume within `REHEARSAL_RESUME_GRACE_S`, 30-minute cap (`REHEARSAL_MAX_SESSION_S`), and accept+close `1008` `session_unavailable` when unavailable |
-| POST | `/api/live/sessions` | IR, Admin | `{source: "script"|"microphone", script_id?, speed?, gate: "ir"|"exec"}` |
-| POST | `/api/live/sessions/{id}/start` · `/stop` | IR, Admin | Control |
-| POST | `/api/live/sessions/{id}/select` | IR, Admin (Executive when gate=`exec`) | `{question_id, part, block_id|null, action}` |
-| GET | `/api/live/sessions/{id}/tracker` · `/audit` | IR, Admin | Open questions; selection audit |
-| WS | `/ws/live/{session_id}?role=ir|exec` | IR/Admin; Executive for `exec` | Live events |
-| WS | `/ws/live/{session_id}/audio` | IR, Admin | Microphone PCM16 frames |
+| POST | `/api/live/sessions` | IR, Admin | `{source: "script"|"microphone", script_id?, speed?: 1|2, gate?: "ir"|"exec"}` → `{session_id, status, source, script_id, speed, gate, ws_url, exec_ws_url, exec_link}` (`gate` defaults to `ir`; `exec_link` is the Executive view URL for D10) |
+| POST | `/api/live/sessions/{id}/start` · `/stop` | IR, Admin | Control; emits `session.state` |
+| POST | `/api/live/sessions/{id}/select` | IR, Admin; Executive only when gate=`exec` and only `confirm` (D11) | `{question_id, part, block_id|null, action}` → `{display_id|null}`; rules and errors under "Live contract" below |
+| POST | `/api/live/sessions/{id}/reminders/{reminder_event_id}/show` | IR, Admin | D5 one tap: send a triggered reminder to the Executive stream; idempotent; `200 {}`; 404 `unknown_reminder` |
+| POST | `/api/live/sessions/{id}/turn` | IR, Admin | `{speaker_role: "analyst"|"executive"|"operator", follow_up?: bool}` — IR speaker and follow-up buttons (D6); emits `turn.updated`; `200 {}` |
+| GET | `/api/live/sessions/{id}/tracker` · `/audit` | IR, Admin | Open questions (`tracker.updated` data); selection audit rows (§6) |
+| WS | `/ws/live/{session_id}?role=ir|exec` | `ir`: IR, Admin · `exec`: Executive, IR, Admin | Live events, filtered per stream on the server (below) |
+| WS | `/ws/live/{session_id}/audio` | IR, Admin | Microphone PCM16 frames (frame format in S4); audio is forwarded to transcription, never stored or logged; frame format is frozen with the microphone slice |
 | POST | `/api/eval/run` | Admin | `{suite, retriever}` → run ID; `GET /api/eval/runs`, `/api/eval/runs/{id}` |
 
 `AskResult`:
@@ -516,6 +554,143 @@ callers holding `IR` or `Admin`; for everyone else (Executive) both keys are alw
  "coaching": [{"tip": "...", "cites": [{"block_id": "FQ-003", "page": 19}], "generated": true}]}
 ```
 
+### Live contract (M6, frozen in S0)
+
+JSON Schemas for everything below are in `tests/contracts/` (`envelope.json`, `event.<type>.json`,
+`frame.ack.json`, `select.*.json`, `live.error.json`, `live_allowlist.json`); `tests/test_live_contract.py`
+checks that every example in §3.7 and §7 validates and that the allow-list is complete. Changing any of it is an
+API-contract change (ask the human first).
+
+**Envelope** (server → browser, one JSON text frame per event): `{type, session_id, seq, ts, data}`.
+- `session_id`: the unguessable session ID (≥ 22 URL-safe characters).
+- `seq`: integer, per session **per stream** (`ir`, `exec`). Every broadcast event gets the next value of each
+  stream it is sent on (+1, no gaps), across reconnects. A connect snapshot repeats the stream's current value
+  (0 before any event) and is not stored. A client that sees a gap reconnects and re-reads the snapshot; there is
+  no event replay over the socket.
+- `ts`: server clock, UTC RFC 3339 with milliseconds. `data`: the type's payload; unknown keys are never sent.
+- On every connect the server first sends `session.state` (snapshot, including the current Executive display);
+  the `ir` stream then also gets `viewers.updated` and `tracker.updated` snapshots.
+- Session status: `created` → `running` (`/start`) → `stopped` (the script or microphone input finished:
+  nothing new is detected, but IR can still select and the views stay connected) → `ended` (`/stop` or
+  `LIVE_MAX_SESSION_S`; final `session.state`, then every socket closes with 1000).
+
+**Events and per-stream allow-list.** `role=ir` (IR, Admin) receives the `ir` stream; `role=exec` receives the
+`exec` stream whatever roles the principal holds (an IR user previewing the iPad view sees exactly what the
+Executive sees). The server filters at fan-out. ✓ = sent, — = never sent.
+
+| Event | Data (`data` keys) | IR / Admin (`role=ir`) | Executive (`role=exec`) |
+|---|---|---|---|
+| `session.state` | `status` (`created`/`running`/`stopped`/`ended`), `source`, `script_id`, `speed`, `gate`, `input` (`ok`/`reconnecting`/`unavailable`), `display` (`status` `none`/`awaiting_confirm`/`showing`/`cleared`/`offline`, `display_id`, `question_id`, `part`, `block_id`) | ✓ | ✓ |
+| `transcript.partial` | `segment_id`, `speaker_role`, `speaker_id`, `text` (cumulative), `t_start` — stored (D8) | ✓ | — |
+| `transcript.final` | `segment_id`, `speaker_role`, `speaker_id`, `text`, `t_start`, `t_end`, `markers` (`crosstalk`/`noise`) | ✓ | — |
+| `turn.updated` | `speaker_role`, `speaker_id`, `source` (`script`/`operator_cue`/`ir_button`/`diarization`), `follow_up` | ✓ | — |
+| `question.detected` | `question_id`, `text`, `parts` (`part`, `text`), `follow_up_of`, `context_block_id`, `speaker_id`, `segment_ids` | ✓ | — |
+| `candidates.updated` | `question_id`, `part`, `retriever`, `result` (AskResult part + `low_retrieval_support`) | ✓ | — |
+| `selection.made` | `question_id`, `part`, `action`, `proposed_block_id`, `proposed_confidence`, `selected_block_id`, `source` (`podium`/`ir`), `actor_role`, `actor_name`, `display_id`, `latency_ms` | ✓ | — |
+| `exec.display` | `question_id`, `part`, `block_id`, `display_id` | ✓ | ✓ |
+| `reminder.triggered` | IR: `reminder_event_id`, `reminder_id`, `title`, `severity`, `approved_text`, `related_ids`, `keyword`, `question_id`, `shown_to_exec`. Executive: the first five keys only | ✓ | only after IR taps **Show to executive** (D5) |
+| `reminder.shown` | `reminder_event_id`, `reminder_id`, `actor_role`, `actor_name` | ✓ | — |
+| `tracker.updated` | `questions` (`question_id`, `text`, `follow_up_of`, `status`, `parts` with `status`, `proposed_block_id`, `selected_block_id`) | ✓ | — |
+| `latency.sample` | `stage` (§3.7 latency stages and §3.4 retrieval stages), `value_ms`, `question_id`, `part`, `display_id` | ✓ | — |
+| `viewers.updated` | `viewers` (`connection_id`, `name`, `role`, `stream`, `connected_at`) — names only, never object IDs | ✓ | — |
+
+- **`candidates.updated` part** (`result`): exactly the AskResult part (§7 `AskResult`) — `text`,
+  `deterministic`, `rule_id`, `abstained`, `match` (with `approved_answer` and `confidence`), `alternatives`,
+  `timings`, `guard_swapped`, `picked_block_id` (real values; this event never reaches an Executive) — plus
+  `low_retrieval_support` (D3, §3.7): `false` for rule redirects, abstains and while the floor for the retriever
+  is unset.
+- **`exec.display`** is sent only after a human `confirm` or `override`. It carries the block ID only; the
+  Executive view fetches `GET /api/blocks/{block_id}` (approved bullets; Executive responses never contain
+  internal notes) and `GET /api/documents/{id}/pages/{n}.png` (`redacted` for Executive) and highlights the
+  block's regions. Figures on screen come from that approved block. `clear` and `offline` send no `exec.display`;
+  they change `session.state.display.status` to `cleared` / `offline`.
+- **Executive frames never contain** `guard_swapped`, `picked_block_id`, `confidence`, `alternatives`,
+  `low_retrieval_support`, transcript or question text, internal notes or object IDs; the Executive schemas are
+  closed (`additionalProperties: false`).
+
+Example `ir` stream (one SIM-A session; snapshot at seq 0, then broadcasts):
+
+```jsonl ir-stream
+{"type": "session.state", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 0, "ts": "2027-01-29T13:00:00.112Z", "data": {"status": "created", "source": "script", "script_id": "SIM-A", "speed": 1, "gate": "ir", "input": "ok", "display": {"status": "none", "display_id": null, "question_id": null, "part": null, "block_id": null}}}
+{"type": "session.state", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 1, "ts": "2027-01-29T13:00:01.004Z", "data": {"status": "running", "source": "script", "script_id": "SIM-A", "speed": 1, "gate": "ir", "input": "ok", "display": {"status": "none", "display_id": null, "question_id": null, "part": null, "block_id": null}}}
+{"type": "transcript.final", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 2, "ts": "2027-01-29T13:00:21.350Z", "data": {"segment_id": "S-3", "speaker_role": "operator", "speaker_id": "OPERATOR", "text": "Our next question comes from Avery Chen with Fabrikam Securities. Your line is open.", "t_start": 14.96, "t_end": 20.34, "markers": []}}
+{"type": "turn.updated", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 3, "ts": "2027-01-29T13:00:21.351Z", "data": {"speaker_role": "analyst", "speaker_id": "AN-1", "source": "operator_cue", "follow_up": false}}
+{"type": "transcript.partial", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 4, "ts": "2027-01-29T13:00:25.010Z", "data": {"segment_id": "S-4", "speaker_role": "analyst", "speaker_id": "AN-1", "text": "Thanks for taking my question. Morgan, could you unpack", "t_start": 20.94}}
+{"type": "transcript.final", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 5, "ts": "2027-01-29T13:00:32.720Z", "data": {"segment_id": "S-4", "speaker_role": "analyst", "speaker_id": "AN-1", "text": "Thanks for taking my question. Morgan, could you unpack the assumptions behind the seven-forty to seven-sixty EPS range, specifically what you've assumed for the MBR and for buybacks?", "t_start": 20.94, "t_end": 31.71, "markers": []}}
+{"type": "question.detected", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 6, "ts": "2027-01-29T13:00:32.731Z", "data": {"question_id": "Q-1", "text": "Morgan, could you unpack the assumptions behind the seven-forty to seven-sixty EPS range, specifically what you've assumed for the MBR and for buybacks?", "parts": [{"part": 0, "text": "could you unpack the assumptions behind the seven-forty to seven-sixty EPS range, specifically what you've assumed for the MBR and for buybacks?"}], "follow_up_of": null, "context_block_id": null, "speaker_id": "AN-1", "segment_ids": ["S-4"]}}
+{"type": "candidates.updated", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 7, "ts": "2027-01-29T13:00:33.640Z", "data": {"question_id": "Q-1", "part": 0, "retriever": "search", "result": {"text": "could you unpack the assumptions behind the seven-forty to seven-sixty EPS range, specifically what you've assumed for the MBR and for buybacks?", "deterministic": false, "rule_id": null, "abstained": false, "match": {"block_id": "FQ-001", "kind": "focus_question", "topic": "FY2027 EPS guidance", "speaker": "Morgan Lee (CFO)", "question": "...", "approved_answer": ["..."], "if_pressed": [{"block_id": "FQ-001-P1", "trigger": "..."}, {"block_id": "FQ-001-P2", "trigger": "..."}], "pages": [8, 9], "regions": [{"page": 8, "polygon": [0.92, 1.1, 10.1, 1.1, 10.1, 3.2, 0.92, 3.2]}], "placemat_ref": "PM-CFO", "confidence": 0.91}, "alternatives": [{"block_id": "FQ-002", "topic": "FY2027 revenue outlook", "score": 0.41}], "timings": {"rules_ms": 1, "split_ms": 0, "embed_ms": 80, "search_ms": 120, "pick_ms": 650, "pg_ms": 15, "total_ms": 870}, "guard_swapped": false, "picked_block_id": null, "low_retrieval_support": false}}}
+{"type": "latency.sample", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 8, "ts": "2027-01-29T13:00:33.641Z", "data": {"stage": "candidates_emit_ms", "value_ms": 1930, "question_id": "Q-1", "part": 0, "display_id": null}}
+{"type": "viewers.updated", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 9, "ts": "2027-01-29T13:00:34.200Z", "data": {"viewers": [{"connection_id": "C-1", "name": "IR Demo", "role": "IR", "stream": "ir", "connected_at": "2027-01-29T13:00:00.100Z"}, {"connection_id": "C-2", "name": "Exec Demo", "role": "Executive", "stream": "exec", "connected_at": "2027-01-29T13:00:34.198Z"}]}}
+{"type": "selection.made", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 10, "ts": "2027-01-29T13:00:36.902Z", "data": {"question_id": "Q-1", "part": 0, "action": "confirm", "proposed_block_id": "FQ-001", "proposed_confidence": 0.91, "selected_block_id": "FQ-001", "source": "podium", "actor_role": "IR", "actor_name": "IR Demo", "display_id": 1, "latency_ms": 3262}}
+{"type": "exec.display", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 11, "ts": "2027-01-29T13:00:36.903Z", "data": {"question_id": "Q-1", "part": 0, "block_id": "FQ-001", "display_id": 1}}
+{"type": "latency.sample", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 12, "ts": "2027-01-29T13:00:37.101Z", "data": {"stage": "exec_render_ms", "value_ms": 198, "question_id": "Q-1", "part": 0, "display_id": 1}}
+{"type": "tracker.updated", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 13, "ts": "2027-01-29T13:00:37.102Z", "data": {"questions": [{"question_id": "Q-1", "text": "Morgan, could you unpack the assumptions behind the seven-forty to seven-sixty EPS range, specifically what you've assumed for the MBR and for buybacks?", "follow_up_of": null, "status": "answered", "parts": [{"part": 0, "status": "displayed", "proposed_block_id": "FQ-001", "selected_block_id": "FQ-001"}]}]}}
+{"type": "reminder.triggered", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 14, "ts": "2027-01-29T13:02:41.515Z", "data": {"reminder_event_id": "R-1", "reminder_id": "REM-01", "title": "Medicaid", "severity": "info", "approved_text": "2027 Medicaid rates improving and better aligned with acuity; modest margin improvement. Do not name individual states.", "related_ids": ["FQ-019"], "keyword": "medicaid", "question_id": null, "shown_to_exec": false}}
+{"type": "reminder.shown", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 15, "ts": "2027-01-29T13:02:44.020Z", "data": {"reminder_event_id": "R-1", "reminder_id": "REM-01", "actor_role": "IR", "actor_name": "IR Demo"}}
+{"type": "session.state", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 16, "ts": "2027-01-29T13:03:35.000Z", "data": {"status": "stopped", "source": "script", "script_id": "SIM-A", "speed": 1, "gate": "ir", "input": "ok", "display": {"status": "showing", "display_id": 1, "question_id": "Q-1", "part": 0, "block_id": "FQ-001"}}}
+```
+
+The same session on the `exec` stream (the iPad joined at 13:00:34; its own seq, no gaps):
+
+```jsonl exec-stream
+{"type": "session.state", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 0, "ts": "2027-01-29T13:00:34.199Z", "data": {"status": "running", "source": "script", "script_id": "SIM-A", "speed": 1, "gate": "ir", "input": "ok", "display": {"status": "none", "display_id": null, "question_id": null, "part": null, "block_id": null}}}
+{"type": "exec.display", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 1, "ts": "2027-01-29T13:00:36.903Z", "data": {"question_id": "Q-1", "part": 0, "block_id": "FQ-001", "display_id": 1}}
+{"type": "reminder.triggered", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 2, "ts": "2027-01-29T13:02:44.021Z", "data": {"reminder_event_id": "R-1", "reminder_id": "REM-01", "title": "Medicaid", "severity": "info", "approved_text": "2027 Medicaid rates improving and better aligned with acuity; modest margin improvement. Do not name individual states."}}
+{"type": "session.state", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 3, "ts": "2027-01-29T13:03:35.000Z", "data": {"status": "stopped", "source": "script", "script_id": "SIM-A", "speed": 1, "gate": "ir", "input": "ok", "display": {"status": "showing", "display_id": 1, "question_id": "Q-1", "part": 0, "block_id": "FQ-001"}}}
+```
+
+**Inbound frames.** The only frame a browser may send on `/ws/live/{id}?role=exec` is the render ack; the
+`role=ir` socket takes no inbound frames (controls are REST). The server counts only the first ack for the
+current `display_id` per connection and emits `latency.sample` `exec_render_ms` = ack receipt − its own
+`exec.display` send time.
+
+```jsonl frames
+{"type": "ack", "display_id": 1}
+```
+
+**`POST /api/live/sessions/{id}/select`** — body `{question_id, part, block_id|null, action}`; response
+`200 {"display_id": n|null}` (same shape for every role).
+- `confirm`: show the current Podium proposal for (`question_id`, `part`). `block_id` is `null` or must equal
+  that proposal (guards against a proposal that changed under the click). Re-confirming the block already on
+  display returns its `display_id` and emits nothing.
+- `override`: IR/Admin show any approved block (`block_id` required; placemats excluded).
+- `clear` / `offline`: IR/Admin; `block_id` must be `null`; no `exec.display`, the display status changes.
+- Every accepted action writes one `selection_audit` row and emits `selection.made` (IR stream); `confirm` and
+  `override` then emit `exec.display` with the next `display_id`. No model is called on this path.
+
+| Status | `detail` | When |
+|---|---|---|
+| 403 | `forbidden` | Executive with gate=`ir`; Executive with any action other than `confirm` (D11); a principal without a Live role |
+| 404 | `session_not_found` | Unknown session ID |
+| 409 | `session_not_active` | Session is `created` or `ended` |
+| 409 | `stale_question` | `question_id` is not the session's latest detected question, or `part` is out of range |
+| 409 | `proposal_changed` | `confirm` with a `block_id` that is not the current proposal |
+| 409 | `nothing_to_confirm` | `confirm` on a part that abstained or has no proposal yet |
+| 422 | `unknown_block` | `override` with a block ID that is not an approved, non-placemat block; other body errors use FastAPI's 422 list |
+
+```jsonl select
+{"question_id": "Q-1", "part": 0, "block_id": null, "action": "confirm"}
+{"question_id": "Q-1", "part": 0, "block_id": "FQ-001", "action": "confirm"}
+{"question_id": "Q-5", "part": 1, "block_id": "FQ-005", "action": "override"}
+{"question_id": "Q-12", "part": 0, "block_id": null, "action": "offline"}
+{"display_id": 2}
+{"display_id": null}
+{"detail": "forbidden"}
+{"detail": "stale_question"}
+{"detail": "proposal_changed"}
+{"detail": "nothing_to_confirm"}
+```
+
+**WebSocket close codes** (every refusal is accept-then-close, as in Rehearsal, so the browser sees the code
+rather than a failed handshake; reasons are generic and identical across causes):
+
+| Code | Reason | When |
+|---|---|---|
+| 1000 | `session_ended` | After the final `session.state` (`ended`) |
+| 1008 | `session_unavailable` | Unknown or ended session; role not allowed for the requested `role`/socket; missing or disallowed `Origin`; unauthenticated principal; any unexpected or malformed inbound frame (including any frame on `role=ir`) |
+| 1009 | `message_too_big` | Inbound frame over `LIVE_WS_MAX_FRAME_BYTES` (audio socket: `LIVE_AUDIO_MAX_FRAME_BYTES`); nothing past the cap is read |
+| 1013 | `try_again_later` | Inbound frame rate over `LIVE_WS_MAX_MSGS_PER_S` (audio: `LIVE_AUDIO_MAX_MSGS_PER_S`), or the session already has `LIVE_MAX_VIEWERS` sockets |
+
 ---
 
 ## 8. Configuration (env vars — set on App Service by the squad's Terraform)
@@ -536,7 +711,14 @@ callers holding `IR` or `Admin`; for everyone else (Executive) both keys are alw
 | `VOICE_PROVIDER` | `realtime` | `realtime` \| `gpt-live` |
 | `REHEARSAL_MAX_SESSION_S` | `1800` | Rehearsal session cap in seconds (30 minutes) |
 | `REHEARSAL_RESUME_GRACE_S` | `60` | Owner-only resume grace after a dropped browser socket |
-| `ATTEMPT_RETENTION_DAYS` | `90` | Days to keep practice attempts and rehearsal sessions/turns (§6); a whole number ≥ 1, else startup fails |
+| `ATTEMPT_RETENTION_DAYS` | `90` | Days to keep practice attempts, rehearsal sessions/turns and (M6, D9) live sessions with their events — partial transcripts included (D8) — and selection audit (§6); a whole number ≥ 1, else startup fails |
+| `LIVE_QUESTION_END_SILENCE_MS` | `700` | Silence that, with interrogative cues, closes an analyst question (§3.7) |
+| `LIVE_PARTIAL_MIN_INTERVAL_MS` | `250` | At most one `transcript.partial` per segment per interval; the same events are emitted and stored (D8) |
+| `LIVE_MAX_SESSION_S` | `7200` | Live session cap in seconds; then `ended` and close 1000 |
+| `LIVE_MAX_VIEWERS` | `10` | Sockets per session across both streams (D10); one more closes with 1013 |
+| `LIVE_WS_MAX_FRAME_BYTES` / `LIVE_WS_MAX_MSGS_PER_S` | `4096` / `10` | Inbound caps on `/ws/live/{id}` (1009 / 1013) |
+| `LIVE_AUDIO_MAX_FRAME_BYTES` / `LIVE_AUDIO_MAX_MSGS_PER_S` | `65536` / `50` | Inbound caps on `/ws/live/{id}/audio` (1009 / 1013) |
+| `LOW_RETRIEVAL_FLOOR_SEARCH` / `LOW_RETRIEVAL_FLOOR_PGVECTOR` | unset (values set by the retrieval-fix slice from eval evidence) | D3 indicator floor per retriever for `low_retrieval_support`; unset = indicator off. Never changes abstain |
 | `SPEECH_DIARIZATION_ENABLED` / `SPEECH_RESOURCE_ID` | `false` / resource ID | Optional diarization (§3.11) |
 | `SEARCH_ENDPOINT` / `SEARCH_INDEX` / `SEARCH_SYNONYM_MAP` | — / `podium-collateral` / `podium-synonyms` | |
 | `PGHOST` / `PGDATABASE` / `PGUSER` / `PGPORT` / `PGSSLMODE` | `<server>.postgres.database.azure.com` / `podium` / app name / `5432` / `require` | Entra token as password (scope `https://ossrdbms-aad.database.windows.net/.default`), refreshed per new connection |
@@ -804,6 +986,7 @@ do not give the coding agent Azure credentials.
 | Real-time fan-out | Native WebSockets, in-memory session state | Azure Managed Redis pub/sub across instances; sticky sessions for audio sockets |
 | Document storage | PDF and page images in PostgreSQL `bytea` | Azure Blob Storage with a private endpoint, if the target environment's policy allows it |
 | Edge | App Service with Entra sign-in | Azure Front Door + WAF per the target's mobile/iPad access model (managed devices, Conditional Access) |
+| Live access | Any IR/Admin controls; any Executive with the session link views (D10) | Per-session Executive allow-list; invitation by IR |
 | Content lifecycle | One synthetic PDF | IR authoring workflow, versioned approvals, change control, disclosure sign-off |
 | Resilience | Single region | Zone redundancy, backups, DR plan for PostgreSQL and Search |
 

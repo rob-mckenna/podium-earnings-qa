@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "live.error.json",
+  "title": "Error body for /api/live/* (FastAPI detail code)",
+  "type": "object",
+  "required": [
+    "detail"
+  ],
+  "properties": {
+    "detail": {
+      "enum": [
+        "forbidden",
+        "session_not_found",
+        "session_not_active",
+        "stale_question",
+        "proposal_changed",
+        "nothing_to_confirm",
+        "unknown_block",
+        "unknown_reminder"
+      ]
+    }
+  },
+  "additionalProperties": false
+}

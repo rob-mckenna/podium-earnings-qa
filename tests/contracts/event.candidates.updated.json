@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "event.candidates.updated.json",
+  "title": "Retrieval result for one part (Podium proposal or abstain); IR/Admin only",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "candidates.updated"
+    },
+    "data": {
+      "$ref": "#/$defs/data"
+    }
+  },
+  "$defs": {
+    "data": {
+      "type": "object",
+      "required": [
+        "part",
+        "question_id",
+        "result",
+        "retriever"
+      ],
+      "properties": {
+        "question_id": {
+          "$ref": "common.json#/$defs/question_id"
+        },
+        "part": {
+          "$ref": "common.json#/$defs/part"
+        },
+        "retriever": {
+          "$ref": "common.json#/$defs/retriever"
+        },
+        "result": {
+          "$ref": "common.json#/$defs/part_result"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

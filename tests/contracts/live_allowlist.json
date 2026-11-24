@@ -1,0 +1,62 @@
+{
+  "$comment": "M6 S0 frozen per-stream allow-list (SQUAD_BOOTSTRAP.md §7). The server filters at fan-out; a role=exec socket always gets the exec stream, whatever roles the principal holds.",
+  "roles": {
+    "Executive": "exec",
+    "IR": "ir",
+    "Admin": "ir"
+  },
+  "event_types": {
+    "session.state": {
+      "ir": "always",
+      "exec": "always"
+    },
+    "transcript.partial": {
+      "ir": "always",
+      "exec": "never"
+    },
+    "transcript.final": {
+      "ir": "always",
+      "exec": "never"
+    },
+    "turn.updated": {
+      "ir": "always",
+      "exec": "never"
+    },
+    "question.detected": {
+      "ir": "always",
+      "exec": "never"
+    },
+    "candidates.updated": {
+      "ir": "always",
+      "exec": "never"
+    },
+    "selection.made": {
+      "ir": "always",
+      "exec": "never"
+    },
+    "exec.display": {
+      "ir": "always",
+      "exec": "always"
+    },
+    "reminder.triggered": {
+      "ir": "always",
+      "exec": "after_ir_show"
+    },
+    "reminder.shown": {
+      "ir": "always",
+      "exec": "never"
+    },
+    "tracker.updated": {
+      "ir": "always",
+      "exec": "never"
+    },
+    "latency.sample": {
+      "ir": "always",
+      "exec": "never"
+    },
+    "viewers.updated": {
+      "ir": "always",
+      "exec": "never"
+    }
+  }
+}

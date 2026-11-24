@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "event.viewers.updated.json",
+  "title": "Connected viewers (D10: the console lists viewers); IR/Admin only",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "viewers.updated"
+    },
+    "data": {
+      "$ref": "#/$defs/data"
+    }
+  },
+  "$defs": {
+    "data": {
+      "type": "object",
+      "required": [
+        "viewers"
+      ],
+      "properties": {
+        "viewers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "connected_at",
+              "connection_id",
+              "name",
+              "role",
+              "stream"
+            ],
+            "properties": {
+              "connection_id": {
+                "type": "string",
+                "pattern": "^C-[1-9][0-9]*$"
+              },
+              "name": {
+                "type": "string"
+              },
+              "role": {
+                "$ref": "common.json#/$defs/role"
+              },
+              "stream": {
+                "$ref": "common.json#/$defs/stream"
+              },
+              "connected_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

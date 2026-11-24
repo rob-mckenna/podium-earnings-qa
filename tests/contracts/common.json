@@ -1,0 +1,354 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "common.json",
+  "title": "Shared definitions for the M6 live contract (SQUAD_BOOTSTRAP.md §7)",
+  "$defs": {
+    "session_id": {
+      "description": "Unguessable session ID (secrets.token_urlsafe(16) or longer); D10: the Executive link carries it.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{22,64}$"
+    },
+    "question_id": {
+      "description": "Per session, in detection order.",
+      "type": "string",
+      "pattern": "^Q-[1-9][0-9]*$"
+    },
+    "part": {
+      "description": "0-based index into question.detected parts (= match_log.sub_index).",
+      "type": "integer",
+      "minimum": 0
+    },
+    "block_id": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9]*(-[A-Z0-9]+)+$"
+    },
+    "display_id": {
+      "description": "Per session, +1 for every exec.display.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "segment_id": {
+      "type": "string",
+      "pattern": "^S-[1-9][0-9]*$"
+    },
+    "reminder_id": {
+      "type": "string",
+      "pattern": "^REM-[0-9]+$"
+    },
+    "reminder_event_id": {
+      "type": "string",
+      "pattern": "^R-[1-9][0-9]*$"
+    },
+    "role": {
+      "enum": [
+        "Executive",
+        "IR",
+        "Admin"
+      ]
+    },
+    "stream": {
+      "enum": [
+        "ir",
+        "exec"
+      ]
+    },
+    "speaker_role": {
+      "enum": [
+        "operator",
+        "analyst",
+        "executive",
+        "unknown"
+      ]
+    },
+    "retriever": {
+      "enum": [
+        "search",
+        "pgvector"
+      ]
+    },
+    "action": {
+      "enum": [
+        "confirm",
+        "override",
+        "clear",
+        "offline"
+      ]
+    },
+    "timings": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "display": {
+      "type": "object",
+      "required": [
+        "block_id",
+        "display_id",
+        "part",
+        "question_id",
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "none",
+            "awaiting_confirm",
+            "showing",
+            "cleared",
+            "offline"
+          ]
+        },
+        "display_id": {
+          "anyOf": [
+            {
+              "$ref": "common.json#/$defs/display_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "question_id": {
+          "anyOf": [
+            {
+              "$ref": "common.json#/$defs/question_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "part": {
+          "anyOf": [
+            {
+              "$ref": "common.json#/$defs/part"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "block_id": {
+          "anyOf": [
+            {
+              "$ref": "common.json#/$defs/block_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "description": "What the Executive view shows now. awaiting_confirm (gate=exec only) never carries a block_id."
+    },
+    "match": {
+      "type": "object",
+      "required": [
+        "approved_answer",
+        "block_id",
+        "confidence",
+        "if_pressed",
+        "kind",
+        "pages",
+        "placemat_ref",
+        "question",
+        "regions",
+        "speaker",
+        "topic"
+      ],
+      "properties": {
+        "block_id": {
+          "$ref": "common.json#/$defs/block_id"
+        },
+        "kind": {
+          "enum": [
+            "focus_question",
+            "if_pressed",
+            "redirect"
+          ]
+        },
+        "topic": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "speaker": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "question": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "approved_answer": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "if_pressed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "block_id",
+              "trigger"
+            ],
+            "properties": {
+              "block_id": {
+                "$ref": "common.json#/$defs/block_id"
+              },
+              "trigger": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "pages": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "regions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "page",
+              "polygon"
+            ],
+            "properties": {
+              "page": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "polygon": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 6
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "placemat_ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "part_result": {
+      "type": "object",
+      "required": [
+        "abstained",
+        "alternatives",
+        "deterministic",
+        "guard_swapped",
+        "low_retrieval_support",
+        "match",
+        "picked_block_id",
+        "rule_id",
+        "text",
+        "timings"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "deterministic": {
+          "type": "boolean"
+        },
+        "rule_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "abstained": {
+          "type": "boolean"
+        },
+        "match": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/match"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "alternatives": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "block_id",
+              "score"
+            ],
+            "properties": {
+              "block_id": {
+                "$ref": "common.json#/$defs/block_id"
+              },
+              "topic": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "score": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "timings": {
+          "$ref": "common.json#/$defs/timings"
+        },
+        "guard_swapped": {
+          "type": "boolean"
+        },
+        "picked_block_id": {
+          "anyOf": [
+            {
+              "$ref": "common.json#/$defs/block_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "low_retrieval_support": {
+          "description": "D3, IR/Admin only: true when the answered part's retrieval score is below LOW_RETRIEVAL_FLOOR_<RETRIEVER>; always false for rule redirects, abstains and unset floors. Never changes abstain (S7 implements).",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "description": "AskResult part (§7) + low_retrieval_support."
+    }
+  }
+}

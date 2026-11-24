@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "event.reminder.triggered.json",
+  "title": "Approved reminder card. IR/Admin: on keyword trigger. Executive: only after IR taps 'Show to executive' (D5)",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "reminder.triggered"
+    },
+    "data": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/data"
+        },
+        {
+          "$ref": "#/$defs/exec_data"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "data": {
+      "type": "object",
+      "required": [
+        "approved_text",
+        "keyword",
+        "question_id",
+        "related_ids",
+        "reminder_event_id",
+        "reminder_id",
+        "severity",
+        "shown_to_exec",
+        "title"
+      ],
+      "properties": {
+        "reminder_event_id": {
+          "$ref": "common.json#/$defs/reminder_event_id"
+        },
+        "reminder_id": {
+          "$ref": "common.json#/$defs/reminder_id"
+        },
+        "title": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string"
+        },
+        "approved_text": {
+          "type": "string"
+        },
+        "related_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "common.json#/$defs/block_id"
+          }
+        },
+        "keyword": {
+          "type": "string"
+        },
+        "question_id": {
+          "anyOf": [
+            {
+              "$ref": "common.json#/$defs/question_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shown_to_exec": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "exec_data": {
+      "type": "object",
+      "required": [
+        "approved_text",
+        "reminder_event_id",
+        "reminder_id",
+        "severity",
+        "title"
+      ],
+      "properties": {
+        "reminder_event_id": {
+          "$ref": "common.json#/$defs/reminder_event_id"
+        },
+        "reminder_id": {
+          "$ref": "common.json#/$defs/reminder_id"
+        },
+        "title": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string"
+        },
+        "approved_text": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

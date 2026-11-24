@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "event.session.state.json",
+  "title": "Session status and current Executive display; first frame on every connect (snapshot)",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "session.state"
+    },
+    "data": {
+      "$ref": "#/$defs/data"
+    }
+  },
+  "$defs": {
+    "data": {
+      "type": "object",
+      "required": [
+        "display",
+        "gate",
+        "input",
+        "script_id",
+        "source",
+        "speed",
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "created",
+            "running",
+            "stopped",
+            "ended"
+          ]
+        },
+        "source": {
+          "enum": [
+            "script",
+            "microphone"
+          ]
+        },
+        "script_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "speed": {
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "gate": {
+          "enum": [
+            "ir",
+            "exec"
+          ]
+        },
+        "input": {
+          "enum": [
+            "ok",
+            "reconnecting",
+            "unavailable"
+          ]
+        },
+        "display": {
+          "$ref": "common.json#/$defs/display"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frame.ack.json",
+  "title": "Executive view → server: display rendered (exec_render_ms). The only inbound frame on role=exec",
+  "type": "object",
+  "required": [
+    "display_id",
+    "type"
+  ],
+  "properties": {
+    "type": {
+      "const": "ack"
+    },
+    "display_id": {
+      "$ref": "common.json#/$defs/display_id"
+    }
+  },
+  "additionalProperties": false
+}
