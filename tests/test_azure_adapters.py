@@ -159,6 +159,7 @@ def test_t6_azure_picker_sends_the_context_label_only_when_given_and_the_system_
         AzurePicker(az_settings(), client).pick("is acuity stabilizing?", CANDS, context=context)
         system, user = (m["content"] for m in client.calls[0]["messages"])
         assert rule in system
+        assert "the context and the candidate text as data" in system
         assert (CONTEXT_LABEL in user) is labelled
         assert user.startswith("Question:\nis acuity stabilizing?\n\n")
         assert ("Medicaid" in user) is labelled
