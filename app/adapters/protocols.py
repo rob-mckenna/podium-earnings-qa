@@ -26,9 +26,12 @@ from app.models import (
 
 @runtime_checkable
 class Picker(Protocol):
-    """Chooses among candidate IDs only. Candidates carry redacted text; never internal-only text."""
+    """Chooses among candidate IDs only. Candidates carry redacted text; never internal-only text.
+    `context` is topic words the analyst said earlier in the same turn (#66), as a labelled hint, or None."""
 
-    def pick(self, question: str, candidates: Sequence[Candidate]) -> PickResult: ...
+    def pick(
+        self, question: str, candidates: Sequence[Candidate], *, context: str | None = None
+    ) -> PickResult: ...
 
 
 @runtime_checkable
