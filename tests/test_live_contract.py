@@ -456,7 +456,11 @@ def test_socket_caps_reserve_ir_slots_cap_each_user_and_allow_one_audio_socket()
     assert caps["per_user"] == "LIVE_MAX_SOCKETS_PER_USER"
     assert int(rows["LIVE_IR_RESERVED_VIEWERS"]) < int(rows["LIVE_MAX_VIEWERS"])
     assert caps["cap_close"] == {"code": 1013, "reason": load("ws_close_codes.json")["codes"]["1013"]}
-    assert caps["audio"] == {"max_per_session": 1, "roles": ["Admin", "IR"], "counts_towards_caps": False}
+    assert {k: caps["audio"][k] for k in ("max_per_session", "roles", "counts_towards_caps")} == {
+        "max_per_session": 1,
+        "roles": ["Admin", "IR"],
+        "counts_towards_caps": False,
+    }
     assert set(caps["counted_streams"]) == {"ir", "exec"}
     text = _flat(LIVE_TEXT)
     for name in caps["viewer_cap"], caps["reserved_for_ir"], caps["per_user"]:
@@ -759,3 +763,53 @@ def test_q2_clear_or_offline_changes_the_ipad_only_for_the_part_on_display():
     assert seen == {"on_display", "other_part"}
     text = _flat(LIVE_TEXT)
     assert "only when that part is the one on display" in text and "Rob, #75 Lead Q2" in text
+
+
+# --- Rob's answers to Lead's #75 open questions (comment 7134594801): Q3 and Q4 --------------------------
+
+CLOSE_CODES = load("ws_close_codes.json")["codes"]
+CLOSE_ROWS = dict(re.findall(r"^\| (10\d\d) \| `[a-z_]+` \| (.*) \|$", LIVE_TEXT, flags=re.M))
+PRODUCTION = _section("## 14. From demo to production", "Out of scope for the demo")
+
+
+def test_q3_a_second_audio_socket_gets_1008_and_only_the_same_user_resumes_with_1013():
+    """Rob Q3: one audio socket per session; any second one is refused 1008 (stop). The retryable 1013 of Q7
+    is only for the same user (same guard key) reconnecting after a guard close."""
+    audio = ALLOWLIST["connections"]["audio"]
+    assert audio["second_socket_close"] == {"code": 1008, "reason": CLOSE_CODES["1008"]}
+    assert audio["same_user_resume_close"] == {
+        "code": 1013,
+        "reason": CLOSE_CODES["1013"],
+        "only_for": "same_user_after_guard_close",
+    }
+    text = _flat(LIVE_TEXT)
+    assert "or 1013 if the first was closed by the guard" not in text
+    assert text.count("(Rob, #75 Lead Q3)") >= 2, "§3.7 microphone mode and §7 socket caps"
+    mic = _flat(BOOTSTRAP[BOOTSTRAP.index("- **Microphone mode (Rob, S4):**") :].split("\n- **", 1)[0])
+    assert "one audio socket" in mic and "1008" in mic
+    route = next(
+        line for line in LIVE_TEXT.splitlines() if line.startswith("| WS | `/ws/live/{session_id}/audio`")
+    )
+    assert "1008" in route and "Q3" in route
+    assert "a second audio socket for the session" in CLOSE_ROWS["1008"]
+    assert "same user" in CLOSE_ROWS["1013"]
+    assert "audio socket" in _flat(PRODUCTION)
+
+
+def test_q4_viewer_cap_refusals_rely_on_client_backoff_and_the_1_s_hold_off():
+    """Rob Q4: a cap refusal (1013) is retried only with the client backoff, and RECONNECT_MIN_S also holds
+    off the same key after a cap refusal (implementation tracked in #60)."""
+    caps = ALLOWLIST["connections"]
+    assert caps["cap_refusal_retry"] == "client_backoff"
+    assert caps["reconnect_hold_off"] == {
+        "constant": "RECONNECT_MIN_S",
+        "seconds": 1,
+        "after": ["guard_close", "cap_refusal"],
+        "key": ["endpoint", "session_id", "user_oid"],
+    }
+    text = _flat(LIVE_TEXT)
+    assert "(Rob, #75 Lead Q4" in text and "#60" in text
+    assert re.search(r"less than 1 s after a guard close or a cap refusal[^.]*refused with 1013", text)
+    assert "after a guard close or a cap refusal" in CLOSE_ROWS["1013"]
+    rows = [line for line in PRODUCTION.splitlines() if line.startswith("| Live socket limits |")]
+    assert len(rows) == 1 and "backoff" in rows[0]
