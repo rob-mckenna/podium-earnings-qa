@@ -273,8 +273,9 @@ PostgreSQL), and the scorecard after each answer. Rehearsal transcripts and scor
 
 ```
 input: scripted simulation (default, deterministic) | microphone
-  └─► transcription: Foundry transcription model, server-side VAD (segments close on silence, not a fixed cap),
-      auto-reconnect with backoff; optional Azure AI Speech (same Foundry resource) for diarization + phrase list
+  └─► transcription: Foundry realtime transcription model (`gpt-realtime-whisper`), `turn_detection: null` (no
+      server VAD); the app finds pauses itself and commits (≥ 700 ms pause, forced after 3 s); auto-reconnect with
+      backoff; optional Azure AI Speech (same Foundry resource) for diarization + phrase list
        └─► speaker/turn state machine (operator cue "next question comes from …" → analyst turn; script speaker roles;
            diarization labels; IR "follow-up" button) — executive and operator speech are never matched as questions
             └─► question segmentation: question-end detection (silence ≥ 700 ms + interrogative cues), multi-part split,
@@ -303,10 +304,11 @@ input: scripted simulation (default, deterministic) | microphone
   gaps that reveal IR-only traffic.
 - **Gate:** default `ir` — the executive view shows a block only after IR confirms or overrides. Optional
   `exec` gate lets the executive confirm the current Podium proposal on the iPad (D11: confirm only, no override
-  or search). This is a blind confirm (Rob, #75 Q2): the iPad shows the question (its number and part, from
-  `session.state` display `awaiting_confirm` — never transcript text) and "Podium proposal ready" with a
-  **Confirm** button; no block ID or approved text reaches it until the tap, after which `exec.display` brings
-  the block. There is no automatic push of unconfirmed text.
+  or search). This is a blind confirm (Rob, #75 Q2 and #7): before the tap the iPad shows only the question
+  number and part (from `session.state` display `awaiting_confirm`), as "Question 2 · Part 1 · Podium proposal
+  ready", with a **Confirm** button — never the analyst's words or any transcript text. No block ID or approved
+  text reaches it until the tap, after which `exec.display` brings the block. There is no automatic push of
+  unconfirmed text. Which part is awaiting, and what happens after a confirm, is the gate `exec` queue (§7).
 - **Taking an answer offline** (Rob, #75 Q6) clears the iPad quietly: the Executive stream sees the same
   `cleared` display as a normal clear and never any "taken offline" text; only the IR stream records `offline`.
 - **Reminders (D5):** keyword-triggered approved reminder cards go to the IR console only. IR taps **Show to
@@ -319,7 +321,9 @@ input: scripted simulation (default, deterministic) | microphone
   speaking (**Analyst** / **Executive** / **Operator**) and **Follow-up** (`POST …/turn`); with no analyst turn open
   nothing is matched (fail closed).
 - **Persistence (D8):** every broadcast event, **including `transcript.partial`**, is stored in `live_event`
-  (§6); no audio is stored, transcript text is never logged, and live tables follow the 90-day retention.
+  (§6); no audio is stored, transcript text is never logged, and live tables follow the 90-day retention. Live
+  mode also writes `match_log` (`question` = the detected question text); #53 purges `match_log` on the same
+  `ATTEMPT_RETENTION_DAYS` and is a prerequisite for M6 (Rob, #7).
 - **Latency stages:** `asr_final_ms` (speech end → final transcript), `question_end_ms`, retrieval stages
   (§3.4), `candidates_emit_ms`, `ir_action_ms` (human, reported separately), `exec_render_ms` (client ack:
   the exec view sends `{"type": "ack", "display_id": n}` after rendering; the server measures from its own
@@ -332,6 +336,17 @@ input: scripted simulation (default, deterministic) | microphone
   the 0.70 threshold and abstain are unchanged (gating is revisited in M7).
 - **Scripted mode** replays `data/live_simulation_script.json` with its timing offsets (speed ×1/×2), emitting
   partial and final transcripts per segment, so demos and tests are deterministic.
+- **Microphone mode (Rob, S4):** `gpt-realtime-whisper` (like `gpt-live-transcribe`) has no server VAD, so the
+  transcription session is configured with `turn_detection: null` and the app detects silence itself on the
+  PCM16 frames it forwards. It sends `input_audio_buffer.commit` at each pause of at least
+  `LIVE_MIC_COMMIT_SILENCE_MS` (700 ms) and forces a commit when `LIVE_MIC_FORCE_COMMIT_MS` (3000 ms) pass
+  without one. Each commit's `conversation.item.input_audio_transcription.completed` becomes `transcript.final`.
+  `transcript.partial` exists in microphone mode only if the model emits
+  `conversation.item.input_audio_transcription.delta` events, which S4 must verify on Azure; if it does not,
+  partials are script-only (D8 storage is unchanged). Question end (`LIVE_QUESTION_END_SILENCE_MS` plus
+  interrogative cues) is a separate segmentation rule on the transcript. Renewing the realtime session before
+  its 60-minute expiry without losing audio is #79; comparing `gpt-live-transcribe` with `gpt-realtime-whisper`
+  behind a config flag is #78.
 
 ### 3.8 Evaluation
 
@@ -412,7 +427,7 @@ analyst names, section names, synonym terms.
 │   └── static/                 # *.html, css/, js/ (vanilla), audio-worklet.js — no vendor/ from npm
 ├── tests/                      # pytest; all run with MOCK_AZURE=true
 ├── Dockerfile                  # containerisable (production path), not used by the App Service demo deploy
-├── requirements.txt            # exact pins; requirements-dev.txt (pytest, ruff)
+├── requirements.txt            # exact pins; requirements-dev.txt (pytest, ruff, jsonschema)
 └── .env.example
 ```
 
@@ -426,7 +441,8 @@ analyst names, section names, synonym terms.
   `azure-ai-projects` 2.x (project endpoint; evaluation/tracing), `azure-ai-documentintelligence`,
   `azure-search-documents`, `psycopg` 3 + `psycopg-pool` + `pgvector`, `pypdfium2`, `Pillow`,
   `azure-cognitiveservices-speech` (optional diarization), `httpx`, `python-multipart`,
-  `azure-monitor-opentelemetry`, `pydantic-settings`. Dev: `pytest`, `ruff`.
+  `azure-monitor-opentelemetry`, `pydantic-settings`. Dev (`requirements-dev.txt`, never deployed): `pytest`,
+`ruff`, `jsonschema` (contract tests).
 - **Pin exact versions** (`==`) in `requirements.txt`, resolvable from `<approved-python-index-url>`;
   verify each package's current API before coding. No package that requires Node.js at build or runtime.
 - Front end: plain HTML/CSS/vanilla JS, ES modules served as static files, **no build step, no npm, no CDN**.
@@ -452,12 +468,12 @@ analyst names, section names, synonym terms.
 | `question_variant` | `variant_id`, `focus_question_id`, `block_id`, `text`, `source` |
 | `retrieval_doc` | `id`, `doc_type` (`block`/`variant`), `block_id`, `parent_id`, `kind`, `section`, `executive_id`, `topic`, `pages`, `text`, `tsv` (tsvector), `embedding` vector(`EMBEDDING_DIMENSIONS`) with HNSW cosine index — the pgvector retriever |
 | `ir_rule`, `reminder`, `executive`, `analyst_persona`, `synonym_group` | `id`, `data` (jsonb: the record from `data/`); loaded by the seed |
-| `match_log` | `id`, `ts`, `mode` (`ask`/`flashcard`/`rehearsal`/`live`/`eval`), `session_id`, `question`, `sub_index`, `retriever`, `result_block_id`, `abstained`, `rule_id`, `confidence`, `candidates` (jsonb), `timings` (jsonb) |
+| `match_log` | `id`, `ts`, `mode` (`ask`/`flashcard`/`rehearsal`/`live`/`eval`), `session_id`, `question`, `sub_index`, `retriever`, `result_block_id`, `abstained`, `rule_id`, `confidence`, `candidates` (jsonb), `timings` (jsonb); purged after `ATTEMPT_RETENTION_DAYS` by `ts`, except `mode` = `eval` rows (#53, a prerequisite for M6: live mode writes the detected question text to `question`) |
 | `practice_attempt` | `id`, `ts`, `user_oid`, `block_id`, `input_mode`, `answer_text`, `verdicts` (jsonb), `score`, `coaching` (jsonb); purged after `ATTEMPT_RETENTION_DAYS` by `ts` |
 | `rehearsal_session` / `rehearsal_turn` | `rehearsal_session(id, user_oid, persona_id, provider, sections jsonb, started_at, ended_at)` and `rehearsal_turn(id, session_id, idx, role, text, block_id, scorecard jsonb, ts)`; created on first rehearsal use; sessions purged after `ATTEMPT_RETENTION_DAYS` by `started_at` (open or ended), turns with them |
 | `live_session` | `id` (the unguessable session ID), `created_at`, `started_at`, `ended_at`, `status` (`created`/`running`/`stopped`/`ended`), `ended_reason` (`stopped`/`max_duration`/`error`, null while open), `source` (`script`/`microphone`), `script_id`, `speed`, `gate` (`ir`/`exec`), `retriever`, `created_by_oid`, `created_by_role`; created on first live use. A socket closed by the WebSocket guard (1009/1013, §7) never ends a session |
-| `live_event` | `id` (bigserial), `session_id`, `seq` (the `ir`-stream seq; unique per session), `exec_seq` (the `exec`-stream seq when the event was also sent to the Executive stream, else null), `ts`, `type`, `data` (jsonb, exactly the frame's `data`). Every broadcast event, for replay and latency analysis — **including `transcript.partial` (D8)**; connect snapshots are not stored. Index (`session_id`, `seq`) |
-| `selection_audit` | `id`, `ts`, `session_id`, `question_id`, `part`, `proposed_block_id`, `proposed_confidence`, `selected_block_id`, `action` (`confirm`/`override`/`clear`/`offline`), `source` (`podium`/`ir`), `gate`, `display_id` (null for `clear`/`offline`), `actor_oid`, `actor_role`, `latency_ms` (`ir_action_ms`: first `candidates.updated` for the part → action) — one row per accepted `/select`; the proposal is taken from server state, never from the request |
+| `live_event` | `id` (bigserial), `session_id`, `seq` (the `ir`-stream seq; unique per session), `exec_seq` (the `exec`-stream seq of this event's Executive projection (§7) when one was sent, else null: only on `session.state`, `exec.display` and `reminder.shown` rows — the `reminder.shown` row (IR's tap) carries the Executive `reminder.triggered`, never the keyword-triggered `reminder.triggered` row), `ts`, `type`, `data` (jsonb, exactly the `ir` frame's `data`). Every broadcast event, for replay and latency analysis — **including `transcript.partial` (D8)**; connect snapshots and heartbeats are not stored. Index (`session_id`, `seq`) |
+| `selection_audit` | `id`, `ts`, `session_id`, `question_id`, `part`, `proposed_block_id`, `proposed_confidence`, `selected_block_id`, `action` (`confirm`/`override`/`clear`/`offline`), `source` (`podium`/`ir`), `gate`, `display_id` (null for `clear`/`offline`), `actor_oid` (server side only), `actor_name`, `actor_role`, `latency_ms` (`ir_action_ms`: first `candidates.updated` for the part → action) — one row per accepted `/select`; the proposal is taken from server state, never from the request |
 | `eval_run` / `eval_result` | suite, retriever, config snapshot, metrics (jsonb); per-item results |
 
 **Retention:** the app deletes `practice_attempt`, `rehearsal_session` and `rehearsal_turn` rows older than
@@ -465,11 +481,15 @@ analyst names, section names, synonym terms.
 instance). Each purge is one transaction with a timeout and a span; it logs counts only, and a failure logs a
 warning and waits for the next run. From M6 the same task and the same `ATTEMPT_RETENTION_DAYS` (D9) purge
 `live_session` rows by `created_at` (open or ended) together with their `live_event` and `selection_audit` rows,
-deleted explicitly as children in the same transaction (#59).
+deleted explicitly as children in the same transaction (#59). With #53 — a prerequisite for M6 (Rob, #7) —
+the same task also deletes `match_log` rows older than `ATTEMPT_RETENTION_DAYS` by `ts`, except `mode = 'eval'`
+rows. Live mode keeps writing `match_log`, so live question text follows the same window.
 
-**Live transcripts (D8):** partial and final transcripts are stored only as `live_event.data` (`text` of
-`transcript.partial` / `transcript.final`; partials are the cumulative text of the open segment, at most one
-per `LIVE_PARTIAL_MIN_INTERVAL_MS` per segment). They follow the retention above, are readable only through
+**Live transcripts (D8):** transcript-derived text is stored in exactly two places: `live_event.data` (`text`
+of `transcript.partial` / `transcript.final` — partials are the cumulative text of the open segment, at most one
+per `LIVE_PARTIAL_MIN_INTERVAL_MS` per segment — and the question and part text in `question.detected`,
+`candidates.updated` and `tracker.updated`) and `match_log.question` (`mode = 'live'`: the detected question or
+part text). Both follow the retention above (`match_log` through #53), are readable only through
 IR/Admin routes, are never sent on the Executive stream, never logged (logs carry event types, counts and `seq`
 only) and never sent to telemetry. No audio — raw frames, clips or audio-derived features — is ever stored;
 microphone frames on `/ws/live/{id}/audio` are forwarded to transcription and dropped.
@@ -521,7 +541,7 @@ PostgreSQL.
 | POST | `/api/live/sessions/{id}/select` | IR, Admin; Executive only when gate=`exec` and only `confirm` (D11) | `{question_id, part, block_id|null, action}` → `{display_id|null}`; rules and errors under "Live contract" below |
 | POST | `/api/live/sessions/{id}/reminders/{reminder_event_id}/show` | IR, Admin | D5 one tap: send a triggered reminder to the Executive stream; idempotent; `200 {}`; 404 `unknown_reminder` |
 | POST | `/api/live/sessions/{id}/turn` | IR, Admin | `{speaker_role: "analyst"|"executive"|"operator", follow_up?: bool}` — IR speaker and follow-up buttons (D6); emits `turn.updated`; `200 {}` |
-| GET | `/api/live/sessions/{id}/tracker` · `/audit` | IR, Admin | Open questions (`tracker.updated` data); selection audit rows (§6) |
+| GET | `/api/live/sessions/{id}/tracker` · `/audit` | IR, Admin | Open questions (`tracker.updated` data); selection audit rows (§6) with `actor_name` and `actor_role`, never `actor_oid` (the OID stays server side) |
 | WS | `/ws/live/{session_id}?role=ir|exec` | `ir`: IR, Admin · `exec`: Executive, IR, Admin | Live events, filtered per stream on the server (below) |
 | WS | `/ws/live/{session_id}/audio` | IR, Admin | Microphone PCM16 frames (frame format in S4); audio is forwarded to transcription, never stored or logged; frame format is frozen with the microphone slice |
 | POST | `/api/eval/run` | Admin | `{suite, retriever}` → run ID; `GET /api/eval/runs`, `/api/eval/runs/{id}` |
@@ -552,7 +572,7 @@ callers holding `IR` or `Admin`; for everyone else (Executive) both keys are alw
 
 **`low_retrieval_support`** (bool, every part; IR/Admin only, `false` for other roles; D3, S7 #76): the answered
 block's retrieval score is below the retriever's floor (`LOW_RETRIEVAL_FLOOR_SEARCH`, default 0.50 = semantic
-reranker 2.0 "partially relevant"; `LOW_RETRIEVAL_FLOOR_PGVECTOR`, default 0.60, provisional until the Azure eval
+reranker 2.0, "somewhat relevant" in Learn's scoring table; `LOW_RETRIEVAL_FLOOR_PGVECTOR`, default 0.60, provisional until the Azure eval
 on pgvector). The score is the final (post-guard) block's. Advisory only: it does not change confidence, abstain,
 or the answer. Always `false` on abstains and IR-rule redirects. Rehearsal `doc_search` never forwards it.
 
@@ -576,8 +596,32 @@ API-contract change (ask the human first).
 Every live socket runs on the shared WebSocket guard (`app/ws_guard.py`, S1 #74): `Origin` is required and must
 be the app's own host (`WEBSITE_HOSTNAME` / request `Host`) or listed in `WS_ALLOWED_ORIGINS`; the role is
 checked server side before accept; inbound frames are capped per frame (1009) and per second in frames and bytes
-(1013); and a heartbeat is sent every `WS_HEARTBEAT_S`. The `LIVE_WS_*` / `LIVE_AUDIO_*` settings (§8) are
-per-endpoint caps passed to that guard; the effective cap is the lower of the endpoint cap and the `WS_*` one.
+(1013); and a heartbeat is sent every `WS_HEARTBEAT_S`. A route passes its own `max_frame_bytes` /
+`max_frames_per_s` to the guard (the `LIVE_WS_*` / `LIVE_AUDIO_*` settings, §8); these can only lower the shared
+`WS_*` values, never raise them. A lowered frame rate keeps the shared burst window: burst =
+max(1, ⌊`WS_FRAME_BURST` × rate / `WS_MAX_FRAMES_PER_S`⌋), so `/ws/live/{id}` gets 10 frames/s with a burst of
+20 and the audio socket 50 frames/s with a burst of 100. The byte bucket is always `WS_MAX_BYTES_PER_S`.
+
+- **Rate state (Security B1, #74):** the guard keeps the frame and byte buckets per (endpoint, session ID, user
+  OID) on the app, not on the socket, so rate state survives reconnects: a reconnect carries its debt forward
+  instead of getting a fresh burst. The endpoint is the route (`/ws/live/{id}` for both roles,
+  `/ws/live/{id}/audio`, `/ws/rehearsal/{id}`). `RECONNECT_MIN_S` = 1 s (a constant in `app/ws_guard.py`, not a
+  setting): a reconnect on the same key less than 1 s after a guard close (1009/1013) is refused with 1013
+  `rate_limited`, and so is one while the guard-closed socket still holds the session.
+- **Socket caps (Rob, B2):** `/ws/live/{id}` sockets of both streams count towards `LIVE_MAX_VIEWERS` (10) per
+  session. The last `LIVE_IR_RESERVED_VIEWERS` (2) slots are reserved for IR/Admin: a `role=exec` socket is
+  refused once the session has `LIVE_MAX_VIEWERS` − `LIVE_IR_RESERVED_VIEWERS` (8) open sockets, while a
+  `role=ir` socket may use all 10 (an IR user previewing with `role=exec` counts as `exec`). One user (OID) may
+  hold at most `LIVE_MAX_SOCKETS_PER_USER` (3) of these sockets per session. A refused socket is accepted and
+  closed 1013 `rate_limited` before it is registered, so it emits and stores nothing. The microphone socket
+  counts towards neither cap: a session has at most one audio socket (IR/Admin). A second one gets 1008
+  `session_unavailable` (busy), or 1013 if the first was closed by the guard and is still releasing the session
+  (#74 `hold_off`).
+- **Client reconnects:** after 1009 or 1013, or a dropped socket, a client reconnects with exponential backoff
+  with jitter: it waits a random time in [d, 2d), with d = 1 s doubling per failed attempt up to 30 s, and resets
+  d once a socket has stayed open for 30 s, so the first retry never comes before `RECONNECT_MIN_S`. Clients
+  treat any 1009 as a resumable drop, whatever its reason: until infra sets uvicorn's `--ws-max-size` to match,
+  uvicorn may close 1009 with its own reason instead of `too_big`.
 
 **Envelope** (server → browser, one JSON text frame per event): `{type, session_id, seq, ts, data}`.
 - `session_id`: the unguessable session ID (≥ 22 URL-safe characters).
@@ -586,8 +630,14 @@ per-endpoint caps passed to that guard; the effective cap is the lower of the en
   (0 before any event) and is not stored. A client that sees a gap reconnects and re-reads the snapshot; there is
   no event replay over the socket.
 - `ts`: server clock, UTC RFC 3339 with milliseconds. `data`: the type's payload; unknown keys are never sent.
-- On every connect the server first sends `session.state` (snapshot, including the current Executive display);
-  the `ir` stream then also gets `viewers.updated` and `tracker.updated` snapshots.
+- **Connect snapshot** (Lead finding 1): on every connect, and so on every reconnect, the server sends what a
+  client needs to redraw, in this order, every frame repeating the stream's current `seq` and none stored:
+  - `ir`: `session.state`; `viewers.updated`; `tracker.updated`; `exec.display` for the block on the iPad, if any
+    (the latest `exec.display`, unless a later `clear` or `offline` of that part, or `ended`); the latest
+    `candidates.updated` for every part of every selectable question (below), in detection order; every
+    `reminder.triggered` of the session in trigger order, with the current `shown_to_exec`.
+  - `exec`: `session.state` (Executive shape); `exec.display` for the block on the iPad, if any; the reminder
+    cards still on the iPad (below), as Executive `reminder.triggered`, in the order shown.
 - `heartbeat` (the guard's liveness frame, sent on live sockets through its frame factory) uses the envelope
   with `data: {}` and, like a snapshot, repeats the stream's current `seq`; it is not stored. A client that sees
   a heartbeat `seq` above its last event has missed one and reconnects. Rehearsal keeps the bare
@@ -620,20 +670,40 @@ Executive sees). The server filters at fan-out. ✓ = sent, — = never sent.
 - **`candidates.updated` part** (`result`): exactly the AskResult part (§7 `AskResult`) — `text`,
   `deterministic`, `rule_id`, `abstained`, `match` (with `approved_answer` and `confidence`), `alternatives`,
   `timings`, `guard_swapped`, `picked_block_id` (real values; this event never reaches an Executive) — plus
-  `low_retrieval_support` (D3, §3.7, AskResult above): `false` for rule redirects and abstains.
+  `low_retrieval_support` (D3, §3.7, AskResult above): `false` for rule redirects and abstains. `text` is the
+  part as asked: a topic carry (#66, S7 #76) changes only the retrieval query, never `text`.
 - **`exec.display`** is sent only after a human `confirm` or `override`. It carries the block ID only; the
   Executive view fetches `GET /api/blocks/{block_id}` (approved bullets; Executive responses never contain
   internal notes) and `GET /api/documents/{id}/pages/{n}.png` (`redacted` for Executive) and highlights the
   block's regions. Figures on screen come from that approved block. `clear` and `offline` send no `exec.display`;
   they change `session.state.display.status` to `cleared` / `offline` on the `ir` stream. On the `exec` stream
   both are `cleared`: the iPad clears the answer quietly and Executive frames never carry "offline" (Q6).
+  `clear` / `offline` on the part on display clear the iPad; on any other open part they only close that part
+  (tracker) and leave the display as it is.
+- **Reminder cards on the iPad:** a reminder card stays on the iPad until the next `exec.display` (a new
+  `display_id`), a display `cleared` (including `offline`, sent as `cleared`), session `ended`, or a local dismiss
+  by the Executive. The page keeps dismissed `reminder_event_id`s for the session (`sessionStorage`) and skips them
+  in a snapshot. The cards "still on the iPad" in a snapshot are those shown since the current display began.
 - **`session.state.display`** by status: `awaiting_confirm` (gate=`exec` only) names `question_id` and `part`
-  with `block_id` and `display_id` null — the iPad shows "Question 2 · Podium proposal ready" and **Confirm**,
-  and the approved text appears only after the tap brings `exec.display` (blind confirm, Q2); `showing` names
+  with `block_id` and `display_id` null — the iPad shows "Question 2 · Part 1 · Podium proposal ready" (part
+  counted from 1) and **Confirm**, never the analyst's words, and the approved text appears only after the tap
+  brings `exec.display` (blind confirm, Q2); `showing` names
   all four; `none` / `cleared` / `offline` name nothing.
 - **Executive frames never contain** `guard_swapped`, `picked_block_id`, `confidence`, `alternatives`,
   `low_retrieval_support`, transcript or question text, internal notes or object IDs; the Executive schemas are
   closed (`additionalProperties: false`).
+- **Executive projection** (Lead finding 2): `live_event` stores the `ir` frame. Every Executive frame is a fixed
+  projection of one stored `ir` event (`live_allowlist.json` `exec_projection`), and that row's `exec_seq` is the
+  Executive `seq`. `session.state` → `session.state`, identical except that `display.status` `offline` is sent as
+  `cleared` (Q6); `exec.display` → identical; `reminder.shown` (IR's tap, D5) → `reminder.triggered` carrying the
+  first five keys (Executive shape) of that reminder's stored `reminder.triggered`. Nothing else reaches the
+  Executive stream; the keyword-triggered `reminder.triggered` row never has an `exec_seq`. Snapshots and
+  heartbeats are projected the same way and are not stored.
+- **`viewers.updated` is merged** (Security B1): the first change after a quiet period is sent at once; further
+  connects and disconnects within the window are merged into one event carrying the list at the end of the
+  window, and nothing is sent when the list is unchanged. So at most one `viewers.updated` per
+  `LIVE_VIEWERS_COALESCE_MS` (1000) per session is broadcast, and only the merged event is stored. A refused
+  socket never appears in the list.
 
 Example `ir` stream (one SIM-A session; snapshot at seq 0, then broadcasts):
 
@@ -672,8 +742,26 @@ offline** at 13:02:50 reaches the iPad as a plain `cleared`):
 {"type": "session.state", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 4, "ts": "2027-01-29T13:03:35.000Z", "data": {"status": "stopped", "source": "script", "script_id": "SIM-A", "speed": 1, "gate": "ir", "input": "ok", "display": {"status": "cleared", "display_id": null, "question_id": null, "part": null, "block_id": null}}}
 ```
 
-Blind confirm on a gate=`exec` session (`exec` stream): the iPad shows "Question 2 · Podium proposal ready"
-and **Confirm**; it sends `{"question_id": "Q-2", "part": 0, "block_id": null, "action": "confirm"}` and the
+Reconnect snapshots (not part of the traces above): IR reloads the console at 13:02:46 (`ir` seq 15) and the
+iPad reconnects at 13:02:47 (`exec` seq 2), while FQ-001 is on display and the Medicaid card has been shown:
+
+```jsonl ir-snapshot
+{"type": "session.state", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 15, "ts": "2027-01-29T13:02:46.510Z", "data": {"status": "running", "source": "script", "script_id": "SIM-A", "speed": 1, "gate": "ir", "input": "ok", "display": {"status": "showing", "display_id": 1, "question_id": "Q-1", "part": 0, "block_id": "FQ-001"}}}
+{"type": "viewers.updated", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 15, "ts": "2027-01-29T13:02:46.511Z", "data": {"viewers": [{"connection_id": "C-2", "name": "Exec Demo", "role": "Executive", "stream": "exec", "connected_at": "2027-01-29T13:00:34.198Z"}, {"connection_id": "C-3", "name": "IR Demo", "role": "IR", "stream": "ir", "connected_at": "2027-01-29T13:02:46.509Z"}]}}
+{"type": "tracker.updated", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 15, "ts": "2027-01-29T13:02:46.511Z", "data": {"questions": [{"question_id": "Q-1", "text": "Morgan, could you unpack the assumptions behind the seven-forty to seven-sixty EPS range, specifically what you've assumed for the MBR and for buybacks?", "follow_up_of": null, "status": "answered", "parts": [{"part": 0, "status": "displayed", "proposed_block_id": "FQ-001", "selected_block_id": "FQ-001"}]}]}}
+{"type": "exec.display", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 15, "ts": "2027-01-29T13:02:46.512Z", "data": {"question_id": "Q-1", "part": 0, "block_id": "FQ-001", "display_id": 1}}
+{"type": "candidates.updated", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 15, "ts": "2027-01-29T13:02:46.512Z", "data": {"question_id": "Q-1", "part": 0, "retriever": "search", "result": {"text": "could you unpack the assumptions behind the seven-forty to seven-sixty EPS range, specifically what you've assumed for the MBR and for buybacks?", "deterministic": false, "rule_id": null, "abstained": false, "match": {"block_id": "FQ-001", "kind": "focus_question", "topic": "FY2027 EPS guidance", "speaker": "Morgan Lee (CFO)", "question": "...", "approved_answer": ["..."], "if_pressed": [{"block_id": "FQ-001-P1", "trigger": "..."}, {"block_id": "FQ-001-P2", "trigger": "..."}], "pages": [8, 9], "regions": [{"page": 8, "polygon": [0.92, 1.1, 10.1, 1.1, 10.1, 3.2, 0.92, 3.2]}], "placemat_ref": "PM-CFO", "confidence": 0.91}, "alternatives": [{"block_id": "FQ-002", "topic": "FY2027 revenue outlook", "score": 0.41}], "timings": {"rules_ms": 1, "split_ms": 0, "embed_ms": 80, "search_ms": 120, "pick_ms": 650, "pg_ms": 15, "total_ms": 870}, "guard_swapped": false, "picked_block_id": null, "low_retrieval_support": false}}}
+{"type": "reminder.triggered", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 15, "ts": "2027-01-29T13:02:46.513Z", "data": {"reminder_event_id": "R-1", "reminder_id": "REM-01", "title": "Medicaid", "severity": "info", "approved_text": "2027 Medicaid rates improving and better aligned with acuity; modest margin improvement. Do not name individual states.", "related_ids": ["FQ-019"], "keyword": "medicaid", "question_id": null, "shown_to_exec": true}}
+```
+
+```jsonl exec-snapshot
+{"type": "session.state", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 2, "ts": "2027-01-29T13:02:47.204Z", "data": {"status": "running", "source": "script", "script_id": "SIM-A", "speed": 1, "gate": "ir", "input": "ok", "display": {"status": "showing", "display_id": 1, "question_id": "Q-1", "part": 0, "block_id": "FQ-001"}}}
+{"type": "exec.display", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 2, "ts": "2027-01-29T13:02:47.204Z", "data": {"question_id": "Q-1", "part": 0, "block_id": "FQ-001", "display_id": 1}}
+{"type": "reminder.triggered", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 2, "ts": "2027-01-29T13:02:47.205Z", "data": {"reminder_event_id": "R-1", "reminder_id": "REM-01", "title": "Medicaid", "severity": "info", "approved_text": "2027 Medicaid rates improving and better aligned with acuity; modest margin improvement. Do not name individual states."}}
+```
+
+Blind confirm on a gate=`exec` session (`exec` stream): the iPad shows "Question 2 · Part 1 · Podium proposal
+ready" and **Confirm**; it sends `{"question_id": "Q-2", "part": 0, "block_id": null, "action": "confirm"}` and the
 approved block arrives only with `exec.display`:
 
 ```jsonl exec-gate
@@ -683,9 +771,11 @@ approved block arrives only with `exec.display`:
 ```
 
 **Inbound frames.** The only frame a browser may send on `/ws/live/{id}?role=exec` is the render ack; the
-`role=ir` socket takes no inbound frames (controls are REST). The server counts only the first ack for the
-current `display_id` per connection and emits `latency.sample` `exec_render_ms` = ack receipt − its own
-`exec.display` send time.
+`role=ir` socket takes no inbound frames (controls are REST). The server counts only the first ack per
+`display_id` per session (reconnects, snapshot re-sends and extra iPads add no samples) and emits
+`latency.sample` `exec_render_ms` = ack receipt − its own first `exec.display` send time. An ack that is stale or
+duplicate (a `display_id` that is not the current one, or one already counted) is ignored, not closed with 1008:
+a render can race a new `exec.display`. Only a malformed frame or any other type is unexpected.
 
 ```jsonl frames
 {"type": "ack", "display_id": 1}
@@ -694,10 +784,20 @@ current `display_id` per connection and emits `latency.sample` `exec_render_ms` 
 **`POST /api/live/sessions/{id}/select`** — body `{question_id, part, block_id|null, action}`; response
 `200 {"display_id": n|null}` (same shape for every role).
 - **Open questions** (Rob, #75 Q3): IR may act on any question still open in the session, not only the latest.
-  A question is open from its `question.detected` until every part is `displayed`, `cleared` or `offline`
-  (`tracker.updated` status `open`); the question currently on the Executive display also stays open, so IR can
-  override, clear or take it offline. An Executive (gate=`exec`) can confirm only the part shown as
+  A question is open from its `question.detected` until every part is `displayed`, `cleared` or `offline`;
+  `pending`, `proposed` and `abstained` parts keep it open, so IR can still override an abstained part or take it
+  offline. Question-level tracker `status`: `open` while any part is `pending`, `proposed` or `abstained`;
+  otherwise `answered` if any part was displayed, else `offline` if any part was taken offline, else `cleared`.
+  Client and server rule: a question is **selectable** when tracker `status == "open"` or `question_id ==` the
+  `session.state` display's `question_id` (the question on the Executive display stays selectable, so IR can
+  override, clear or take it offline). An Executive (gate=`exec`) can confirm only the part shown as
   `awaiting_confirm`; any other part returns `nothing_to_confirm`.
+- **Gate `exec` queue** (Lead finding 4): `awaiting_confirm` names the earliest open part, in detection order
+  (question, then part), whose status is `proposed`. An Executive confirm, or any IR/Admin action (`confirm`,
+  `override`, `clear`, `offline`) on that part, resolves it, and `awaiting_confirm` moves to the next such part;
+  with none left the display returns to what the iPad holds (`showing` the last block, or `none` / `cleared`).
+  While `awaiting_confirm`, the iPad keeps the block it was showing (if any) under the prompt; the confirmed
+  block replaces it.
 - `confirm`: show the current Podium proposal for (`question_id`, `part`). `block_id` is `null` or must equal
   that proposal (guards against a proposal that changed under the click). Re-confirming the block already on
   display returns its `display_id` and emits nothing.
@@ -711,7 +811,7 @@ current `display_id` per connection and emits `latency.sample` `exec_render_ms` 
 | 403 | `forbidden` | Executive with gate=`ir`; Executive with any action other than `confirm` (D11); a principal without a Live role |
 | 404 | `session_not_found` | Unknown session ID |
 | 409 | `session_not_active` | Session is `created` or `ended` |
-| 409 | `question_closed` | `question_id` is known but closed (not open, above) |
+| 409 | `question_closed` | `question_id` is known but not selectable (above) |
 | 409 | `unknown_question` | `question_id` was never detected in this session, or `part` is out of range for it |
 | 409 | `proposal_changed` | `confirm` with a `block_id` that is not the current proposal |
 | 409 | `nothing_to_confirm` | `confirm` on a part that abstained or has no proposal yet |
@@ -737,14 +837,14 @@ rather than a failed handshake; reasons are generic and identical across causes)
 | Code | Reason | When |
 |---|---|---|
 | 1000 | `session_ended` | After the final `session.state` (`ended`) |
-| 1008 | `session_unavailable` | Unknown or ended session; role not allowed for the requested `role`/socket; missing or disallowed `Origin` (own host or `WS_ALLOWED_ORIGINS`; https except mock mode and localhost); unauthenticated principal; any unexpected or malformed inbound frame (including any frame on `role=ir`) |
+| 1008 | `session_unavailable` | Unknown or ended session; role not allowed for the requested `role`/socket; missing or disallowed `Origin` (own host or `WS_ALLOWED_ORIGINS`; https except mock mode and localhost); unauthenticated principal; any unexpected or malformed inbound frame (including any frame on `role=ir`; a stale or duplicate ack is ignored, not unexpected); a second audio socket for the session |
 | 1009 | `too_big` | Inbound frame over the endpoint's frame cap (`/ws/live/{id}`: `LIVE_WS_MAX_FRAME_BYTES`; audio: `LIVE_AUDIO_MAX_FRAME_BYTES`; never above `WS_MAX_FRAME_BYTES`); nothing more is read from the socket |
-| 1013 | `rate_limited` | Inbound frames per second over the endpoint's cap (`LIVE_WS_MAX_FRAMES_PER_S`; audio: `LIVE_AUDIO_MAX_FRAMES_PER_S`; never above `WS_MAX_FRAMES_PER_S` with burst `WS_FRAME_BURST`), bytes per second over `WS_MAX_BYTES_PER_S`, or the session already has `LIVE_MAX_VIEWERS` sockets |
+| 1013 | `rate_limited` | Inbound frames per second over the endpoint's cap (`LIVE_WS_MAX_FRAMES_PER_S`; audio: `LIVE_AUDIO_MAX_FRAMES_PER_S`; never above `WS_MAX_FRAMES_PER_S`, burst scaled as above), bytes per second over `WS_MAX_BYTES_PER_S`, a reconnect on the same key less than `RECONNECT_MIN_S` after a guard close, or a socket cap (`LIVE_MAX_VIEWERS` with `LIVE_IR_RESERVED_VIEWERS` kept for `role=ir`; `LIVE_MAX_SOCKETS_PER_USER`) |
 
 These codes and reasons are the shared guard's (`app/ws_guard.py`, S1 #74) and the same on every app socket,
 rehearsal included. 1009 and 1013 close only that socket; they never end a session (Rob, #75 Q7). A live
 session keeps running and any permitted viewer reconnects with the same URL; a rehearsal session stays
-resumable by its owner within `REHEARSAL_RESUME_GRACE_S`. Only 1008 tells the page to stop reconnecting.
+resumable by its owner within `REHEARSAL_RESUME_GRACE_S`. Only 1008 tells the page to stop reconnecting; after 1009 or 1013 it reconnects with the backoff above.
 
 ---
 
@@ -766,19 +866,24 @@ resumable by its owner within `REHEARSAL_RESUME_GRACE_S`. Only 1008 tells the pa
 | `VOICE_PROVIDER` | `realtime` | `realtime` \| `gpt-live` |
 | `REHEARSAL_MAX_SESSION_S` | `1800` | Rehearsal session cap in seconds (30 minutes) |
 | `REHEARSAL_RESUME_GRACE_S` | `60` | Owner-only resume grace after a dropped browser socket |
-| `ATTEMPT_RETENTION_DAYS` | `90` | Days to keep practice attempts, rehearsal sessions/turns and (M6, D9) live sessions with their events — partial transcripts included (D8) — and selection audit (§6); a whole number ≥ 1, else startup fails |
+| `ATTEMPT_RETENTION_DAYS` | `90` | Days to keep practice attempts, rehearsal sessions/turns and (M6, D9) live sessions with their events — partial transcripts included (D8) — and selection audit (§6); with #53 (an M6 prerequisite) also `match_log` rows except `eval`; a whole number ≥ 1, else startup fails |
 | `LIVE_QUESTION_END_SILENCE_MS` | `700` | Silence that, with interrogative cues, closes an analyst question (§3.7) |
 | `LIVE_PARTIAL_MIN_INTERVAL_MS` | `250` | At most one `transcript.partial` per segment per interval; the same events are emitted and stored (D8) |
 | `LIVE_MAX_SESSION_S` | `7200` | Live session cap in seconds; then `ended` and close 1000 |
-| `LIVE_MAX_VIEWERS` | `10` | Sockets per session across both streams (D10); one more closes with 1013 |
+| `LIVE_MAX_VIEWERS` | `10` | `/ws/live/{id}` sockets per session across both streams (D10); the audio socket is not counted; over a cap closes 1013 `rate_limited` (§7) |
+| `LIVE_IR_RESERVED_VIEWERS` | `2` | Of `LIVE_MAX_VIEWERS`, slots only `role=ir` (IR/Admin) sockets may use (Rob, B2); must be below `LIVE_MAX_VIEWERS`, else startup fails |
+| `LIVE_MAX_SOCKETS_PER_USER` | `3` | `/ws/live/{id}` sockets one user (OID) may hold per session, both streams (Rob, B2); one more closes 1013 `rate_limited` |
+| `LIVE_VIEWERS_COALESCE_MS` | `1000` | At most one `viewers.updated` per window per session; changes within it are merged and only the merged event is stored (§7) |
+| `LIVE_MIC_COMMIT_SILENCE_MS` | `700` | Microphone mode: the app commits the transcription audio buffer at each pause of at least this long (`turn_detection: null`, no server VAD; Rob, S4) |
+| `LIVE_MIC_FORCE_COMMIT_MS` | `3000` | Microphone mode: forced commit when this long passes without one (Rob, S4) |
 | `WS_MAX_FRAME_BYTES` | `1048576` | Shared WebSocket guard (S1), every app socket: per-frame cap, close 1009 `too_big`; endpoint caps below only lower it |
 | `WS_MAX_FRAMES_PER_S` / `WS_FRAME_BURST` | `50` / `100` | Guard frame-rate token bucket (rate / burst); over it closes 1013 `rate_limited` |
 | `WS_MAX_BYTES_PER_S` | `524288` | Guard byte-rate token bucket; over it closes 1013 `rate_limited` |
 | `WS_HEARTBEAT_S` | `20` | Guard heartbeat interval in seconds (`0` = off); live sockets send the enveloped `heartbeat` (§7) |
 | `WS_ALLOWED_ORIGINS` | `""` | Extra allowed `Origin`s, comma-separated; the app's own host (`WEBSITE_HOSTNAME` / request `Host`) is always allowed; a missing Origin closes 1008. Non-positive caps or a negative heartbeat fail startup |
-| `LIVE_WS_MAX_FRAME_BYTES` / `LIVE_WS_MAX_FRAMES_PER_S` | `4096` / `10` | Per-endpoint caps on `/ws/live/{id}` passed to the guard (1009 / 1013); effective cap = the lower of this and the `WS_*` one |
-| `LIVE_AUDIO_MAX_FRAME_BYTES` / `LIVE_AUDIO_MAX_FRAMES_PER_S` | `65536` / `50` | Per-endpoint caps on `/ws/live/{id}/audio` passed to the guard (1009 / 1013); `WS_MAX_BYTES_PER_S` still applies |
-| `LOW_RETRIEVAL_FLOOR_SEARCH` / `LOW_RETRIEVAL_FLOOR_PGVECTOR` | `0.50` / `0.60` | D3 indicator floors for `low_retrieval_support` (S7 #76). Search 0.50 = semantic reranker 2.0 ("partially relevant"); the pgvector floor is **provisional until the Azure eval**. Never changes confidence or abstain |
+| `LIVE_WS_MAX_FRAME_BYTES` / `LIVE_WS_MAX_FRAMES_PER_S` | `4096` / `10` | Per-endpoint caps on `/ws/live/{id}` passed to the guard (`max_frame_bytes` / `max_frames_per_s`; 1009 / 1013); they can only lower the `WS_*` values; burst = `WS_FRAME_BURST` × rate / `WS_MAX_FRAMES_PER_S` (20) |
+| `LIVE_AUDIO_MAX_FRAME_BYTES` / `LIVE_AUDIO_MAX_FRAMES_PER_S` | `65536` / `50` | Per-endpoint caps on `/ws/live/{id}/audio` passed to the guard (1009 / 1013); they can only lower the `WS_*` values (burst 100); `WS_MAX_BYTES_PER_S` still applies |
+| `LOW_RETRIEVAL_FLOOR_SEARCH` / `LOW_RETRIEVAL_FLOOR_PGVECTOR` | `0.50` / `0.60` | D3 indicator floors for `low_retrieval_support` (S7 #76). Search 0.50 = semantic reranker 2.0 ("somewhat relevant" in Learn's scoring table); the pgvector floor is **provisional until the Azure eval**. Never changes confidence or abstain |
 | `SPEECH_DIARIZATION_ENABLED` / `SPEECH_RESOURCE_ID` | `false` / resource ID | Optional diarization (§3.11) |
 | `SEARCH_ENDPOINT` / `SEARCH_INDEX` / `SEARCH_SYNONYM_MAP` | — / `podium-collateral` / `podium-synonyms` | |
 | `PGHOST` / `PGDATABASE` / `PGUSER` / `PGPORT` / `PGSSLMODE` | `<server>.postgres.database.azure.com` / `podium` / app name / `5432` / `require` | Entra token as password (scope `https://ossrdbms-aad.database.windows.net/.default`), refreshed per new connection |
@@ -926,7 +1031,7 @@ One PR per milestone, branch `squad/m<N>-<slug>`. **M2 runs in parallel with M0/
 | M3 | Azure adapters + seed + Ask mode | DI, embeddings, chat picker/splitter, Search (index + synonym map + semantic config), PostgreSQL (Entra token auth, pgvector) adapters; ingest + seed idempotent from inside the VNet; `/readyz`; `/api/diag/network` shows private IPs; Ask UI with page highlight; exact, synonym, redirect, abstain and multi-part behaviours work on Azure |
 | M4 | Flash cards + answer grading | Card selection; voice (transcribe) and text answers; key points from ingestion; grader + deterministic figure check + false-incorrect guard; scorecard with page links and labelled AI coaching; grading targets in `data/README.md` met on Azure |
 | M5 | Rehearsal voice simulation | `VoiceSession` Protocol; `realtime` adapter (default) and `gpt-live` adapter (when deployed); server audio proxy (keyless); personas; `doc_search` + `grade_answer` tools; figures panel from PostgreSQL; fake voice coach in mock mode |
-| M6 | Live call assist | Scripted + microphone input; transcription with server VAD + reconnect; optional diarization; segmentation (question end, multi-part, nested follow-ups, crosstalk); IR console (confirm/override/clear/offline); executive iPad view over WebSocket; reminder cards; discussion tracker; selection audit; latency per stage; behaviours in `data/README.md` pass on the scripted sessions |
+| M6 | Live call assist | Prerequisite: #53 (`match_log` retention). Scripted + microphone input; transcription with `turn_detection: null` and app-side silence commits (≥ 700 ms pause, forced after 3 s; Rob, S4) + reconnect, session renewal before the 60-minute expiry (#79); optional diarization; segmentation (question end, multi-part, nested follow-ups, crosstalk); IR console (confirm/override/clear/offline); executive iPad view over WebSocket; reminder cards; discussion tracker; selection audit; latency per stage; behaviours in `data/README.md` pass on the scripted sessions |
 | M7 | Evaluation + A/B retriever | `/api/eval/run`, CLI, admin dashboard (SVG charts); retrieval, grading and live suites; `search` vs `pgvector` comparison; results stored; Foundry project tracing/evaluation where useful; targets met |
 | M8 | iPad polish + lab + README | iPad Safari polish (landscape, touch targets, reconnect banners); `HANDS_ON_LAB.md` walked step by step against the deployed app and fixed; `scripts/run-eval.sh`; README updated |
 

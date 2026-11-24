@@ -379,9 +379,10 @@ Setup: **IR console** (`live-ir.html`) on the laptop as ir-demo; **Executive vie
 iPad as exec-demo. IR creates a session: **Script → SIM-A**, gate **IR**, speed ×1; the iPad opens the session
 link. The console lists who is viewing. Reminder cards appear on the IR console; the iPad shows a card only after IR
 taps **Show to executive**.
-Optional: create a second session with gate **Executive**. When a proposal is ready the iPad shows the
-question number and "Podium proposal ready" with **Confirm**; the approved text appears only after the tap. IR can
-still act on any question that is open, not only the latest one.
+Optional: create a second session with gate **Executive**. When a proposal is ready the iPad shows only the
+question number and part ("Question 2 · Part 1 · Podium proposal ready") with **Confirm**, never the analyst's
+words; the approved text appears only after the tap. IR can still act on any question that is open, not only the
+latest one. Reload either page mid-call: it redraws the display, the open candidates and the reminder cards.
 
 | Moment in SIM-A | Expected |
 |---|---|
@@ -398,8 +399,9 @@ never shows "offline" text);
 regional client → **FQ-R04**.
 
 Open **Discussion tracker** (open vs answered questions) and **Audit**: every proposal vs IR selection with
-actor, role, action and latency. Optional: switch the source to **Microphone** and read an analyst line aloud.
-Each detected question is logged to `match_log` with mode `live` and deleted after `ATTEMPT_RETENTION_DAYS`
+actor, role, action and latency. Optional: switch the source to **Microphone** and read an analyst line aloud;
+the transcript arrives after each pause (the app commits the audio itself; there is no server VAD). Each
+detected question is logged to `match_log` with mode `live` and deleted after `ATTEMPT_RETENTION_DAYS`
 (Module 4).
 
 | Measure | Target |

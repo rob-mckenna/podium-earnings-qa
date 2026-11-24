@@ -62,5 +62,32 @@
       "ir": "always",
       "exec": "never"
     }
+  },
+  "connections": {
+    "$comment": "Socket caps per session (Rob, #75 B2; SQUAD_BOOTSTRAP.md §7/§8). Values are §8 setting names.",
+    "counted_streams": [
+      "ir",
+      "exec"
+    ],
+    "viewer_cap": "LIVE_MAX_VIEWERS",
+    "reserved_for_ir": "LIVE_IR_RESERVED_VIEWERS",
+    "per_user": "LIVE_MAX_SOCKETS_PER_USER",
+    "cap_close": {
+      "code": 1013,
+      "reason": "rate_limited"
+    },
+    "audio": {
+      "max_per_session": 1,
+      "roles": [
+        "Admin",
+        "IR"
+      ],
+      "counts_towards_caps": false
+    }
+  },
+  "exec_projection": {
+    "session.state": "session.state",
+    "exec.display": "exec.display",
+    "reminder.shown": "reminder.triggered"
   }
 }
