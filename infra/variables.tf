@@ -227,7 +227,7 @@ variable "transcribe_model" {
   }
 }
 
-# Not in the original SQUAD_BOOTSTRAP.md 9.3: live mode (M5) streams audio through the Realtime API, which needs a realtime-only transcription model.
+# Not in the original SQUAD_BOOTSTRAP.md 9.3: live mode (M6) streams audio through the Realtime API, which needs a realtime-only transcription model.
 variable "realtime_transcribe_model" {
   description = "Realtime-only transcription deployment (REALTIME_TRANSCRIBE_DEPLOYMENT) for live mode. Not usable for the REST transcribe endpoint."
   type = object({

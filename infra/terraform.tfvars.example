@@ -29,7 +29,7 @@ transcribe_model = {
   capacity = 10 # the demo GlobalStandard gpt-transcribe quota is 10 (thousand tokens per minute)
 }
 
-# Realtime-only transcription for live mode (M5); this is the default. transcribe_model above must be REST-capable
+# Realtime-only transcription for live mode (M6); this is the default. transcribe_model above must be REST-capable
 # (for example gpt-transcribe), not gpt-realtime-whisper.
 # realtime_transcribe_model = { name = "gpt-realtime-whisper", version = "2026-05-06", sku = "GlobalStandard", capacity = 1 }
 
