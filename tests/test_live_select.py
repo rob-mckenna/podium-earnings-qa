@@ -280,6 +280,29 @@ def test_gate_exec_queue_skips_abstained_parts_and_moves_when_ir_resolves_the_na
     assert display(collector.stream("exec")[-1])["status"] == "showing"
 
 
+def test_gate_exec_the_question_of_the_block_under_the_banner_stays_selectable_after_a_reload():
+    """Rob, #75 comment 7134496016 (edge case 1): IR can clear the block under the banner, so a reloaded
+    console must get its candidates; the selectable rule and the IR snapshot are the same."""
+    session, collector, speaker, _ = started("exec", [("FQ-001", 0.91)], [("FQ-002", 0.8)])
+    speaker.ask()
+    assert ex(session, "Q-1", 0) == 1
+    speaker.ask("And revenue?", "AN-2")
+    assert display(collector.stream("exec")[-1])["question_id"] == "Q-2"
+    snap = session.snapshot("ir")
+    assert [
+        (f["data"]["question_id"], f["data"]["part"]) for f in snap if f["type"] == "candidates.updated"
+    ] == [
+        ("Q-1", 0),
+        ("Q-2", 0),
+    ]
+    mark = collector.mark()
+    assert ir(session, "Q-1", 0, "clear") is None
+    assert [display(f)["status"] for f in collector.since(mark, "exec")] == ["cleared", "awaiting_confirm"]
+    after = session.snapshot("ir")
+    assert [f["data"]["question_id"] for f in after if f["type"] == "candidates.updated"] == ["Q-2"]
+    reject(lambda: ir(session, "Q-1", 0, "override", "FQ-004"), 409, "question_closed")
+
+
 def test_executive_409s_do_not_reveal_whether_a_question_exists():
     """#61 item 4: an Executive gets nothing_to_confirm for any part that is not awaiting, known or not."""
     session, _, speaker, _ = started("exec", [("FQ-001", 0.9)])
@@ -367,13 +390,14 @@ def test_snapshots_repeat_the_current_seq_and_are_not_stored():
         "tracker.updated",
         "exec.display",
         "candidates.updated",
+        "candidates.updated",
         "reminder.triggered",
     ]
     assert ir_snap[1]["data"]["viewers"] == viewers
-    assert ir_snap[4]["data"]["question_id"] == "Q-2", (
-        "only selectable questions; Q-1 is answered and not awaiting"
+    assert [f["data"]["question_id"] for f in ir_snap[4:6]] == ["Q-1", "Q-2"], (
+        "selectable questions: Q-1's block is under the banner, Q-2 awaits"
     )
-    assert ir_snap[5]["data"]["shown_to_exec"] is True
+    assert ir_snap[6]["data"]["shown_to_exec"] is True
     assert [f["type"] for f in ex_snap] == ["session.state", "exec.display", "reminder.triggered"]
     assert display(ex_snap[0])["status"] == "awaiting_confirm"
     assert ex_snap[1]["data"]["block_id"] == "FQ-001"

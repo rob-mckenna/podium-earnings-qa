@@ -402,6 +402,18 @@ def test_a_question_closes_only_after_the_silence_window():
     assert retrieve.calls[0]["mode"] == "live" and retrieve.calls[0]["session_id"] == session.id
 
 
+def test_a_scripted_replay_scales_the_silence_window_with_speed():
+    """Lead, #85 Q9: the window is 0.7 s of script time, so at ×2 it closes after 0.35 s of session time."""
+    retrieve = FakeRetrieve([("FQ-001", 0.9)])
+    session, _, clock, _ = new_session(retrieve=retrieve, speed=2)
+    session.start()
+    Speaker(session, clock).say("What is the EPS range?")
+    clock.advance(0.34)
+    assert session.answer_due() == []
+    clock.advance(0.01)
+    assert session.answer_due() == ["Q-1"]
+
+
 def test_analyst_finals_inside_the_silence_window_make_one_question():
     retrieve = FakeRetrieve([("FQ-001", 0.9), ("FQ-002", 0.8)])
     session, collector, clock, _ = new_session(retrieve=retrieve)
