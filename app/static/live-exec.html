@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Podium &ndash; Executive view</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/css/app.css">
+  <link rel="stylesheet" href="/static/css/live-exec.css">
+</head>
+<body class="live-exec">
+  <p id="connection" class="connection" role="status" aria-live="polite" hidden></p>
+  <section id="proposal" class="proposal" aria-label="Proposal waiting for confirmation" hidden>
+    <p id="proposal-text" class="proposal-text"></p>
+    <button type="button" id="confirm" class="primary">Confirm</button>
+    <p id="proposal-msg" class="proposal-msg" role="status" aria-live="polite"></p>
+  </section>
+  <main class="exec-main">
+    <section class="exec-answer" aria-labelledby="answer-h">
+      <h1 id="answer-h">Approved answer</h1>
+      <div id="answer" aria-live="polite"></div>
+      <section id="cards-wrap" aria-label="Reminders" hidden>
+        <ul id="cards" class="cards"></ul>
+      </section>
+    </section>
+    <section class="exec-page" aria-label="Collateral page">
+      <div id="page"></div>
+    </section>
+  </main>
+  <script type="module" src="/static/js/live-exec.js"></script>
+</body>
+</html>

@@ -25,7 +25,6 @@
 .part-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .badge { display: inline-block; padding: 2px 10px; border-radius: 12px; background: var(--accent); color: var(--navy); font-size: 0.8em; margin: 0 8px 8px 0; }
 .badge.warn { background: #ffd8a8; }
-.badge.guard { background: transparent; color: inherit; border: 1px dashed currentColor; cursor: help; }
 .answer ul { margin: 8px 0 12px; padding-left: 24px; }
 .answer li { margin-bottom: 6px; }
 .answer .meta { font-size: 0.8em; opacity: 0.9; margin: 0 0 6px; }
