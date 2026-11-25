@@ -1069,7 +1069,7 @@ def build_live_script():
           reminders=["REM-04"]),
         ex("EX-HB", "Seventy-two percent of our Medicare Advantage members are in four-star-or-better plans, and that is fully in guidance."),
         q("AN-4", "And on Medicare Advantage margins, what target range are you working toward?",
-          [("on Medicare Advantage margins, what target range are you working toward", "FQ-005-P1", ["FQ-005"])], follow_up_of="Q6"),
+          [("on Medicare Advantage margins, what target range are you working toward", "FQ-005-P1", ["FQ-005"])], follow_up_of="Q7"),
         ex("EX-HB", "Our target is a three to five percent pre-tax margin over time; 2027 is the first step."),
         ("operator", "OPERATOR", "That concludes the question-and-answer session. I'll turn the call back to management.", [], None),
     ]

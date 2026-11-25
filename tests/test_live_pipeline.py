@@ -141,11 +141,6 @@ def test_follow_ups_and_nested_follow_ups_follow_the_analyst_floor(sim_a, sim_b)
             want = exp["follow_up_of"]
             want = None if want is None else f"Q-{want[1:]}"
             qid = f"Q-{exp['question_id'][1:]}"
-            if (script_id, qid) == ("SIM-A", "Q-8"):
-                # data/live_simulation_script.json says Q6 (Jamie Rivera), but Casey Novak (AN-4) asked Q7 and
-                # still has the floor; flagged to the coordinator as a data error.
-                assert got[qid] == "Q-7"
-                continue
             assert got[qid] == want, (script_id, seq, qid)
 
 
