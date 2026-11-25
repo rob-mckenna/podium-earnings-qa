@@ -11,7 +11,7 @@
 <body class="live-exec">
   <p id="connection" class="connection" role="status" aria-live="polite" hidden></p>
   <section id="proposal" class="proposal" aria-label="Proposal waiting for confirmation" hidden>
-    <p id="proposal-text" class="proposal-text"></p>
+    <p id="proposal-text" class="proposal-text" role="status" aria-live="polite" aria-atomic="true"></p>
     <button type="button" id="confirm" class="primary">Confirm</button>
     <p id="proposal-msg" class="proposal-msg" role="status" aria-live="polite"></p>
   </section>
@@ -19,7 +19,8 @@
     <section class="exec-answer" aria-labelledby="answer-h">
       <h1 id="answer-h">Approved answer</h1>
       <div id="answer" aria-live="polite"></div>
-      <section id="cards-wrap" aria-label="Reminders" hidden>
+      <section id="cards-wrap" class="cards-wrap" aria-labelledby="cards-h" hidden>
+        <h2 id="cards-h">Reminders from IR</h2>
         <ul id="cards" class="cards"></ul>
       </section>
     </section>

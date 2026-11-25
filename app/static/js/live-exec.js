@@ -2,10 +2,12 @@
 // redacted page with the block highlighted, reminder cards IR chose to show, and, on a gate=exec session, the
 // blind-confirm banner. The exec stream carries nothing else; this page renders nothing else either.
 import { el } from "./ui.js";
-import { LiveSocket, liveFetch, questionNumber, sessionFromHash } from "./live-common.js";
+import { LiveSocket, liveFetch, questionNumber, sessionFromHash, severityClass } from "./live-common.js";
 
 const $ = (id) => document.getElementById(id);
 const LIVE_ROLES = ["Executive", "IR", "Admin"];
+// Lead #95 item 5: a block that will not load is retried twice with backoff and jitter, then left to IR.
+const BLOCK_RETRY_MS = [2000, 4000];
 
 const state = {
   sessionId: null,
@@ -22,6 +24,7 @@ const state = {
   confirmBackoffMs: 0,
   confirmUntil: 0,
   ended: false,
+  stale: false, // the socket dropped; the answer on screen may be out of date until it reopens
 };
 
 function dismissedKey() {
@@ -125,15 +128,20 @@ async function showDisplay(data) {
   await loadBlock(displayId, data.block_id);
 }
 
-async function loadBlock(displayId, blockId) {
+async function loadBlock(displayId, blockId, attempt = 0) {
   const current = () => state.display && state.display.display_id === displayId;
   const res = await liveFetch(`/api/blocks/${encodeURIComponent(blockId)}`);
   if (!current()) return; // a newer display or a clear won the race
   if (!res.ok || !res.data) {
+    if (attempt >= BLOCK_RETRY_MS.length) {
+      $("answer").replaceChildren(el("p", { className: "waiting" }, "The approved answer could not be loaded. Ask IR to show it again."));
+      return;
+    }
     $("answer").replaceChildren(el("p", { className: "waiting" }, "The approved answer could not be loaded. Retrying…"));
+    const wait = BLOCK_RETRY_MS[attempt] * (1 + Math.random() * 0.5);
     setTimeout(() => {
-      if (current()) loadBlock(displayId, blockId);
-    }, 2000);
+      if (current()) loadBlock(displayId, blockId, attempt + 1);
+    }, wait);
     return;
   }
   state.block = project(res.data);
@@ -158,10 +166,19 @@ function renderBanner() {
   }
   const { question_id: qid, part } = state.awaiting;
   const text = `Question ${questionNumber(qid)} · Part ${part + 1} · Podium proposal ready`;
-  if ($("proposal-text").textContent !== text || banner.hidden) $("proposal-msg").textContent = "";
-  $("proposal-text").textContent = text;
+  const fresh = $("proposal-text").textContent !== text || banner.hidden;
+  if (fresh) $("proposal-msg").textContent = "";
   $("confirm").disabled = Date.now() < state.confirmUntil;
-  banner.hidden = false;
+  // Rai #95 F5: #proposal-text is a polite live region. Show the banner first, then write the text, so VoiceOver
+  // announces a new waiting proposal even when the banner was hidden a moment ago.
+  if (banner.hidden) {
+    $("proposal-text").textContent = "";
+    banner.hidden = false;
+    requestAnimationFrame(() => {
+      if (state.awaiting && state.awaiting.question_id === qid && state.awaiting.part === part)
+        $("proposal-text").textContent = text;
+    });
+  } else $("proposal-text").textContent = text;
 }
 
 const CONFIRM_ERRORS = {
@@ -213,8 +230,8 @@ function renderCards() {
   const list = $("cards");
   list.replaceChildren();
   for (const card of state.cards.values()) {
-    const item = el("li", { className: `card severity-${card.severity === "warning" ? "warning" : "info"}` });
-    item.append(el("h2", {}, card.title));
+    const item = el("li", { className: `card ${severityClass(card.severity)}` });
+    item.append(el("h3", {}, card.title));
     item.append(el("p", {}, card.approved_text));
     const dismiss = el("button", { type: "button" }, "Dismiss");
     dismiss.setAttribute("aria-label", `Dismiss reminder ${card.title}`);
@@ -297,14 +314,20 @@ function onSnapshotEnd() {
 
 function onSocketState(kind) {
   if (state.ended && kind !== "open") return;
+  // Rai #95 F4: while the socket is down the block on screen may have been cleared; say so and dim it until the
+  // socket is open again (a reconnect attempt alone does not make the answer current).
+  if (["reconnecting", "open", "ended"].includes(kind)) state.stale = kind === "reconnecting";
+  $("answer").classList.toggle("stale", state.stale);
   if (kind === "open") setConnection("");
-  else if (kind === "connecting") setConnection(state.display ? "" : "Connecting…");
-  else if (kind === "reconnecting") setConnection("Connection lost. Reconnecting…", true);
+  else if (kind === "connecting") {
+    if (!state.stale) setConnection(state.display ? "" : "Connecting…");
+  } else if (kind === "reconnecting") setConnection("Connection lost. The answer below may be out of date. Reconnecting…", true);
   else if (kind === "ended") {
     state.ended = true;
     setConnection("The session has ended.");
   } else if (kind === "unavailable") {
-    setConnection("This session is not available. Check the link, or ask IR for a new one.", true);
+    // Every 1008 refusal has the same generic reason (S1), so this never claims which one it was.
+    setConnection("This live session isn't available. It may have ended. Ask IR for a new link.", true);
   }
 }
 
@@ -316,8 +339,13 @@ async function init() {
     return;
   }
   const me = await liveFetch("/api/me");
-  if (!me.ok || !me.data.roles.some((r) => LIVE_ROLES.includes(r))) {
-    setConnection("You are not allowed to open the Executive view. Sign in again.", true);
+  // Rai #95 F7: a connection fault is not an access problem, and signing in again does not add a role.
+  if (me.status === 0 || me.status >= 500) {
+    setConnection("Could not reach Podium. Check the connection, then reload.", true);
+    return;
+  }
+  if (!me.ok || !me.data || !Array.isArray(me.data.roles) || !me.data.roles.some((r) => LIVE_ROLES.includes(r))) {
+    setConnection("Your account doesn't have access to the Executive view. Ask IR to check your access.", true);
     return;
   }
   const docs = await liveFetch("/api/documents");

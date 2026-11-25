@@ -140,3 +140,17 @@ export function questionNumber(questionId) {
   const m = /^Q-(\d+)$/.exec(questionId || "");
   return m ? m[1] : questionId;
 }
+
+// The one client copy of S3's `exec_link` (app/live/api.py `_urls`); tests/test_live_static.py keeps them equal.
+export const EXEC_LINK_PREFIX = "/static/live-exec.html#session=";
+
+export function execLink(sessionId) {
+  return new URL(`${EXEC_LINK_PREFIX}${sessionId}`, location.origin).href;
+}
+
+// data/reminders.json uses `info` and `caution`; anything above `info` gets the warning style (Lead #95 item 4).
+const WARNING_SEVERITIES = ["caution", "warning"];
+
+export function severityClass(severity) {
+  return WARNING_SEVERITIES.includes(severity) ? "severity-warning" : "severity-info";
+}

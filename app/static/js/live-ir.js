@@ -1,7 +1,7 @@
 // IR / Admin live console (SQUAD_BOOTSTRAP.md §3.7, §7 "Live contract"). Approved text only: the console shows
 // Podium's proposal for each question part and the text of the block a human picks; nothing is generated here.
-import { el, guardSwapLabel, lowRetrievalLabel } from "./ui.js";
-import { LiveSocket, liveFetch, questionNumber, sessionFromHash } from "./live-common.js";
+import { confidenceText, disclosure, el, guardSwapLabel, lowRetrievalLabel } from "./ui.js";
+import { LiveSocket, execLink, liveFetch, questionNumber, sessionFromHash, severityClass } from "./live-common.js";
 
 const $ = (id) => document.getElementById(id);
 const CONTROL_ROLES = ["IR", "Admin"];
@@ -61,29 +61,33 @@ function rateLimited() {
   return Date.now() < state.blockedUntil;
 }
 
-function backOff() {
+function backOff(report) {
   state.backoffMs = Math.min(state.backoffMs ? state.backoffMs * 2 : BACKOFF_START_MS, BACKOFF_MAX_MS);
   state.blockedUntil = Date.now() + state.backoffMs;
-  actionMsg(ERRORS.rate_limited);
+  report(ERRORS.rate_limited);
   renderQuestions();
   setTimeout(() => {
     if (!rateLimited()) {
-      actionMsg("");
+      report("");
       renderQuestions();
     }
   }, state.backoffMs + 20);
 }
 
-async function act(path, body) {
-  if (rateLimited()) return null;
+// `report` shows the outcome where IR is looking: the questions panel, or the open Override dialog.
+async function act(path, body, report = actionMsg) {
+  if (rateLimited()) {
+    report(ERRORS.rate_limited);
+    return null;
+  }
   const res = await liveFetch(path, { method: "POST", body });
   if (res.status === 429) {
-    backOff();
+    backOff(report);
     return null;
   }
   state.backoffMs = 0;
   if (!res.ok) {
-    actionMsg(errorText(res));
+    report(errorText(res));
     return null;
   }
   return res;
@@ -164,12 +168,18 @@ async function copyLink() {
 
 // ----------------------------------------------------------------------------- transcript
 
+// Lead #95 B1: follow the live transcript only inside its own box, and only if IR has not scrolled up in it.
+// Never scrollIntoView: that also moves the page while IR reaches for a reminder or an older question.
+const TRANSCRIPT_STICKY_PX = 40;
+
 function onTranscript(data, final) {
+  const box = $("transcript");
+  const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < TRANSCRIPT_STICKY_PX;
   let item = state.segments.get(data.segment_id);
   if (!item) {
     item = el("li", { className: "segment" });
     state.segments.set(data.segment_id, item);
-    $("transcript").append(item);
+    box.append(item);
   }
   item.classList.toggle("partial", !final);
   const who = el("span", { className: "who" }, data.speaker_role);
@@ -177,7 +187,7 @@ function onTranscript(data, final) {
   item.replaceChildren(who, text);
   if (final && Array.isArray(data.markers) && data.markers.length)
     item.append(el("span", { className: "marker" }, ` [${data.markers.join(", ")}]`));
-  item.scrollIntoView({ block: "nearest" });
+  if (atEnd) box.scrollTop = box.scrollHeight;
 }
 
 // ----------------------------------------------------------------------------- questions
@@ -200,6 +210,7 @@ function part(q, n) {
   return p;
 }
 
+// §7 selectable rule, as the server applies it (409 question_closed otherwise).
 function selectable(q) {
   const d = (state.session && state.session.display) || {};
   return (
@@ -209,9 +220,12 @@ function selectable(q) {
   );
 }
 
-function pct(x) {
-  return `${Math.round(x * 100)}%`;
-}
+// Displays after which the iPad holds no block (Lead #95 item 3); `offline` is IR's view of a quiet clear.
+const IPAD_EMPTY = ["none", "cleared", "offline"];
+
+const ABSTAIN_HINT =
+  "Podium found no approved answer above the 70% threshold and did not guess. " +
+  "Use Override… to choose one, or answer without the iPad.";
 
 function keyed(disclosureNode, key) {
   disclosureNode.querySelector("button").dataset.key = key;
@@ -227,14 +241,29 @@ function renderProposal(p, key) {
   }
   if (r.abstained || !r.match) {
     box.append(el("p", { className: "abstain" }, "No approved answer — IR alerted"));
+    // Rai #95 F3: this card is the alert; say what happened and what IR can do.
+    box.append(el("p", { className: "hint abstain-hint" }, ABSTAIN_HINT));
     return box;
   }
   const m = r.match;
-  box.append(el("p", { className: "label" }, "Podium proposal"));
+  // Rai #95 F2: say who picked the block (an AI model or an IR rule) and that the text is approved, word for word.
+  const confirmer = state.session && state.session.gate === "exec" ? "the Executive confirms" : "IR confirms";
+  const picker = r.deterministic ? "An IR rule picked this approved answer. No AI model was used." : "An AI model picked this from the approved answers.";
+  box.append(
+    keyed(
+      disclosure(
+        "Podium proposal",
+        `${picker} The text is the approved collateral, word for word. Nothing appears on the iPad until ${confirmer}.`,
+        "proposal-label",
+      ),
+      `${key}:proposal`,
+    ),
+  );
   box.append(el("p", { className: "meta" }, m.topic ? `${m.block_id} · ${m.topic}` : m.block_id));
   const badges = el("div", { className: "badges" });
-  if (r.deterministic) badges.append(el("span", { className: "badge" }, `Deterministic · ${r.rule_id}`));
-  else badges.append(el("span", { className: "badge" }, `Confidence ${pct(m.confidence)}`));
+  if (r.deterministic)
+    badges.append(keyed(disclosure(`IR rule · ${r.rule_id}`, "An IR rule matched. No AI model was used.", "rule"), `${key}:rule`));
+  else badges.append(el("span", { className: "badge" }, confidenceText(m.confidence, r.guard_swapped, r.picked_block_id)));
   if (r.guard_swapped === true) badges.append(keyed(guardSwapLabel(r.picked_block_id), `${key}:guard`));
   if (r.low_retrieval_support === true) badges.append(keyed(lowRetrievalLabel(), `${key}:low`));
   box.append(badges);
@@ -248,7 +277,9 @@ function renderAlternatives(q, p, enabled) {
   const alts = (p.result && Array.isArray(p.result.alternatives) && p.result.alternatives) || [];
   if (!alts.length) return null;
   const wrap = el("div", { className: "alternatives" });
-  wrap.append(el("p", { className: "hint" }, "Other approved answers:"));
+  // Rai #95 F3: under an abstain these are below the threshold, so they are not presented as matches.
+  const abstained = p.result.abstained || !p.result.match;
+  wrap.append(el("p", { className: "hint" }, abstained ? "Closest approved answers (not proposed):" : "Other approved answers:"));
   const list = el("ul", { className: "link-list" });
   for (const alt of alts) {
     const btn = el("button", { type: "button", disabled: !enabled }, alt.topic ? `${alt.block_id} · ${alt.topic}` : alt.block_id);
@@ -265,7 +296,8 @@ function renderAlternatives(q, p, enabled) {
 function renderPart(q, p, enabled) {
   const section = el("section", { className: `part status-${p.status}` });
   const n = p.part + 1;
-  section.append(el("h4", {}, `Part ${n} · ${p.status}${p.selected_block_id ? ` · shown ${p.selected_block_id}` : ""}`));
+  const headingId = `q-${q.question_id}-p${n}-h`;
+  section.append(el("h4", { id: headingId }, `Part ${n} · ${p.status}${p.selected_block_id ? ` · shown ${p.selected_block_id}` : ""}`));
   if (p.text) section.append(el("p", { className: "part-text" }, p.text));
   const key = `${q.question_id}:${p.part}`;
   section.append(renderProposal(p, key));
@@ -283,9 +315,10 @@ function renderPart(q, p, enabled) {
   const offlineBtn = el("button", { type: "button", className: "danger", disabled: !enabled }, "Take offline");
   offlineBtn.addEventListener("click", () => select(q, p, "offline", null));
   const buttons = { confirm: confirmBtn, override: overrideBtn, clear: clearBtn, offline: offlineBtn };
+  // Lead #95 item 2: each part's buttons name their own part (and its question), so screen readers tell them apart.
   for (const [name, b] of Object.entries(buttons)) {
     b.dataset.key = `${key}:${name}`;
-    b.setAttribute("aria-describedby", `q-${q.question_id}-h`);
+    b.setAttribute("aria-describedby", `q-${q.question_id}-h ${headingId}`);
   }
   actions.append(confirmBtn, overrideBtn, clearBtn, offlineBtn);
   section.append(actions);
@@ -388,14 +421,14 @@ function onCandidates(data) {
   renderCard(data.question_id);
 }
 
-async function select(q, p, action, blockId) {
+async function select(q, p, action, blockId, report = actionMsg) {
   actionMsg("");
-  const res = await act(`/api/live/sessions/${state.sessionId}/select`, {
-    question_id: q.question_id,
-    part: p.part,
-    block_id: blockId,
-    action,
-  });
+  report("");
+  const res = await act(
+    `/api/live/sessions/${state.sessionId}/select`,
+    { question_id: q.question_id, part: p.part, block_id: blockId, action },
+    report,
+  );
   if (!res) return false;
   const verb = { confirm: "Shown", override: "Shown", clear: "Cleared", offline: "Taken offline" }[action];
   actionMsg(`${verb}: question ${questionNumber(q.question_id)}, part ${p.part + 1}.`);
@@ -445,12 +478,18 @@ function previewOverride(blockId) {
   renderOverrideResults();
 }
 
+function overrideMsg(text) {
+  $("override-msg").textContent = text;
+  $("override-msg").hidden = !text;
+}
+
 async function openOverride(q, p, blockId) {
   state.override = { q, p, blockId: null };
   $("override-target").textContent = `Question ${questionNumber(q.question_id)}, part ${p.part + 1}`;
   $("override-search").value = "";
   $("override-preview").replaceChildren();
   $("override-show").disabled = true;
+  overrideMsg("");
   $("override").showModal();
   await loadBlocks();
   if (blockId) previewOverride(blockId);
@@ -458,11 +497,12 @@ async function openOverride(q, p, blockId) {
   $("override-search").focus();
 }
 
+// Lead #95 item 1: the dialog is modal, so its errors (422 unknown_block, 409 question_closed, 429) show inside it.
 async function confirmOverride() {
   const o = state.override;
   if (!o || !o.blockId) return;
   $("override-show").disabled = true;
-  if (await select(o.q, o.p, "override", o.blockId)) $("override").close();
+  if (await select(o.q, o.p, "override", o.blockId, overrideMsg)) $("override").close();
   else $("override-show").disabled = false;
 }
 
@@ -472,7 +512,7 @@ function renderReminders() {
   const list = $("reminders");
   list.replaceChildren();
   for (const r of state.reminders.values()) {
-    const item = el("li", { className: `reminder severity-${r.severity === "warning" ? "warning" : "info"}` });
+    const item = el("li", { className: `reminder ${severityClass(r.severity)}` });
     item.append(el("p", { className: "title" }, r.title));
     item.append(el("p", {}, r.approved_text));
     const trigger = r.question_id ? `Keyword "${r.keyword}" in question ${questionNumber(r.question_id)}` : `Keyword "${r.keyword}"`;
@@ -559,6 +599,7 @@ function onFrame(frame) {
   switch (frame.type) {
     case "session.state":
       state.session = data;
+      if (data.status === "ended" || IPAD_EMPTY.includes((data.display || {}).status)) state.lastExecDisplay = null;
       setStatus();
       renderQuestions();
       break;
@@ -650,7 +691,7 @@ function join() {
   $("session").hidden = !inSession;
   $("workspace").hidden = !inSession;
   if (!inSession) return;
-  const link = new URL(`/static/live-exec.html#session=${state.sessionId}`, location.origin).href;
+  const link = execLink(state.sessionId);
   $("exec-link").value = link;
   $("open-exec").href = link;
   $("copy-msg").textContent = "";

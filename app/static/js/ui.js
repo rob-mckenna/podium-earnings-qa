@@ -16,6 +16,10 @@ export function disclosure(label, explanation, className = "") {
   const id = `disclosure-${disclosureCount}`;
   const wrap = el("span", { className: `disclosure ${className}`.trim() });
   const button = el("button", { type: "button", className: "disclosure-toggle" }, label);
+  // Rai #95 F8: the ▸/▾ glyph is decorative; aria-expanded already carries the state.
+  const glyph = el("span", { className: "disclosure-glyph" });
+  glyph.setAttribute("aria-hidden", "true");
+  button.append(glyph);
   button.setAttribute("aria-expanded", "false");
   button.setAttribute("aria-controls", id);
   const text = el("span", { id, className: "disclosure-text", hidden: true }, explanation);
@@ -31,12 +35,21 @@ export function disclosure(label, explanation, className = "") {
 // #46: the confidence shown is the picker's score for its original pick; only the picked ID is ever shown.
 // The server sends the flag to IR and Admin only.
 export function guardSwapLabel(pickedId) {
-  const picked = pickedId ? `the picked block ${pickedId}` : "the picked block";
+  const picked = pickedId || "a different block";
   return disclosure(
     pickedId ? `Swapped by guard · picked ${pickedId}` : "Swapped by guard",
-    `A retrieval guard replaced ${picked} with this approved answer; confidence is the picker's score for the original pick.`,
+    `Podium's AI picker chose ${picked}. A retrieval guard replaced it with this approved answer. ` +
+      `The confidence shown is the picker's score for ${pickedId || "that block"}, not for this answer. ` +
+      "Read this answer before confirming.",
     "guard",
   );
+}
+
+// Rai #95 F1: after a guard swap the confidence belongs to the picked block, so the badge itself says so.
+export function confidenceText(confidence, guardSwapped, pickedId) {
+  const text = `Confidence ${Math.round(confidence * 100)}%`;
+  if (guardSwapped !== true) return text;
+  return pickedId ? `${text} · for ${pickedId}` : `${text} · for the picked block`;
 }
 
 // D3 / #76 F3 (Rai's wording): advisory only, never red, never blocks Confirm. The server sends it to IR/Admin only.
