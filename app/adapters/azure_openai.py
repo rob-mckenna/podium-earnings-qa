@@ -14,7 +14,7 @@ from typing import Any
 
 from opentelemetry import trace
 
-from app.adapters.azure_common import call, openai_audio_client, openai_client
+from app.adapters.azure_common import call, openai_audio_client, shared_openai_client
 from app.audio import AUDIO_EXTENSIONS, audio_base_type
 from app.config import Settings
 from app.models import Candidate, PickResult, SubQuestion
@@ -141,7 +141,7 @@ class _OpenAIBase:
 
     def _get_client(self) -> Any:
         if self._client is None:
-            self._client = openai_client(self._settings)
+            self._client = shared_openai_client(self._settings)
         return self._client
 
     def _chat_json(self, name: str, system: str, user: str, schema: dict[str, Any]) -> str:

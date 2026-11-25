@@ -6,6 +6,7 @@ tokens, request bodies or collateral text; spans carry only the operation name.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from functools import lru_cache
 from typing import Any
@@ -46,14 +47,38 @@ def openai_client(settings: Settings, timeout_s: float = CALL_TIMEOUT_S) -> Any:
         raise RuntimeError("AZURE_OPENAI_ENDPOINT is not set")
     import httpx
     from azure.identity import get_bearer_token_provider
-    from openai import OpenAI
+    from openai import DefaultHttpxClient, OpenAI
 
+    timeout = httpx.Timeout(timeout_s, connect=CONNECT_TIMEOUT_S)
     return OpenAI(
         base_url=settings.azure_openai_endpoint,
         api_key=get_bearer_token_provider(credential(), SCOPE_COGNITIVE),
-        timeout=httpx.Timeout(timeout_s, connect=CONNECT_TIMEOUT_S),
+        timeout=timeout,
         max_retries=0,  # retries are owned by app.resilience
+        http_client=DefaultHttpxClient(
+            timeout=timeout,
+            limits=httpx.Limits(
+                max_connections=100, max_keepalive_connections=20, keepalive_expiry=KEEPALIVE_EXPIRY_S
+            ),
+        ),
     )
+
+
+# Live questions are usually more than httpx's default 5 s keep-alive apart; without this every split, embed
+# and pick would open a new TLS connection over the private endpoint (M6 latency diagnosis).
+KEEPALIVE_EXPIRY_S = 60.0
+_shared_clients: dict[str, Any] = {}
+_shared_lock = threading.Lock()
+
+
+def shared_openai_client(settings: Settings) -> Any:
+    """One OpenAI client, so one warm connection pool, per endpoint for every chat and embedding adapter
+    (httpx clients are thread-safe)."""
+    with _shared_lock:
+        client = _shared_clients.get(settings.azure_openai_endpoint)
+        if client is None:
+            client = _shared_clients[settings.azure_openai_endpoint] = openai_client(settings)
+        return client
 
 
 TRANSCRIBE_API_VERSION = "2025-04-01-preview"

@@ -767,6 +767,25 @@ def test_openai_client_has_no_sdk_retries_and_explicit_connect_timeout(monkeypat
     assert client.timeout.connect <= 10 and client.timeout.read <= 60
 
 
+def test_openai_adapters_share_one_client_whose_pool_keeps_idle_connections(monkeypatch):
+    """M6 latency: split, embed and pick reuse one warm connection pool instead of one cold pool each."""
+    from app.adapters import azure_common
+
+    class Cred:
+        def get_token(self, *_a, **_k):
+            return SimpleNamespace(token="t", expires_on=9999999999)
+
+    built = []
+    make = azure_common.openai_client
+    monkeypatch.setattr(azure_common, "credential", lambda: Cred())
+    monkeypatch.setattr(azure_common, "openai_client", lambda s: built.append(1) or make(s))
+    s = az_settings(azure_openai_endpoint="https://shared-pool.openai.azure.com/openai/v1/")
+    clients = {id(a._get_client()) for a in (AzureEmbedder(s), AzurePicker(s), AzureSplitter(s))}
+    assert len(clients) == 1 and len(built) == 1
+    pool = AzurePicker(s)._get_client()._client._transport._pool
+    assert pool._keepalive_expiry >= 30  # questions are usually more than httpx's default 5 s apart
+
+
 # ---------------------------------------------------------------- PostgreSQL attempt timeout, idempotent save
 
 

@@ -202,7 +202,7 @@ def _ask_in_span(adapters, settings, question):
 
 
 def test_whole_question_rule_override_sets_a_flag_without_question_text(adapters, settings):
-    q = f"Setting aside the merger rumors, {EPS_PART}"
+    q = f"Setting aside the merger rumors; {EPS_PART}"  # ";" is ambiguous, so the model splitter runs
     adapters.splitter = keep_only(EPS_PART)
     attrs, events = _ask_in_span(adapters, settings, q)
     assert attrs == {"podium.ir_rule_full_question": True}
@@ -446,6 +446,116 @@ def test_multi_part_parts_matched_in_mock_mode(adapters, settings):
             ok = [expected["expected_id"], *expected.get("acceptable_ids", [])]
             hits += bool(part.match and part.match["block_id"] in ok)
     assert hits / total >= 0.6  # lexical mock; the Azure eval holds the real targets
+
+
+# --- M6 latency: heuristics first, the model splitter only when ambiguous (SQUAD_BOOTSTRAP.md 3.4) -------
+
+
+def _labelled_questions():
+    """Every labelled question in data/: (text, labelled part count)."""
+    out = [(r["question"], len(r.get("parts") or [1])) for r in map(json.loads, _eval_lines())]
+    script = json.loads((DATA_DIR / "live_simulation_script.json").read_text(encoding="utf-8"))
+    for session in script["sessions"]:
+        for seg in session["segments"]:
+            expected = seg.get("expected") or {}
+            if expected.get("is_question"):
+                out.append((seg["text"], len(expected.get("parts") or [1])))
+    return out
+
+
+def _eval_lines():
+    return (DATA_DIR / "eval_set.jsonl").read_text(encoding="utf-8").splitlines()
+
+
+class RecordingSplitter:
+    def __init__(self):
+        self.calls = 0
+
+    def split(self, text):
+        self.calls += 1
+        return [SubQuestion(text, 0, len(text))]
+
+
+@pytest.mark.parametrize(
+    ("question", "part"),
+    [
+        ("What is your international expansion strategy in Europe?", None),
+        (
+            "That's helpful. And what gets you to the top end versus the bottom end of the range?",
+            "what gets you to the top end versus the bottom end of the range?",
+        ),
+        ("Fair enough. Any early view on fiscal 2028?", "Any early view on fiscal 2028?"),
+    ],
+)
+def test_an_unambiguous_single_question_never_calls_the_model_splitter(adapters, settings, question, part):
+    adapters.splitter = Boom()
+    res = RetrievalCore(adapters, settings).ask(question)
+    assert [p.text for p in res.parts] == [part or question]
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Two on medical cost. First, the 88.9 MBR in the quarter - is that the same outpatient and "
+        "behavioral pressure you flagged in Q3? And second, how much of the excess trend was outpatient "
+        "versus behavioral?",
+        "Priya, how did the selling season shake out on retention and net new lives, and separately, how do "
+        "the manufacturer restrictions on 340B contract pharmacy affect you?",
+        "Where did you land on star ratings, and how much of that tailwind is in the guide?",
+        "Is the MBR improving or is trend still elevated?",
+        "What is the MBR; what is trend?",
+        "What did you assume for buybacks? What about the MBR?",
+        "So the guide is unchanged",
+        "Can you also talk about Medicaid rates?",
+        "On Medicaid - any comment on rates, and any comment on the merger rumors?",
+        "Is the MBR improving and is trend still elevated?",
+    ],
+)
+def test_an_ambiguous_utterance_still_goes_to_the_model_splitter(adapters, settings, question):
+    adapters.splitter = RecordingSplitter()
+    RetrievalCore(adapters, settings).ask(question)
+    assert adapters.splitter.calls == 1
+
+
+def test_no_labelled_multi_part_question_in_data_skips_the_model_splitter():
+    from app.retrieval.normalize import normalise
+    from app.retrieval.split_rules import single_question
+
+    multi = [text for text, n in _labelled_questions() if n > 1]
+    assert multi and all(single_question(normalise(text)) is None for text in multi)
+
+
+def test_the_heuristic_part_is_the_mock_splitters_part_so_mock_results_do_not_move():
+    from app.adapters.mock_llm import MockSplitter
+    from app.retrieval.normalize import normalise
+    from app.retrieval.split_rules import single_question
+
+    skipped = 0
+    for text, _ in _labelled_questions():
+        text = normalise(text)
+        if (part := single_question(text)) is not None:
+            skipped += 1
+            assert [part] == MockSplitter().split(text)
+    assert skipped >= 100  # most single questions no longer wait for a model call
+
+
+@pytest.mark.parametrize(("mode", "live"), [("live", True), ("ask", False)])
+def test_only_live_lookups_run_under_the_live_call_budget(adapters, settings, mode, live):
+    from app.resilience import LIVE_BUDGET, current_budget
+
+    seen = []
+    embed = adapters.embedder.embed
+
+    class Spy:
+        def embed(self, texts):
+            seen.append(current_budget())
+            return embed(texts)
+
+    adapters.embedder = Spy()
+    question = "What is your international expansion strategy in Europe?"
+    RetrievalCore(adapters, settings).ask(question, mode=mode)
+    assert seen == [LIVE_BUDGET if live else None]
+    assert current_budget() is None
 
 
 def test_internal_text_never_in_candidates_prompts_or_responses(adapters, settings, internal_paragraphs):
