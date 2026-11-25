@@ -83,6 +83,23 @@
         "IR"
       ],
       "counts_towards_caps": false,
+      "frame": {
+        "$comment": "S4-1, Rob 2026-11-24: raw PCM16 LE mono 24 kHz in binary frames, no header, non-empty, even length; about 100 ms (4,800 bytes) per frame recommended. Anything else closes 1008; over max_bytes closes 1009.",
+        "type": "binary",
+        "format": "pcm16le",
+        "rate": 24000,
+        "channels": 1,
+        "recommended_bytes": 4800,
+        "max_bytes": "LIVE_AUDIO_MAX_FRAME_BYTES",
+        "invalid_close": {
+          "code": 1008,
+          "reason": "session_unavailable"
+        },
+        "too_big_close": {
+          "code": 1009,
+          "reason": "too_big"
+        }
+      },
       "second_socket_close": {
         "code": 1008,
         "reason": "session_unavailable"
