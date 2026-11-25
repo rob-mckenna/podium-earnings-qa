@@ -20,6 +20,16 @@ def make_settings(**overrides) -> Settings:
     return Settings(_env_file=None, **values)
 
 
+@pytest.fixture(autouse=True)
+def _fresh_shared_openai_clients():
+    """The shared OpenAI clients are process-wide; no test may reuse one built with another test's fakes."""
+    from app.adapters import azure_common
+
+    azure_common._shared_clients.clear()
+    yield
+    azure_common._shared_clients.clear()
+
+
 @pytest.fixture
 def settings() -> Settings:
     return make_settings()

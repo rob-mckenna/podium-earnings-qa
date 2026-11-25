@@ -396,7 +396,8 @@ example "Confidence 87% · for FQ-001-P1"). An abstain reads "No approved answer
 found no approved answer above the 70% threshold and did not guess. Use Override… to choose one, or answer without
 the iPad."; any near misses are listed as *Closest approved answers (not proposed)*. Each part of a multi-part
 question appears as soon as its own lookup finishes (a later part reads "Searching approved answers…" until then);
-if a lookup fails partway, the parts already shown stand and the rest abstain. On a narrow screen (iPad
+if a lookup fails partway, the parts already shown stand and the rest abstain. A lookup that does not answer within
+a few seconds counts as failed, so the part shows "No approved answer — IR alerted" instead of stalling the call. On a narrow screen (iPad
 landscape or smaller) the reminders sit under the transcript, and the transcript follows new lines only while you
 are at its end; it never scrolls the page. Errors from the **Override…** dialog appear inside the dialog. The iPad
 shows only the approved bullets, the redacted page with the block highlighted and, under a **Reminders from IR**

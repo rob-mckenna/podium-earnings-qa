@@ -223,6 +223,30 @@ def test_retry_helper_caps_retries_and_passes_timeout():
     assert retry_call(recovers, name="t", sleep=lambda s: None) == "fine"
 
 
+class _Busy(Exception):
+    status_code = 503
+    response = type("R", (), {"status_code": 503, "headers": {"retry-after": "10"}})()
+
+
+@pytest.mark.parametrize(("name", "timeout"), [("search.query", 2.5), ("openai.chat.pick", 6.0)])
+def test_live_budget_caps_attempt_timeout_retries_and_retry_after(name, timeout):
+    from app.resilience import LIVE_BUDGET, call_budget, retry_call
+
+    def busy(t):
+        calls.append(t)
+        raise _Busy()
+
+    calls, sleeps = [], []
+    with call_budget(LIVE_BUDGET), pytest.raises(_Busy):
+        retry_call(busy, name=name, timeout_s=30, sleep=sleeps.append)
+    assert calls == [timeout, timeout] and len(sleeps) == 1 and 0 <= sleeps[0] <= 1.0
+
+    calls, sleeps = [], []
+    with pytest.raises(_Busy):
+        retry_call(busy, name=name, timeout_s=30, sleep=sleeps.append)
+    assert calls == [30, 30, 30] and sleeps == [10.0, 10.0]  # outside live: unchanged
+
+
 def test_async_retry_helper_times_out_and_retries():
     from app.resilience import aretry_call
 

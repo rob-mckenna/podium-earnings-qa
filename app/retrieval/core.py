@@ -1,6 +1,7 @@
 """Retrieval core shared by Ask, Flash cards, Rehearsal tools and Live (SQUAD_BOOTSTRAP.md 3.4).
 
-normalise -> split -> per sub-question: IR rules (no model call) | embed -> retrieve -> aggregate by block ID
+normalise -> split (heuristics first; chat model only when ambiguous) -> per sub-question: IR rules (no model
+call) | embed -> retrieve -> aggregate by block ID
 (+ children of the context block) -> top K -> picker chooses among candidate IDs -> threshold -> approved
 block text read verbatim from the store by ID. Models only split and pick IDs; answer text is never generated.
 IR rules also run on the full question: a hit that no split part carries answers the whole question.
@@ -23,9 +24,11 @@ from app.adapters.factory import Adapters
 from app.config import Settings
 from app.ingest.search_docs import block_to_candidate
 from app.models import Candidate, PickResult, SearchContext, SubQuestion, family_id
+from app.resilience import LIVE_BUDGET, call_budget
 from app.retrieval.normalize import normalise
 from app.retrieval.rules import IRRule, load_ir_rules, match_rule
 from app.retrieval.schemas import valid_spans
+from app.retrieval.split_rules import single_question
 from app.retrieval.topic import (
     GENERIC_TOPIC_WORDS,
     coverage,
@@ -166,7 +169,21 @@ class RetrievalCore:
     ) -> AskResult:
         """Live mode streams the result: `on_split` gets the part texts once, before any part is retrieved,
         and `on_part` each part as soon as it is answered, in order. Parts stay sequential (Guard 1 reads the
-        earlier parts' answers). An exception raised by either callback stops the call."""
+        earlier parts' answers). An exception raised by either callback stops the call. Live lookups run under
+        `LIVE_BUDGET` (shorter attempts, one retry): a lookup that runs out abstains instead of stalling."""
+        with call_budget(LIVE_BUDGET if mode == "live" else None):
+            return self._ask(question, context_block_id, retriever, mode, session_id, on_split, on_part)
+
+    def _ask(
+        self,
+        question: str,
+        context_block_id: str | None,
+        retriever: str | None,
+        mode: str,
+        session_id: str | None,
+        on_split: Callable[[list[str]], None] | None,
+        on_part: Callable[[int, PartResult], None] | None,
+    ) -> AskResult:
         name = retriever or self._s.retriever
         if name not in self._a.retrievers:
             raise UnknownRetrieverError(name)
@@ -227,6 +244,9 @@ class RetrievalCore:
         whole = [SubQuestion(text, 0, len(text))]
         if not text:
             return whole
+        if (single := single_question(text)) is not None:
+            trace.get_current_span().set_attribute("podium.split_heuristic", True)
+            return [single]
         try:
             parts = self._a.splitter.split(text)
         except ValueError:

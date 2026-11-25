@@ -12,7 +12,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from app.adapters.azure_common import call, credential, sdk_client_kwargs
+from app.adapters.azure_common import CONNECT_TIMEOUT_S, call, credential, sdk_client_kwargs
 from app.config import Settings
 from app.models import Candidate, SearchContext, parent_block_id
 
@@ -182,7 +182,16 @@ class AzureSearchRetriever:
         kwargs.update(query_type="semantic", semantic_configuration_name=SEMANTIC_CONFIG)
 
         def op(timeout_s: float) -> list[dict[str, Any]]:
-            return list(client.search(timeout=timeout_s, **kwargs))
+            # `timeout` alone is azure-core's RetryPolicy absolute timeout, which only lowers the connect
+            # timeout; the read timeout must be passed per request to bound a slow response (#106 B2).
+            return list(
+                client.search(
+                    timeout=timeout_s,
+                    connection_timeout=min(CONNECT_TIMEOUT_S, timeout_s),
+                    read_timeout=timeout_s,
+                    **kwargs,
+                )
+            )
 
         hits = call("search.query", op)
         max_score = max((float(h.get("@search.score") or 0.0) for h in hits), default=0.0)
