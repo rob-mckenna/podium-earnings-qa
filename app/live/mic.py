@@ -12,9 +12,11 @@ and dropped: never stored, never logged.
   (`app.rehearsal.upstream`): keyless bearer token, `aretry_call` connect (timeout, at most 2 retries with
   jitter, span). A dropped or closed upstream is reopened cycle after cycle, with backoff between cycles
   (1 s doubling to 30 s, each wait in [d, 2d)). The backoff resets only after a healthy upstream (one that
-  transcribed something or stayed open `RECONNECT_HEALTHY_S`), so an upstream that accepts and closes at once
-  is retried with growing waits, not in a tight loop. The input state goes `reconnecting`, then `unavailable`,
-  then `ok`, and audio is dropped while the upstream is down.
+  answered a commit sent on it, or stayed open `RECONNECT_HEALTHY_S`), so an upstream that accepts and closes
+  at once, with or without unsolicited events, is retried with growing waits, not in a tight loop. Even after
+  a healthy upstream (e.g. the 60-minute expiry) a reconnect waits a jittered floor (`RECONNECT_FLOOR_S`).
+  The input state goes `reconnecting`, then `unavailable`, then `ok`, and audio is dropped while the upstream
+  is down.
 * `MockTranscriber` (`MOCK_AZURE=true`): deterministic. Each commit returns the next SIM-A line, as one
   partial then a final.
 * Diarization is an interface plus a mock only (D6). `NullDiarizer` labels every segment `unknown`, so IR's
@@ -60,19 +62,13 @@ SPEECH_MS_LEVEL = 500.0**2
 RECONNECT_BASE_S = 1.0
 RECONNECT_MAX_S = 30.0
 RECONNECT_HEALTHY_S = 10.0
+# Every reconnect waits at least this, jittered in [f, 2f), even after a healthy upstream (PR #97 B1).
+RECONNECT_FLOOR_S = 0.25
 TRACKED_ITEMS = 32  # commits awaiting their transcript; older ones are forgotten (their timing only)
 MOCK_SCRIPT = "SIM-A"
 _EPSILON_MS = 1e-6
 _CODE = re.compile(r"[a-z0-9_.]{1,64}")
 _END = object()
-# Upstream events that prove a working transcription session (they reset the reconnect backoff).
-_PROOF = frozenset(
-    {
-        "input_audio_buffer.committed",
-        "conversation.item.input_audio_transcription.delta",
-        "conversation.item.input_audio_transcription.completed",
-    }
-)
 
 
 def _code(value: Any) -> str:
@@ -217,13 +213,19 @@ class RealtimeTranscriber(UpstreamVoiceSession):
             self._emit("input", {"state": state})
 
     def _backoff(self, cycle: int) -> float:
-        d = min(RECONNECT_MAX_S, RECONNECT_BASE_S * 2 ** (min(cycle, 16) - 1))
+        """The wait before a reconnect: [d, 2d) with d = 1 s doubling to 30 s per unhealthy cycle, and the
+        jittered floor [f, 2f) after a healthy upstream, so no reconnect ever happens without a wait."""
+        if cycle <= 0:
+            d = RECONNECT_FLOOR_S
+        else:
+            d = min(RECONNECT_MAX_S, RECONNECT_BASE_S * 2 ** (min(cycle, 16) - 1))
         return (self._rng or random).uniform(d, 2 * d)
 
     def _healthy(self) -> bool:
-        """Whether the upstream that just closed earned a fresh backoff: it produced a transcription event, or
-        it stayed open `RECONNECT_HEALTHY_S`. `session.created`/`session.updated` do not count: they arrive on
-        every open, so an upstream that accepts and then closes at once would look healthy (PR #97 B1)."""
+        """Whether the upstream that just closed earned a fresh backoff: it answered a commit sent on that
+        upstream (`_proven`, see `_handle`), or it stayed open `RECONNECT_HEALTHY_S`. Session events and
+        unsolicited transcription events do not count: an upstream could send them and close at once
+        (PR #97 B1), so the connect rate must not depend on what the upstream sends."""
         if self._proven:
             return True
         opened = self._opened_at
@@ -238,7 +240,8 @@ class RealtimeTranscriber(UpstreamVoiceSession):
 
     async def _connect(self, *, first: bool) -> bool:
         """`self._cycle` counts failed or unhealthy cycles since the last healthy upstream; each one waits
-        [d, 2d) before the next connect (d = 1 s doubling to 30 s). Only a healthy upstream resets it."""
+        [d, 2d) before the next connect (d = 1 s doubling to 30 s). Only a healthy upstream resets it, and
+        even then the reconnect waits the jittered floor. Only the very first connect goes without a wait."""
         self._reconnecting = True
         if not first:
             self._cycle = 0 if self._healthy() else self._cycle + 1
@@ -247,12 +250,14 @@ class RealtimeTranscriber(UpstreamVoiceSession):
         if old is not None:
             with contextlib.suppress(Exception):
                 await old.close()
+        wait = not first
         try:
             while not self._closing:
-                if self._cycle:
+                if wait:
                     await self._sleep(self._backoff(self._cycle))
                     if self._closing:
                         return False
+                wait = True
                 try:
                     await self._open(retries=RECONNECT_ATTEMPTS)
                 except Exception as exc:  # noqa: BLE001
@@ -316,11 +321,11 @@ class RealtimeTranscriber(UpstreamVoiceSession):
     async def _handle(self, ev: dict[str, Any]) -> None:
         kind = ev.get("type")
         item = ev.get("item_id")
-        if kind in _PROOF:
-            self._proven = True
         if kind == "input_audio_buffer.committed":
             if self._commits and isinstance(item, str):
+                # Answers a commit sent on this upstream (`_commits` is cleared on every open): it works.
                 self._bounded(self._items, item, self._commits.popleft())
+                self._proven = True
         elif kind == "conversation.item.input_audio_transcription.delta":
             if not isinstance(item, str):
                 return
@@ -334,6 +339,8 @@ class RealtimeTranscriber(UpstreamVoiceSession):
                 return
             self._partials.pop(item, None)
             commit = self._items.pop(item, None)
+            if commit is not None:
+                self._proven = True
             text = str(ev.get("transcript") or "")
             if not text.strip():
                 return

@@ -25,6 +25,7 @@ from app import ws_guard
 from app.live.clock import VirtualClock
 from app.live.mic import (
     RECONNECT_BASE_S,
+    RECONNECT_FLOOR_S,
     RECONNECT_HEALTHY_S,
     RECONNECT_MAX_S,
     MockTranscriber,
@@ -352,20 +353,39 @@ def test_reconnect_backs_off_between_cycles_and_reports_unavailable_until_it_is_
 
 
 class ClosingConnector:
-    """Security's B1 case (PR #97): every connect succeeds and the upstream closes straight away."""
+    """Security's B1 case (PR #97): every connect succeeds and the upstream closes straight away, optionally
+    after sending one unsolicited event first (the re-review case on 4742004e)."""
 
-    def __init__(self) -> None:
+    def __init__(self, first_event: dict[str, Any] | None = None) -> None:
         self.calls = 0
+        self.first_event = first_event
 
     async def __call__(self, url: str, headers: dict[str, str]) -> FakeSocket:
         self.calls += 1
         sock = FakeSocket()
+        if self.first_event is not None:
+            sock.push(self.first_event)
         sock._in.put_nowait(ConnectionClosedOK(None, None))
         return sock
 
 
-def test_an_upstream_that_closes_on_open_backs_off_instead_of_reconnecting_at_once():
-    """Guardrail 19: the backoff resets only after a healthy connection, so the connects are bounded."""
+UNSOLICITED = {
+    "delta": {"type": "conversation.item.input_audio_transcription.delta", "item_id": "item_x", "delta": "x"},
+    "committed": {"type": "input_audio_buffer.committed", "item_id": "item_x", "previous_item_id": None},
+    "completed": {
+        "type": "conversation.item.input_audio_transcription.completed",
+        "item_id": "item_x",
+        "content_index": 0,
+        "transcript": "x",
+    },
+}
+
+
+@pytest.mark.parametrize("first_event", [None, *UNSOLICITED], ids=["none", *UNSOLICITED])
+def test_an_upstream_that_closes_on_open_backs_off_instead_of_reconnecting_at_once(first_event):
+    """Guardrail 19: the backoff resets only after a healthy connection, so the connects are bounded. An
+    event that matches nothing sent on that upstream (Security's re-review of 4742004e) proves nothing: the
+    connect rate must not depend on what the upstream sends."""
 
     async def go():
         clock = VirtualClock()
@@ -379,7 +399,7 @@ def test_an_upstream_that_closes_on_open_backs_off_instead_of_reconnecting_at_on
                 horizon.set()
                 await asyncio.Event().wait()  # park the loop at two virtual minutes
 
-        connector = ClosingConnector()
+        connector = ClosingConnector(UNSOLICITED.get(first_event))
         transcriber = RealtimeTranscriber(
             rt_settings(),
             clock,
@@ -402,19 +422,66 @@ def test_an_upstream_that_closes_on_open_backs_off_instead_of_reconnecting_at_on
     asyncio.run(go())
 
 
-def test_a_transcription_result_proves_the_upstream_and_resets_the_backoff():
+async def _commit_one_utterance(transcriber: Any, clock: VirtualClock) -> None:
+    for chunk in utterance():
+        clock.advance(FRAME_MS / 1000)
+        await transcriber.send_audio(chunk)
+
+
+@pytest.mark.parametrize("proof", ["committed", "completed"])
+def test_a_result_for_a_commit_sent_on_that_upstream_proves_it_and_resets_the_backoff(proof):
     async def go():
         sleeps: list[float] = []
+        clock = VirtualClock()
         s1, s2, s3 = FakeSocket(), FakeSocket(), FakeSocket()
-        s1._in.put_nowait(ConnectionClosedOK(None, None))  # closes on open: the next connect waits
-        transcriber, connector = realtime(s1, s2, s3, sleeps=sleeps)
+        s1._in.put_nowait(ConnectionClosedOK(None, None))  # closes on open: the next connect waits [1, 2)
+        transcriber, connector = realtime(s1, s2, s3, clock=clock, sleeps=sleeps)
         await transcriber.start()
         assert inputs(await take(transcriber, 3)) == ["ok", "reconnecting", "ok"]
-        s2.push({"type": "conversation.item.input_audio_transcription.delta", "item_id": "i1", "delta": "x"})
+        await _commit_one_utterance(transcriber, clock)
+        assert len(s2.of_type("input_audio_buffer.commit")) == 1
+        s2.push({"type": "input_audio_buffer.committed", "item_id": "i1", "previous_item_id": None})
+        if proof == "completed":
+            s2.push(
+                {
+                    "type": "conversation.item.input_audio_transcription.completed",
+                    "item_id": "i1",
+                    "content_index": 0,
+                    "transcript": "x",
+                }
+            )
+        await settle()
         s2.drop()
-        await take(transcriber, 3)  # partial, reconnecting, ok
+        await take(transcriber, 2 + (proof == "completed"))  # [final,] reconnecting, ok
         assert len(connector.calls) == 3
-        assert len(sleeps) == 1 and 1 <= sleeps[0] < 2  # only s1's close waited; s2 → s3 did not
+        # s1's close waited a full cycle; s2 was healthy, so s2 → s3 waits only the short jittered floor.
+        assert len(sleeps) == 2 and 1 <= sleeps[0] < 2
+        assert RECONNECT_FLOOR_S <= sleeps[1] < 2 * RECONNECT_FLOOR_S < RECONNECT_BASE_S
+        await transcriber.close()
+
+    asyncio.run(go())
+
+
+def test_a_reconnect_after_a_healthy_upstream_still_waits_a_jittered_floor():
+    """Guardrail 19 (PR #97 B1): even a healthy upstream's close (e.g. the 60-minute expiry) never reconnects
+    with no wait, so a backoff reset can never become a zero-wait loop."""
+
+    async def go():
+        sleeps: list[float] = []
+        clock = VirtualClock()
+        socks = [FakeSocket() for _ in range(4)]
+        transcriber, connector = realtime(*socks, clock=clock, sleeps=sleeps)
+        await transcriber.start()
+        await take(transcriber, 1)
+        for sock in socks[:3]:
+            await settle()
+            clock.advance(RECONNECT_HEALTHY_S)
+            sock._in.put_nowait(ConnectionClosedOK(None, None))  # expiry after a healthy session
+            await take(transcriber, 2)  # reconnecting, ok
+        assert len(connector.calls) == 4
+        assert len(sleeps) == 3
+        assert all(RECONNECT_FLOOR_S <= s < 2 * RECONNECT_FLOOR_S for s in sleeps)
+        assert len(set(sleeps)) == 3  # jittered, not a fixed delay
         await transcriber.close()
 
     asyncio.run(go())

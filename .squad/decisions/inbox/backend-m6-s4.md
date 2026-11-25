@@ -30,10 +30,14 @@ on the input executor, so it stays in order with transcripts.
 **S4-5. Reconnect.** Any upstream close, clean or not, reconnects; a clean close includes the 60-minute session
 expiry. The upstream is reopened in cycles. Each cycle is the shared `aretry_call` (timeout, 2 retries with
 jitter, span), with backoff between cycles in [d, 2d): d starts at 1 s and doubles up to 30 s. The backoff resets
-only after a healthy upstream: one that produced a transcription event (`input_audio_buffer.committed`, `…delta`,
-`…completed`; not `session.created`/`session.updated`, which arrive on every open) or stayed open
-`RECONNECT_HEALTHY_S` (10 s). An upstream that accepts and closes at once waits longer each time instead of
-reconnecting in a tight loop (PR #97 B1, Security review 6050856688). It never gives up
+only after a healthy upstream: one that answered a commit sent on that same upstream (an
+`input_audio_buffer.committed` that pops one of its pending commits, or a `…completed` for an item it committed;
+unsolicited transcription events and `session.created`/`session.updated` do not count) or stayed open
+`RECONNECT_HEALTHY_S` (10 s). Even after a healthy upstream, every reconnect waits a jittered floor in
+[`RECONNECT_FLOOR_S`, 2 × `RECONNECT_FLOOR_S`) = [0.25 s, 0.5 s), so a reset can never give a zero-wait loop; only
+the very first connect has no wait. An upstream that accepts and closes at once, with or without unsolicited
+events first, waits longer each time instead of reconnecting in a tight loop (PR #97 B1, Security reviews
+6050856688 and 6051280050). It never gives up
 while the audio socket is open. Audio is dropped while the upstream is down, and the buffer of a dropped session
 is lost. The first connect is the same loop, so the socket opens even when transcription is down (input
 `unavailable`). Planned renewal before 60 minutes stays #79.
