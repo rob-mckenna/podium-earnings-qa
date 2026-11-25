@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import logging
 import random
 import struct
@@ -23,6 +24,9 @@ from websockets.exceptions import ConnectionClosedOK
 from app import ws_guard
 from app.live.clock import VirtualClock
 from app.live.mic import (
+    RECONNECT_BASE_S,
+    RECONNECT_HEALTHY_S,
+    RECONNECT_MAX_S,
     MockTranscriber,
     NullDiarizer,
     RealtimeTranscriber,
@@ -328,10 +332,13 @@ def test_an_upstream_clean_close_reconnects_instead_of_ending():
 def test_reconnect_backs_off_between_cycles_and_reports_unavailable_until_it_is_back():
     async def go():
         sleeps: list[float] = []
+        clock = VirtualClock()
         s1, s2 = FakeSocket(), FakeSocket()
         failures = [OSError("down")] * 6  # two full cycles: one attempt plus two retries each
-        transcriber, connector = realtime(s1, *failures, s2, sleeps=sleeps)
+        transcriber, connector = realtime(s1, *failures, s2, clock=clock, sleeps=sleeps)
         await transcriber.start()
+        await settle()
+        clock.advance(RECONNECT_HEALTHY_S)  # s1 stayed up long enough: its drop starts a fresh backoff
         s1.drop()
         events = await take(transcriber, 4)
         assert inputs(events) == ["ok", "reconnecting", "unavailable", "ok"]
@@ -339,6 +346,75 @@ def test_reconnect_backs_off_between_cycles_and_reports_unavailable_until_it_is_
         cycle_waits = [s for s in sleeps if s >= 1]
         assert len(cycle_waits) == 2
         assert 1 <= cycle_waits[0] < 2 and 2 <= cycle_waits[1] < 4  # d doubles, wait in [d, 2d)
+        await transcriber.close()
+
+    asyncio.run(go())
+
+
+class ClosingConnector:
+    """Security's B1 case (PR #97): every connect succeeds and the upstream closes straight away."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def __call__(self, url: str, headers: dict[str, str]) -> FakeSocket:
+        self.calls += 1
+        sock = FakeSocket()
+        sock._in.put_nowait(ConnectionClosedOK(None, None))
+        return sock
+
+
+def test_an_upstream_that_closes_on_open_backs_off_instead_of_reconnecting_at_once():
+    """Guardrail 19: the backoff resets only after a healthy connection, so the connects are bounded."""
+
+    async def go():
+        clock = VirtualClock()
+        waits: list[float] = []
+        horizon = asyncio.Event()
+
+        async def sleep(s: float) -> None:
+            waits.append(s)
+            clock.advance(s)
+            if clock.monotonic() >= 120:
+                horizon.set()
+                await asyncio.Event().wait()  # park the loop at two virtual minutes
+
+        connector = ClosingConnector()
+        transcriber = RealtimeTranscriber(
+            rt_settings(),
+            clock,
+            connect=connector,
+            token_provider=lambda: "TOKEN",
+            sleep=sleep,
+            rng=random.Random(7),
+        )
+        await transcriber.start()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(horizon.wait(), 1.0)
+        calls = connector.calls
+        await transcriber.close()
+        assert calls <= 10, f"{calls} connects in two virtual minutes"
+        assert calls == len(waits)  # one wait before every reconnect; the parked wait never connects
+        for cycle, wait in enumerate(waits, start=1):
+            d = min(RECONNECT_MAX_S, RECONNECT_BASE_S * 2 ** (cycle - 1))
+            assert d <= wait < 2 * d
+
+    asyncio.run(go())
+
+
+def test_a_transcription_result_proves_the_upstream_and_resets_the_backoff():
+    async def go():
+        sleeps: list[float] = []
+        s1, s2, s3 = FakeSocket(), FakeSocket(), FakeSocket()
+        s1._in.put_nowait(ConnectionClosedOK(None, None))  # closes on open: the next connect waits
+        transcriber, connector = realtime(s1, s2, s3, sleeps=sleeps)
+        await transcriber.start()
+        assert inputs(await take(transcriber, 3)) == ["ok", "reconnecting", "ok"]
+        s2.push({"type": "conversation.item.input_audio_transcription.delta", "item_id": "i1", "delta": "x"})
+        s2.drop()
+        await take(transcriber, 3)  # partial, reconnecting, ok
+        assert len(connector.calls) == 3
+        assert len(sleeps) == 1 and 1 <= sleeps[0] < 2  # only s1's close waited; s2 → s3 did not
         await transcriber.close()
 
     asyncio.run(go())
@@ -617,7 +693,8 @@ def test_mock_diarization_labels_speakers_and_the_analysts_question_is_detected(
 
 
 def test_input_state_follows_the_transcription_upstream():
-    """A dropped upstream shows `input: reconnecting` on the IR stream, then `ok` again (§7 session.state)."""
+    """A microphone session starts `unavailable`, is `ok` once transcription connects, and a dropped upstream
+    shows `input: reconnecting` on the IR stream, then `ok` again (§7 session.state)."""
     s1, s2 = FakeSocket(), FakeSocket()
     holder: dict[str, Any] = {}
 
@@ -630,11 +707,14 @@ def test_input_state_follows_the_transcription_upstream():
         client.app.state.live_transcriber_factory = factory
         sid = mic_session(client)
         with client.websocket_connect(f"/ws/live/{sid}?role=ir") as ir:
+            snapshot = recv_until(ir, lambda f: f["type"] == "session.state")
+            assert snapshot[-1]["data"]["input"] == "unavailable"  # no audio socket yet
             with client.websocket_connect(audio_url(sid)):
                 client.post(f"/api/live/sessions/{sid}/start")
-                wait_for(lambda: len(s1.of_type("session.update")) == 1)
+                states = recv_until(ir, lambda f: f["type"] == "session.state" and f["data"]["input"] == "ok")
+                assert len(s1.of_type("session.update")) == 1
                 client.portal.call(s1.drop)
-                states = recv_until(
+                states += recv_until(
                     ir, lambda f: f["type"] == "session.state" and f["data"]["input"] == "reconnecting"
                 )
                 states += recv_until(

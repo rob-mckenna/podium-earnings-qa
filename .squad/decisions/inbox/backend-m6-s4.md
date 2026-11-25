@@ -1,8 +1,9 @@
 # Backend — M6 S4 decisions (live microphone input)
 
-Date: 2026-11-24 · Owner: Backend · Refs #7 · Needs: Lead + Rob ack on S4-1 (the frame format S0 left to S4)
+Date: 2026-11-24 · Owner: Backend · Refs #7 · S4-1 approved by Rob (2026-11-24); revised by Lead for PR #97 (B1–B3)
 
-**S4-1. Audio frame format (frozen here, as §7 asks; §7 text unchanged).** `WS /ws/live/{id}/audio` takes binary
+**S4-1. Audio frame format (approved by Rob, 2026-11-24; frozen in §7 and `tests/contracts/live_allowlist.json`
+`connections.audio.frame`, PR #97 B3).** `WS /ws/live/{id}/audio` takes binary
 messages only, each raw PCM16 little endian, mono, 24 kHz (Learn: the realtime transcription input format), not
 empty, even length. No header, no JSON. The browser should send about 100 ms per frame (4,800 bytes), which is
 Learn's recommended chunk size. A text, empty or odd-length frame closes the socket 1008 `session_unavailable`.
@@ -21,13 +22,18 @@ silence, or after `LIVE_MIC_FORCE_COMMIT_MS` (3000) of audio without a commit. S
 sample count, not arrival times. Speech is a frame at RMS ≥ 500 (int16, about −36 dBFS). This value is tuned
 for a close microphone and is an S6 tuning item.
 
-**S4-4. Input state (`session.state.data.input`).** `ok` after a successful upstream open, `reconnecting` when a
+**S4-4. Input state (`session.state.data.input`).** A microphone session starts `unavailable` (PR #97 B2; a script
+session is always `ok`); `ok` after a successful upstream open, `reconnecting` when a
 drop is seen, `unavailable` after a failed reconnect cycle and whenever the audio socket closes. The state is set
 on the input executor, so it stays in order with transcripts.
 
 **S4-5. Reconnect.** Any upstream close, clean or not, reconnects; a clean close includes the 60-minute session
 expiry. The upstream is reopened in cycles. Each cycle is the shared `aretry_call` (timeout, 2 retries with
-jitter, span), with backoff between cycles in [d, 2d): d starts at 1 s and doubles up to 30 s. It never gives up
+jitter, span), with backoff between cycles in [d, 2d): d starts at 1 s and doubles up to 30 s. The backoff resets
+only after a healthy upstream: one that produced a transcription event (`input_audio_buffer.committed`, `…delta`,
+`…completed`; not `session.created`/`session.updated`, which arrive on every open) or stayed open
+`RECONNECT_HEALTHY_S` (10 s). An upstream that accepts and closes at once waits longer each time instead of
+reconnecting in a tight loop (PR #97 B1, Security review 6050856688). It never gives up
 while the audio socket is open. Audio is dropped while the upstream is down, and the buffer of a dropped session
 is lost. The first connect is the same loop, so the socket opens even when transcription is down (input
 `unavailable`). Planned renewal before 60 minutes stays #79.
@@ -44,7 +50,9 @@ frame before the commit. It is a `latency.sample` with null `question_id` / `par
 `S-1`, `S-2`, … for the whole session, including across audio reconnects. `t_start` / `t_end` are speech
 arrival times as session offsets.
 
-**Open:** (a) Learn's samples request tokens for `https://ai.azure.com/.default`; the app uses the existing
-`VOICE_TOKEN_SCOPE` (Cognitive Services). This needs verifying against the live resource in the M6 deploy check
-(no Azure calls in S4). (b) Whether gpt-realtime-whisper emits `…transcription.delta` on Azure: partials appear only
+**Token scope (approved by Rob, 2026-11-24).** Transcription reuses `VOICE_TOKEN_SCOPE` (Cognitive Services),
+although Learn's samples request `https://ai.azure.com/.default`. The M6 deploy smoke test must check that a
+transcription session opens with this scope on the live resource (no Azure calls in S4).
+
+**Open:** (b) Whether gpt-realtime-whisper emits `…transcription.delta` on Azure: partials appear only
 if it does, and finals work either way. (c) The RMS threshold, under S6.

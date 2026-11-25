@@ -138,8 +138,9 @@ class LiveSession:
         self._sent_display: dict[str, Any] | None = None
         self._display_sent_at: dict[int, float] = {}
         self._acked: set[int] = set()
-        # Microphone input state (`session.state.data.input`, §7): ok | reconnecting | unavailable.
-        self._input_state = "ok"
+        # Microphone input state (`session.state.data.input`, §7): ok | reconnecting | unavailable. A
+        # microphone session has no input until its audio socket opens and transcription connects.
+        self._input_state = "unavailable" if cfg.source == "microphone" else "ok"
 
     # ------------------------------------------------------------------ lifecycle
 

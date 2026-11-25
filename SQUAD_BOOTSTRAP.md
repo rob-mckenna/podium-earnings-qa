@@ -551,7 +551,7 @@ PostgreSQL.
 | POST | `/api/live/sessions/{id}/turn` | IR, Admin | `{speaker_role: "analyst"|"executive"|"operator", follow_up?: bool}` — IR speaker and follow-up buttons (D6); emits `turn.updated`; `200 {}` |
 | GET | `/api/live/sessions/{id}/tracker` · `/audit` | IR, Admin | Open questions (`tracker.updated` data); `/audit` → `{rows, audit_write_failures}`: selection audit rows (§6) with `actor_name` and `actor_role`, never `actor_oid` (the OID stays server side), and the number of `selection_audit` writes that failed in this session (non-zero means the audit may be incomplete; Security, #85; Rob, S3) |
 | WS | `/ws/live/{session_id}?role=ir|exec` | `ir`: IR, Admin · `exec`: Executive, IR, Admin | Live events, filtered per stream on the server (below) |
-| WS | `/ws/live/{session_id}/audio` | IR, Admin | Microphone PCM16 frames (frame format in S4); audio is forwarded to transcription, never stored or logged; frame format is frozen with the microphone slice; one per session: a second gets 1008, only the same user's reconnect after a guard close gets 1013 (Rob, #75 Lead Q3) |
+| WS | `/ws/live/{session_id}/audio` | IR, Admin | Microphone audio. Frame format (S4-1, frozen; Rob, 2026-11-24): binary frames only, each raw PCM16 little endian, mono, 24 kHz, no header, non-empty and of even length; about 100 ms per frame (4,800 bytes) is recommended; a text, empty or odd-length frame closes 1008 `session_unavailable`, a frame over `LIVE_AUDIO_MAX_FRAME_BYTES` (64 KiB) closes 1009 `too_big`; audio is forwarded to transcription, never stored or logged; one per session: a second gets 1008, only the same user's reconnect after a guard close gets 1013 (Rob, #75 Lead Q3) |
 | POST | `/api/eval/run` | Admin | `{suite, retriever}` → run ID; `GET /api/eval/runs`, `/api/eval/runs/{id}` |
 
 `AskResult`:
@@ -666,7 +666,7 @@ Executive sees). The server filters at fan-out. ✓ = sent, — = never sent.
 
 | Event | Data (`data` keys) | IR / Admin (`role=ir`) | Executive (`role=exec`) |
 |---|---|---|---|
-| `session.state` | `status` (`created`/`running`/`stopped`/`ended`), `source`, `script_id`, `speed`, `gate`, `input` (`ok`/`reconnecting`/`unavailable`), `display` (`status` `none`/`awaiting_confirm`/`showing`/`cleared`/`offline` — the `exec` stream gets `cleared` for `offline`; `display_id`, `question_id`, `part`, `block_id`) | ✓ | ✓ |
+| `session.state` | `status` (`created`/`running`/`stopped`/`ended`), `source`, `script_id`, `speed`, `gate`, `input` (`ok`/`reconnecting`/`unavailable`; a microphone session starts `unavailable` until transcription connects, a script session is always `ok`), `display` (`status` `none`/`awaiting_confirm`/`showing`/`cleared`/`offline` — the `exec` stream gets `cleared` for `offline`; `display_id`, `question_id`, `part`, `block_id`) | ✓ | ✓ |
 | `heartbeat` | none (`{}`); repeats the current `seq`, every `WS_HEARTBEAT_S` | ✓ | ✓ |
 | `transcript.partial` | `segment_id`, `speaker_role`, `speaker_id`, `text` (cumulative), `t_start` — stored (D8) | ✓ | — |
 | `transcript.final` | `segment_id`, `speaker_role`, `speaker_id`, `text`, `t_start`, `t_end`, `markers` (`crosstalk`/`noise`) | ✓ | — |

@@ -11,8 +11,10 @@ and dropped: never stored, never logged.
   (`/openai/v1/realtime?intent=transcription`, no `api-version`). It shares the rehearsal upstream plumbing
   (`app.rehearsal.upstream`): keyless bearer token, `aretry_call` connect (timeout, at most 2 retries with
   jitter, span). A dropped or closed upstream is reopened cycle after cycle, with backoff between cycles
-  (1 s doubling to 30 s, each wait in [d, 2d)). The input state goes `reconnecting`, then `unavailable`, then
-  `ok`, and audio is dropped while the upstream is down.
+  (1 s doubling to 30 s, each wait in [d, 2d)). The backoff resets only after a healthy upstream (one that
+  transcribed something or stayed open `RECONNECT_HEALTHY_S`), so an upstream that accepts and closes at once
+  is retried with growing waits, not in a tight loop. The input state goes `reconnecting`, then `unavailable`,
+  then `ok`, and audio is dropped while the upstream is down.
 * `MockTranscriber` (`MOCK_AZURE=true`): deterministic. Each commit returns the next SIM-A line, as one
   partial then a final.
 * Diarization is an interface plus a mock only (D6). `NullDiarizer` labels every segment `unknown`, so IR's
@@ -57,11 +59,20 @@ SAMPLE_BYTES = 2
 SPEECH_MS_LEVEL = 500.0**2
 RECONNECT_BASE_S = 1.0
 RECONNECT_MAX_S = 30.0
+RECONNECT_HEALTHY_S = 10.0
 TRACKED_ITEMS = 32  # commits awaiting their transcript; older ones are forgotten (their timing only)
 MOCK_SCRIPT = "SIM-A"
 _EPSILON_MS = 1e-6
 _CODE = re.compile(r"[a-z0-9_.]{1,64}")
 _END = object()
+# Upstream events that prove a working transcription session (they reset the reconnect backoff).
+_PROOF = frozenset(
+    {
+        "input_audio_buffer.committed",
+        "conversation.item.input_audio_transcription.delta",
+        "conversation.item.input_audio_transcription.completed",
+    }
+)
 
 
 def _code(value: Any) -> str:
@@ -171,6 +182,9 @@ class RealtimeTranscriber(UpstreamVoiceSession):
         self._items: OrderedDict[str, Commit] = OrderedDict()
         self._partials: OrderedDict[str, str] = OrderedDict()
         self._input: str | None = None
+        self._cycle = 0
+        self._opened_at: float | None = None
+        self._proven = False
 
     def _url(self) -> str:
         return f"{ws_base(self._settings)}/realtime?intent=transcription"
@@ -203,8 +217,17 @@ class RealtimeTranscriber(UpstreamVoiceSession):
             self._emit("input", {"state": state})
 
     def _backoff(self, cycle: int) -> float:
-        d = min(RECONNECT_MAX_S, RECONNECT_BASE_S * 2 ** (cycle - 1))
+        d = min(RECONNECT_MAX_S, RECONNECT_BASE_S * 2 ** (min(cycle, 16) - 1))
         return (self._rng or random).uniform(d, 2 * d)
+
+    def _healthy(self) -> bool:
+        """Whether the upstream that just closed earned a fresh backoff: it produced a transcription event, or
+        it stayed open `RECONNECT_HEALTHY_S`. `session.created`/`session.updated` do not count: they arrive on
+        every open, so an upstream that accepts and then closes at once would look healthy (PR #97 B1)."""
+        if self._proven:
+            return True
+        opened = self._opened_at
+        return opened is not None and self._clock.monotonic() - opened >= RECONNECT_HEALTHY_S
 
     async def start(self, persona_id: str | None = None) -> None:
         """Never raises: the first connect runs in the background like a reconnect, so the audio socket stays
@@ -214,26 +237,32 @@ class RealtimeTranscriber(UpstreamVoiceSession):
         self._tasks.append(asyncio.create_task(self._run()))
 
     async def _connect(self, *, first: bool) -> bool:
+        """`self._cycle` counts failed or unhealthy cycles since the last healthy upstream; each one waits
+        [d, 2d) before the next connect (d = 1 s doubling to 30 s). Only a healthy upstream resets it."""
         self._reconnecting = True
         if not first:
+            self._cycle = 0 if self._healthy() else self._cycle + 1
             self._set_input("reconnecting")
         old, self._sock = self._sock, None
         if old is not None:
             with contextlib.suppress(Exception):
                 await old.close()
-        cycle = 0
         try:
             while not self._closing:
-                if cycle:
-                    await self._sleep(self._backoff(cycle))
+                if self._cycle:
+                    await self._sleep(self._backoff(self._cycle))
+                    if self._closing:
+                        return False
                 try:
                     await self._open(retries=RECONNECT_ATTEMPTS)
                 except Exception as exc:  # noqa: BLE001
                     log.warning("live transcription connect failed (%s)", type(exc).__name__)
                     self._sock = None
                     self._set_input("unavailable")
-                    cycle += 1
+                    self._cycle += 1
                     continue
+                self._opened_at = self._clock.monotonic()
+                self._proven = False
                 self._set_input("ok")
                 return True
             return False
@@ -287,6 +316,8 @@ class RealtimeTranscriber(UpstreamVoiceSession):
     async def _handle(self, ev: dict[str, Any]) -> None:
         kind = ev.get("type")
         item = ev.get("item_id")
+        if kind in _PROOF:
+            self._proven = True
         if kind == "input_audio_buffer.committed":
             if self._commits and isinstance(item, str):
                 self._bounded(self._items, item, self._commits.popleft())
