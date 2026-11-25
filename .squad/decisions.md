@@ -1077,6 +1077,102 @@ max-duration timer.
 **What:** Keep this repo at Squad v1.1.0. Do not run `squad upgrade` or adopt the v2.0.0 Squad files now. To refresh the team list after roster changes, copy only the regenerated `SQUAD:TEAM-CAPABILITIES` block into the v1.1.0 `squad.agent.md` (as in PR #88).
 **Why:** User request. The v2.0.0 upgrade added an npx fallback, release workflows and other changes that conflict with the project's rules.
 
+### 2026-11-24: M6 S3 live REST and WebSocket transport (Backend)
+
+**By:** Backend (requested by Rob McKenna) · **Refs:** #61 (closed by S3), #60, #7, S0 #75, S2 #85
+
+**What (transport choices inside the frozen S0 contract; no contract shape changed):**
+- **Threading (Q5).** Each live session has a `LiveHandle` with two executors: `input` (one worker: the
+  scripted runner and, in S4, mic input, so input stays ordered) and `control` (two workers: start, stop,
+  select, ack, turn, reminders, attach, heartbeat). No `LiveSession` call runs on the event loop. Subscribers
+  only filter and `call_soon_threadsafe` into a per-socket `asyncio.Queue(256)`; a full queue closes the socket
+  1013 `rate_limited`, and that user is held off for `RECONNECT_MIN_S` like any guard close.
+- **Role filter (#61).** Two layers: `LiveSession` already projects per stream; `Connection.on_frame` drops
+  anything not addressed to its stream and, on `exec`, anything outside the four allowed types. An IR or Admin
+  principal on `?role=exec` gets the same filtered stream as the iPad.
+- **Cap refusals.** `LIVE_MAX_VIEWERS` (with `LIVE_IR_RESERVED_VIEWERS` held back for `role=ir`) and
+  `LIVE_MAX_SOCKETS_PER_USER` refuse with 1013 through the new `ws_guard.refuse`, which also records the
+  refusal so the same (endpoint, session, user) key is held off for `RECONNECT_MIN_S` (stops reconnect storms).
+- **Viewers merging.** The first change after a quiet window is sent at once; later ones are merged at the end of
+  `LIVE_VIEWERS_COALESCE_MS`. Sends are serialised and re-read the list at send time, so an older list can never
+  overwrite a newer one. A socket's own connect counts as a change (the §7 example, which omits one for C-1, is
+  illustrative).
+- **Cleanup on cancel.** Socket teardown unregisters the viewer and unsubscribes without awaiting (a
+  cancelled handler cannot await). The `Connection` is also marked closed so a late subscription is inert.
+- **Acting role** for a principal holding several roles: IR, then Admin, then Executive.
+- **Create.** Returns 201. With `source: script`, a missing `script_id` defaults to the first script in
+  `data/live_simulation_script.json`. An unknown `script_id`, or a `script_id` sent with `source: microphone`,
+  is a 422 validation error.
+- **`exec_link`** is `/static/live-exec.html#session={id}`. The fragment keeps the session ID out of the page
+  request and its Referer; the WS and REST paths still carry it, which is acceptable because the ID is not a
+  credential (Rob, #90). S5 owns the page.
+- **`GET /audit`** returns `{"rows": [...], "audit_write_failures": n}`. Rows omit `actor_oid`, which is still
+  stored for retention and investigation.
+- **Max duration** (`LIVE_MAX_SESSION_S`) is polled once a second in real time. It ends the session with
+  reason `max_duration`, and mic sessions in S4 reuse it.
+- **§7 Q4 example fix.** The `session.state` showing frame after a gate=`ir` confirm is now in the `ir-stream`
+  and `exec-stream` examples. The later seqs and the snapshot seqs are renumbered.
+
+**Open (for Lead / Rob):**
+- `/select` has no 429 in the contract. A burst is serialised by the control executor, and each call is cheap
+  (no model). Propose a 429 `rate_limited` row if Security wants an explicit cap.
+
+### 2026-11-24: M6 S3 — Rob's decisions on #90 (contract)
+**By:** Rob McKenna (via Copilot) · **Refs:** #90 (Lead review 6048036139 B3 and Q1–Q4; Security review
+6047983687 Q1–Q4, N4), #85 S3 condition 3, #60
+**What:**
+- **429 on `/select` (Lead B3, Security Q1):** approved. `POST /api/live/sessions/{id}/select` returns
+  429 `rate_limited`, limited per session and per user: one token bucket per (session, user OID), checked in the
+  route after the 404 and 403 checks and before the control executor. New setting `LIVE_SELECT_MAX_PER_S`
+  (default `5`, burst twice that). §7 error table, §8, `live.error.json`, `config.py` and `.env.example` updated.
+  Closes Security S3 condition 3 for `/select` (`ack` is already capped by `LIVE_WS_MAX_FRAMES_PER_S`).
+- **`GET /audit` shape (Q2):** approved as built: `{rows, audit_write_failures}`; rows never carry `actor_oid`
+  (it stays in Postgres for Admin investigation). Recorded in the §7 route row.
+- **`exec_link` (Q3):** keep the fragment form `/static/live-exec.html#session={id}`. The comment is corrected:
+  the fragment keeps the session ID out of the page request (and its Referer) only; the WS and REST paths still
+  carry it in their URLs, which is acceptable because the session ID is not a credential (every connect checks
+  Entra sign-in and the role server side).
+- **Self-connect `viewers.updated` (Q4):** keep the behaviour (every connect, the socket's own included, is a
+  change). One note under the §7 `ir-stream` example says C-1's own event is left out; the example is not
+  renumbered.
+**Why:** Rob's 2026-11-24 answers to Backend's open questions on #90, following Lead's and Security's
+recommendations. The 429 row and the `/audit` wrapper change the frozen §7 contract, so they needed Rob's OK;
+the other two keep the contract and fix wording only. Implemented by Retrieval as revision author under the
+reviewer lockout (Backend locked out), together with Lead B1 (no session call on the loop at socket teardown)
+and B2 (Executive non-confirm rejected in the `/select` route).
+
+### 2026-11-24: #78 gpt-live-transcribe comparison deployment (applied)
+
+**By:** Infra (requested by Rob McKenna)
+
+#### Decision (proposed, not applied)
+- New, additive names (no §9 name renamed): variable `realtime_transcribe_alt_model`
+  (default `{ gpt-live-transcribe, 2026-07-28, GlobalStandard, 1 }`, `null` = not deployed), resource
+  `azurerm_cognitive_deployment.realtime_transcribe_alt` (count, last in the sequential `depends_on` chain after
+  `gpt_live`), app setting `REALTIME_TRANSCRIBE_DEPLOYMENT_ALT` (empty when null), output
+  `realtime_transcribe_alt_deployment`. Added to §8, §9.2, §9.3, §9.4 and `infra/README.md`; preflight warns (not
+  fails) when the region lacks the model.
+- Version `2026-07-28`: the Foundry account's model list (`az cognitiveservices account list-models`) and the Learn
+  region table list `2026-07-28`; the Learn realtime how-to pages say `2026-07-29`. The account catalogue wins.
+- Quota: `OpenAI.GlobalStandard.gpt-live-transcribe` in westus3 is 0 used of 10; capacity 1 fits.
+- Branch is based on `squad/m6-infra` (#77, fast-forward), so the plan keeps the live
+  `--ws-max-size 1048576 --ws-per-message-deflate false` command line.
+- No app code reads `REALTIME_TRANSCRIBE_DEPLOYMENT_ALT` yet (the comparison comes after S4).
+
+#### Plan
+`1 to add, 1 to change, 0 to destroy`. The add is the deployment; the change is the web app in place, only
+`app_settings` (+`REALTIME_TRANSCRIBE_DEPLOYMENT_ALT`). The saved plan used `-refresh=false` because PostgreSQL was
+Stopped (nightly governance) and refreshing its Entra admin fails. A refreshed plan run just before computed the same
+diff. Before apply: start PostgreSQL and re-plan with refresh.
+
+#### Applied (Rob approved a80=replan_apply and docs80, 2026-11-24)
+- PostgreSQL was started and the plan was re-run with refresh: `1 to add, 1 to change, 0 to destroy`. The only web app
+  diff was `app_settings` +`REALTIME_TRANSCRIBE_DEPLOYMENT_ALT`, and the command line was unchanged.
+- `Apply complete! Resources: 1 added, 1 changed, 0 destroyed.` The deployment `gpt-live-transcribe` is Succeeded and
+  the app setting is present. The site restarted (startup probe passed); `/healthz` returns 401 through Easy Auth.
+- The state was copied back to the main checkout (the earlier state is kept as `terraform.tfstate.pre-m78.backup`).
+  PostgreSQL was left running for the #76 eval.
+
 ## Open Questions
 
 ### 2026-11-20: OQ-01 — Document Intelligence grey-highlight detection (internal-only text)
