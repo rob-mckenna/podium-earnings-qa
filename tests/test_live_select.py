@@ -280,6 +280,128 @@ def test_gate_exec_queue_skips_abstained_parts_and_moves_when_ir_resolves_the_na
     assert display(collector.stream("exec")[-1])["status"] == "showing"
 
 
+@pytest.mark.parametrize(("action", "closed_status"), [("clear", "cleared"), ("offline", "offline")])
+def test_gate_exec_closing_the_banner_part_moves_the_banner_and_keeps_the_block_on_display(
+    action, closed_status
+):
+    """Rob, #75 comment 7134496016 (edge case 2), #86: IR clears or takes offline the part the banner names
+    while another proposal waits. The banner moves to the next waiting part and the block on display stays,
+    on the live stream, on a reconnecting iPad and once the queue empties."""
+    session, collector, speaker, _ = started(
+        "exec", [("FQ-001", 0.91)], [("FQ-002", 0.85)], [("FQ-003", 0.86)]
+    )
+    speaker.ask()
+    assert ex(session, "Q-1", 0) == 1
+    speaker.ask("And revenue?", "AN-2")
+    speaker.ask("On medical cost trend, what are you assuming?", "AN-3")
+    answer, banner = _ipad(collector.stream("exec"))
+    assert answer == ("FQ-001", 1) and banner and banner.startswith("Question 2 · Part 1")
+
+    mark = collector.mark()
+    assert ir(session, "Q-2", 0, action) is None
+    exec_frames = collector.since(mark, "exec")
+    assert [(f["type"], display(f)) for f in exec_frames] == [
+        (
+            "session.state",
+            {
+                "status": "awaiting_confirm",
+                "display_id": None,
+                "question_id": "Q-3",
+                "part": 0,
+                "block_id": None,
+            },
+        )
+    ], "the banner moves to Q-3 in one frame; no exec.display and no cleared view"
+    ir_frames = collector.since(mark, "ir")
+    made = ir_frames[0]["data"]
+    assert (ir_frames[0]["type"], made["question_id"], made["action"]) == ("selection.made", "Q-2", action)
+    assert [display(f) for f in ir_frames if f["type"] == "session.state"] == [display(exec_frames[0])]
+    parts = {q["question_id"]: q["parts"] for q in ir_frames[-1]["data"]["questions"]}
+    assert [p["status"] for p in parts["Q-1"]] == ["displayed"]
+    assert [p["status"] for p in parts["Q-2"]] == [closed_status]
+    assert [p["status"] for p in parts["Q-3"]] == ["proposed"]
+    answer, banner = _ipad(collector.stream("exec"))
+    assert answer == ("FQ-001", 1), "the block on display stays under the moved banner"
+    assert banner and banner.startswith("Question 3 · Part 1")
+
+    # A reconnecting iPad redraws the same thing: Q-1's block under the Q-3 banner.
+    snap = session.snapshot("exec")
+    assert [f["type"] for f in snap] == ["session.state", "exec.display"]
+    assert display(snap[0])["question_id"] == "Q-3"
+    assert snap[1]["data"] == {"question_id": "Q-1", "part": 0, "block_id": "FQ-001", "display_id": 1}
+    for frame in snap:
+        assert_exec_frame(frame)
+
+    # When IR resolves the last waiting part too, the banner goes and FQ-001 is still the block shown.
+    mark = collector.mark()
+    assert ir(session, "Q-3", 0, action) is None
+    assert [display(f) for f in collector.since(mark, "exec")] == [
+        {"status": "showing", "display_id": 1, "question_id": "Q-1", "part": 0, "block_id": "FQ-001"}
+    ]
+    assert _ipad(collector.stream("exec")) == (("FQ-001", 1), None)
+
+
+@pytest.mark.parametrize(("action", "closed_status"), [("clear", "cleared"), ("offline", "offline")])
+def test_gate_exec_closing_the_banner_part_of_the_question_on_display_keeps_its_other_part_shown(
+    action, closed_status
+):
+    """#86, Lead's review of #94: the usual edge-case-2 shape is a multi-part question. Part 1 is on the
+    iPad and the banner names part 2 of the same question; closing part 2 must not take part 1 off the
+    iPad. The banner moves to the next waiting question and the block on display stays."""
+    session, collector, speaker, _ = started(
+        "exec", [("FQ-003", 0.91), ("FQ-003-P1", 0.9)], [("FQ-002", 0.85)]
+    )
+    speaker.ask("What about EPS, and revenue?")
+    assert ex(session, "Q-1", 0) == 1
+    speaker.ask("And utilization?", "AN-2")
+    answer, banner = _ipad(collector.stream("exec"))
+    assert answer == ("FQ-003", 1) and banner and banner.startswith("Question 1 · Part 2")
+
+    mark = collector.mark()
+    assert ir(session, "Q-1", 1, action) is None
+    exec_frames = collector.since(mark, "exec")
+    assert [(f["type"], display(f)) for f in exec_frames] == [
+        (
+            "session.state",
+            {
+                "status": "awaiting_confirm",
+                "display_id": None,
+                "question_id": "Q-2",
+                "part": 0,
+                "block_id": None,
+            },
+        )
+    ], "the banner moves to Q-2 in one frame; no exec.display and no cleared view"
+    ir_frames = collector.since(mark, "ir")
+    made = ir_frames[0]["data"]
+    assert (ir_frames[0]["type"], made["question_id"], made["part"], made["action"]) == (
+        "selection.made",
+        "Q-1",
+        1,
+        action,
+    )
+    parts = {q["question_id"]: q["parts"] for q in ir_frames[-1]["data"]["questions"]}
+    assert [p["status"] for p in parts["Q-1"]] == ["displayed", closed_status]
+    assert [p["status"] for p in parts["Q-2"]] == ["proposed"]
+    answer, banner = _ipad(collector.stream("exec"))
+    assert answer == ("FQ-003", 1), "part 1 of the same question stays on display under the moved banner"
+    assert banner and banner.startswith("Question 2 · Part 1")
+
+    snap = session.snapshot("exec")
+    assert [f["type"] for f in snap] == ["session.state", "exec.display"]
+    assert display(snap[0])["question_id"] == "Q-2"
+    assert snap[1]["data"] == {"question_id": "Q-1", "part": 0, "block_id": "FQ-003", "display_id": 1}
+    for frame in snap:
+        assert_exec_frame(frame)
+
+    mark = collector.mark()
+    assert ir(session, "Q-2", 0, action) is None
+    assert [display(f) for f in collector.since(mark, "exec")] == [
+        {"status": "showing", "display_id": 1, "question_id": "Q-1", "part": 0, "block_id": "FQ-003"}
+    ]
+    assert _ipad(collector.stream("exec")) == (("FQ-003", 1), None)
+
+
 def test_gate_exec_the_question_of_the_block_under_the_banner_stays_selectable_after_a_reload():
     """Rob, #75 comment 7134496016 (edge case 1): IR can clear the block under the banner, so a reloaded
     console must get its candidates; the selectable rule and the IR snapshot are the same."""
