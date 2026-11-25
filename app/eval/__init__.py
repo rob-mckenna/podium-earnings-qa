@@ -1,1 +1,2 @@
-"""Evaluation harness: retrieval, grading, live, ab (M7; owned by Tester). Not implemented in M0."""
+"""Evaluation harness (owned by Tester): `live` is M6 S6 (`python -m app.eval --suite live`);
+retrieval, grading and A/B are M7."""

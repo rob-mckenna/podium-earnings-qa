@@ -70,6 +70,13 @@ class Settings(BaseSettings):
     live_ws_max_frames_per_s: float = 10.0
     # `/select` requests per second per user (OID) per session, burst twice that; over it is 429 (§7).
     live_select_max_per_s: float = 5.0
+    # Microphone mode (M6 S4, app.live.mic): `/ws/live/{id}/audio` inbound caps passed to the guard (they can
+    # only lower the WS_* values), and the app's own commits (gpt-realtime-whisper has no server VAD): at each
+    # pause of at least LIVE_MIC_COMMIT_SILENCE_MS, and forced after LIVE_MIC_FORCE_COMMIT_MS without one.
+    live_audio_max_frame_bytes: int = 65536
+    live_audio_max_frames_per_s: float = 50.0
+    live_mic_commit_silence_ms: int = 700
+    live_mic_force_commit_ms: int = 3000
     speech_diarization_enabled: bool = False
     speech_resource_id: str = ""
 
@@ -165,9 +172,15 @@ class Settings(BaseSettings):
             "live_ws_max_frame_bytes",
             "live_ws_max_frames_per_s",
             "live_select_max_per_s",
+            "live_audio_max_frame_bytes",
+            "live_audio_max_frames_per_s",
+            "live_mic_commit_silence_ms",
+            "live_mic_force_commit_ms",
         ):
             if getattr(self, name) <= 0:
                 raise ValueError(f"{name.upper()} must be > 0")
+        if self.live_mic_force_commit_ms < self.live_mic_commit_silence_ms:
+            raise ValueError("LIVE_MIC_FORCE_COMMIT_MS must be >= LIVE_MIC_COMMIT_SILENCE_MS")
         if not 0 <= self.live_ir_reserved_viewers < self.live_max_viewers:
             raise ValueError("LIVE_IR_RESERVED_VIEWERS must be >= 0 and below LIVE_MAX_VIEWERS")
         if self.live_viewers_coalesce_ms < 0:

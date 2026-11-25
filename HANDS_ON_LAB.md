@@ -423,9 +423,13 @@ never shows "offline" text);
 regional client → **FQ-R04**.
 
 Open **Discussion tracker** (open vs answered questions) and **Audit** (**Load selection audit**): every proposal vs IR selection with
-actor, role, action and latency. The microphone source is not in the console yet (it arrives with the live audio
-slice); when it is: switch the source to **Microphone** and read an analyst line aloud;
-the transcript arrives after each pause (the app commits the audio itself; there is no server VAD). Each
+actor, role, action and latency. The microphone source is not in the console yet (the live audio API is in place;
+the console control comes later); when it is: switch the source to **Microphone** and read an analyst line aloud;
+the transcript arrives after each pause (the app commits the audio itself; there is no server VAD). Press
+**Analyst** first: microphone transcripts carry no speaker, so IR's speaker buttons say who is talking. In mock
+mode each pause transcribes as the next SIM-A line, so any speech works. A microphone session shows the input as
+*unavailable* until the microphone is connected and transcription is up. If transcription drops, the console
+shows the input as *reconnecting* (it retries with backoff) and audio is dropped until it is back. Each
 detected question is logged to `match_log` with mode `live` and deleted after `ATTEMPT_RETENTION_DAYS`
 (Module 4). The session itself (`live_session`), its event log including partial transcripts (`live_event`)
 and the Audit rows (`selection_audit`) are deleted after the same window; transcripts never appear in the logs.

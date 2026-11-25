@@ -138,6 +138,9 @@ class LiveSession:
         self._sent_display: dict[str, Any] | None = None
         self._display_sent_at: dict[int, float] = {}
         self._acked: set[int] = set()
+        # Microphone input state (`session.state.data.input`, §7): ok | reconnecting | unavailable. A
+        # microphone session has no input until its audio socket opens and transcription connects.
+        self._input_state = "unavailable" if cfg.source == "microphone" else "ok"
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -321,6 +324,31 @@ class LiveSession:
     def next_deadline(self) -> float | None:
         with self._lock:
             return self._deadline if self.status == "running" else None
+
+    # ------------------------------------------------------------------ microphone input (S4)
+
+    def set_input(self, state: str) -> None:
+        """The transcription input's state; a change is broadcast as `session.state` (§7 `input`)."""
+        if state not in {"ok", "reconnecting", "unavailable"}:
+            raise ValueError("unknown input state")
+        with self._lock:
+            if self.status == "ended" or state == self._input_state:
+                return
+            self._input_state = state
+            self._emit_state()
+
+    def asr_latency(self, value_ms: float) -> None:
+        """`asr_final_ms`: speech end to final transcript, measured by the transcription adapter."""
+        with self._lock:
+            if self.status == "running":
+                self._emit_latency("asr_final_ms", value_ms)
+
+    def offset_s(self, mono: float) -> float:
+        """Seconds from the session start to the monotonic time `mono` (transcript `t_start` / `t_end`)."""
+        with self._lock:
+            if self._started_mono is None:
+                return 0.0
+            return max(0.0, mono - self._started_mono)
 
     def answer_due(self) -> list[str]:
         """Close the pending analyst speech once the silence window has passed; returns the question IDs
@@ -823,7 +851,7 @@ class LiveSession:
             "script_id": self.cfg.script_id,
             "speed": self.cfg.speed,
             "gate": self.cfg.gate,
-            "input": "ok",
+            "input": self._input_state,
             "display": dict(display),
         }
 

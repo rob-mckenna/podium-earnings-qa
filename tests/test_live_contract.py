@@ -805,6 +805,27 @@ def test_q3_a_second_audio_socket_gets_1008_and_only_the_same_user_resumes_with_
     assert "audio socket" in _flat(PRODUCTION)
 
 
+def test_s4_1_audio_frames_are_binary_pcm16le_mono_24_khz():
+    """Rob S4-1 (2026-11-24): the audio socket's frame format is frozen in §7 and the allow-list."""
+    AUDIO_ROUTE = "| WS | `/ws/live/{session_id}/audio`"  # noqa: N806
+    frame = ALLOWLIST["connections"]["audio"]["frame"]
+    assert {k: frame[k] for k in ("type", "format", "rate", "channels", "recommended_bytes")} == {
+        "type": "binary",
+        "format": "pcm16le",
+        "rate": 24000,
+        "channels": 1,
+        "recommended_bytes": 4800,
+    }
+    assert frame["invalid_close"] == {"code": 1008, "reason": CLOSE_CODES["1008"]}
+    assert frame["too_big_close"] == {"code": 1009, "reason": CLOSE_CODES["1009"]}
+    assert int(_settings_rows()[frame["max_bytes"]]) == 65536
+    route = _flat(next(line for line in LIVE_TEXT.splitlines() if line.startswith(AUDIO_ROUTE)))
+    phrases = ("binary frames only", "PCM16 little endian", "mono", "24 kHz", "even length", "4,800 bytes")
+    for phrase in phrases:
+        assert phrase in route, phrase
+    assert "1008" in route and "1009" in route and f"`{frame['max_bytes']}`" in route
+
+
 def test_q4_viewer_cap_refusals_rely_on_client_backoff_and_the_1_s_hold_off():
     """Rob Q4: a cap refusal (1013) is retried only with the client backoff, and RECONNECT_MIN_S also holds
     off the same key after a cap refusal (implementation tracked in #60)."""
