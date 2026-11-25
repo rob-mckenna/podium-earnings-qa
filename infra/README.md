@@ -405,6 +405,7 @@ Approved by the human in the M2 plan review (`.squad/decisions.md`, "M2 plan rev
 | Private endpoint `<base>-pe-monitor` | In `snet-private-endpoints`, subresource `azuremonitor`, registered in the five Azure Monitor zones ([Private DNS zones](#bring-your-own-vnet-and-dns)) |
 | Role assignment | App system-assigned identity → `Monitoring Metrics Publisher` on Application Insights |
 | App settings | `APPLICATIONINSIGHTS_CONNECTION_STRING` (endpoints and resource ID) and `APPLICATIONINSIGHTS_AUTHENTICATION_STRING = "Authorization=AAD"` (system-assigned form); `APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL = "true"` (see trade-offs) |
+| Web app tag | The portal adds `hidden-link: /app-insights-resource-id` when Application Insights is linked; the web app's `lifecycle.ignore_changes` keeps Terraform from removing it |
 
 **How the app's telemetry stays private without route-all.** With regional VNet integration the app uses the
 VNet's DNS: Azure DNS plus every private zone linked to the VNet. The Azure Monitor names (for example

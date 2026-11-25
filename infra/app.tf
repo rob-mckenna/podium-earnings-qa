@@ -15,6 +15,36 @@ locals {
     REALTIME_TRANSCRIBE_DEPLOYMENT_ALT = local.realtime_transcribe_alt_deployment
     GPT_LIVE_DEPLOYMENT                = var.enable_gpt_live ? local.gpt_live_deployment : ""
     VOICE_PROVIDER                     = "realtime"
+    VOICE_TOKEN_SCOPE                  = "https://cognitiveservices.azure.com/.default"
+
+    REHEARSAL_MAX_SESSION_S  = "1800"
+    REHEARSAL_RESUME_GRACE_S = "60"
+    ATTEMPT_RETENTION_DAYS   = "90"
+
+    # Live call assist (M6), SQUAD_BOOTSTRAP.md section 8 values.
+    LIVE_QUESTION_END_SILENCE_MS = "700"
+    LIVE_PARTIAL_MIN_INTERVAL_MS = "250"
+    LIVE_MAX_SESSION_S           = "7200"
+    LIVE_MAX_VIEWERS             = "10"
+    LIVE_IR_RESERVED_VIEWERS     = "2"
+    LIVE_MAX_SOCKETS_PER_USER    = "3"
+    LIVE_SELECT_MAX_PER_S        = "5"
+    LIVE_VIEWERS_COALESCE_MS     = "1000"
+    LIVE_MIC_COMMIT_SILENCE_MS   = "700"
+    LIVE_MIC_FORCE_COMMIT_MS     = "3000"
+    LIVE_WS_MAX_FRAME_BYTES      = "4096"
+    LIVE_WS_MAX_FRAMES_PER_S     = "10"
+    LIVE_AUDIO_MAX_FRAME_BYTES   = "65536"
+    LIVE_AUDIO_MAX_FRAMES_PER_S  = "50"
+
+    # Shared WebSocket guard. WS_MAX_FRAME_BYTES matches uvicorn's --ws-max-size in app_command_line.
+    WS_MAX_FRAME_BYTES  = "1048576"
+    WS_MAX_FRAMES_PER_S = "50"
+    WS_FRAME_BURST      = "100"
+    WS_MAX_BYTES_PER_S  = "524288"
+    WS_HEARTBEAT_S      = "20"
+    # The app's own host is always allowed (WEBSITE_HOSTNAME); listing it keeps the allow-list explicit.
+    WS_ALLOWED_ORIGINS = "https://${local.names.app}.azurewebsites.net"
 
     SPEECH_DIARIZATION_ENABLED = tostring(var.enable_speech_diarization)
     SPEECH_RESOURCE_ID         = var.enable_speech_diarization ? azurerm_cognitive_account.foundry.id : ""
@@ -32,13 +62,18 @@ locals {
     RETRIEVER                  = "search"
     MATCH_CONFIDENCE_THRESHOLD = "0.70"
     CANDIDATE_TOP_K            = "5"
+    # D3 low-retrieval-support floors (label only; never change confidence or abstain).
+    LOW_RETRIEVAL_FLOOR_SEARCH   = "0.50"
+    LOW_RETRIEVAL_FLOOR_PGVECTOR = "0.60"
+    COACHING_FIGURE_POLICY       = "approved_only"
 
     COLLATERAL_PDF    = "data/focus_questions.pdf"
     INGEST_ON_STARTUP = "false"
     PAGE_IMAGE_DPI    = "110"
 
-    AUTH_MODE  = "easyauth"
-    MOCK_AZURE = "false"
+    AUTH_MODE       = "easyauth"
+    MOCK_AZURE      = "false"
+    CSP_REPORT_ONLY = "false"
 
     # Local auth is off on Application Insights: the exporter must send with the system-assigned identity.
     APPLICATIONINSIGHTS_CONNECTION_STRING     = azurerm_application_insights.main.connection_string
@@ -131,5 +166,10 @@ resource "azurerm_linux_web_app" "main" {
     login {
       token_store_enabled = true
     }
+  }
+
+  lifecycle {
+    # Added by the portal when Application Insights is linked; not managed here.
+    ignore_changes = [tags["hidden-link: /app-insights-resource-id"]]
   }
 }
