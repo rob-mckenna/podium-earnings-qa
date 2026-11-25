@@ -29,6 +29,6 @@
   candidates arrive, `candidates.updated` is still sent and the proposal recorded, but IR's status and
   selection stand.
 
-## Expected effect
-Saves one part's embed+search+pick (~1.3–2 s at Azure p50) on the gate sample of every multi-part question;
-single-part questions are unchanged. Re-measure in the next Azure live eval (not run here).
+## Expected effect (estimate, not measured)
+Estimated to save one part's embed+search+pick (~1.3–2 s at Azure p50) on the gate sample of every multi-part
+question; single-part questions are unchanged. Unverified until the next Azure live eval (not run here).

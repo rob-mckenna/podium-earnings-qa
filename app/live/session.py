@@ -405,8 +405,9 @@ class LiveSession:
                     raise _Ended
                 if index < len(question["parts"]):
                     elapsed_s = time.perf_counter() - started
-                    self._publish_part(question, index, part, retriever, closed_at, elapsed_s)
+                    # Marked first: a publish that fails after its candidates.updated never resends the part.
                     published.add(index)
+                    self._publish_part(question, index, part, retriever, closed_at, elapsed_s)
 
         failed = False
         try:
@@ -497,10 +498,11 @@ class LiveSession:
         match = result.get("match") if not result.get("abstained") else None
         state["result"] = result
         if state["status"] == "pending":
-            # IR may already have acted on the pending part (override, clear, offline); that stands.
             state["status"] = "proposed" if match else "abstained"
-        state["proposed_block_id"] = match["block_id"] if match else None
-        state["proposed_confidence"] = match.get("confidence") if match else None
+            state["proposed_block_id"] = match["block_id"] if match else None
+            state["proposed_confidence"] = match.get("confidence") if match else None
+        # Otherwise IR already acted on the pending part (override, clear, offline): that stands, and so does
+        # the empty proposal its selection_audit row recorded; the late candidates are still sent to IR.
         state["candidates_mono"] = self._clock.monotonic()
         self._emit(
             "candidates.updated",
