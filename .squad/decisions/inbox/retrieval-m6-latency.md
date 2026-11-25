@@ -23,8 +23,12 @@
    - The part is the question sentence without those acknowledgements and without a leading "And",
      i.e. exactly `MockSplitter`'s part, so **mock results do not move** (test over every labelled question).
    - No labelled multi-part question in `data/` takes the heuristic path (test). Live script: 13 of 17
-     questions skip the model call (S-11, S-16, S-19, S-22 still use it). eval_set: 107 of 123. Both
-     unchanged by the B1 fix: the only preambles in the labelled data are four acknowledgements.
+     questions skip the model call (S-11, S-16, S-19, S-22 still use it). eval_set: 107 of 123. Measured
+          after the B1 fix both on `normalise()`d text (the `RetrievalCore.ask` path) and on raw text. The B1 fix
+          alone dropped raw-text live to 12 of 17: S-01's opener "Thanks for taking my question." was not on the
+          allowlist (on the `ask` path `normalise()` already strips it, so that path stayed 13 of 17). "thanks for
+          taking my question" / "thanks for taking the question" are now on the allowlist, so both measure
+          107/123 and 13/17.
    - IR rules still also run on the full question afterwards (`_rule_on_full_question`), unchanged.
    - Span flag `podium.split_heuristic` (no text).
 2. **One shared OpenAI client per endpoint** for embed, split, pick (and grade/coach/key points), with

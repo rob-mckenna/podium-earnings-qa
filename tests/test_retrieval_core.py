@@ -532,6 +532,16 @@ def test_an_ambiguous_utterance_still_goes_to_the_model_splitter(adapters, setti
     assert adapters.splitter.calls == 1
 
 
+def test_the_s01_opener_is_an_acknowledgement_even_before_normalisation():
+    from app.retrieval.split_rules import single_question
+
+    question = "Morgan, could you unpack the assumptions behind the EPS range?"
+    for opener in ("Thanks for taking my question.", "THANKS FOR TAKING THE QUESTION."):
+        text = f"{opener} {question}"
+        part = single_question(text)
+        assert part is not None and part.text == question == text[part.start : part.end]
+
+
 def test_no_labelled_multi_part_question_in_data_skips_the_model_splitter():
     from app.retrieval.normalize import normalise
     from app.retrieval.split_rules import single_question

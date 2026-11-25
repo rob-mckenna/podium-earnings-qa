@@ -51,6 +51,8 @@ ACKNOWLEDGEMENTS = frozenset(
         "that's very helpful",
         "that's great",
         "perfect",
+        "thanks for taking my question",
+        "thanks for taking the question",
     }
 )
 _MULTI_CUE = re.compile(
