@@ -115,6 +115,36 @@ class LiveHandle:
         self._flush: asyncio.TimerHandle | None = None
         self._viewers_lock = asyncio.Lock()
         self._select_buckets: dict[str, TokenBucket] = {}
+        # Microphone mode (S4): the one audio socket's claim, the closer's wake-up and the end of the session.
+        self.audio_busy = False
+        self.ended = asyncio.Event()
+        self._wake = asyncio.Event()
+        self._segments = 0
+
+    def claim_audio(self) -> bool:
+        """The session's one audio socket (§7); synchronous, so the check and the claim cannot interleave."""
+        if self.audio_busy or self._shut:
+            return False
+        self.audio_busy = True
+        return True
+
+    def release_audio(self) -> None:
+        self.audio_busy = False
+
+    def input_lost(self) -> None:
+        """The audio socket closed: `input: unavailable` (§7). Not awaited, so it also runs from a cancelled
+        handler; on the input executor, so it lands after the input changes this socket already queued."""
+        if not self._shut:
+            try:
+                self._input.submit(self.session.set_input, "unavailable")
+                return
+            except RuntimeError:  # shut down between the check and the submit: the session has ended
+                pass
+
+    def next_segment_id(self) -> str:
+        """Microphone transcript segments, `S-1`, `S-2`, … for the whole session (across audio reconnects)."""
+        self._segments += 1
+        return f"S-{self._segments}"
 
     # ------------------------------------------------------------------ executors
 
@@ -167,7 +197,33 @@ class LiveHandle:
         await self.call(self.session.start)
         if self.script is not None:
             self.runner = self._spawn(self._run_script())
+        elif self.session.cfg.source == "microphone":
+            self.runner = self._spawn(self._close_questions())
         self._timer = self._spawn(self._max_duration())
+
+    def wake(self) -> None:
+        """A microphone transcript arrived: the question closer re-reads the silence deadline."""
+        self._wake.set()
+
+    async def _close_questions(self) -> None:
+        """Microphone mode's question end: close the pending analyst speech once its silence window passes
+        (the scripted runner does the same between script items). Finals push the deadline out; `wake`."""
+        while self.session.status != "ended":
+            self._wake.clear()
+            deadline = await self.call_input(self.session.next_deadline)
+            if deadline is None:
+                await self._wake.wait()
+                continue
+            sleeper = asyncio.ensure_future(self.clock.sleep_until(deadline))
+            woken = asyncio.ensure_future(self._wake.wait())
+            done, pending = await asyncio.wait({sleeper, woken}, return_when=asyncio.FIRST_COMPLETED)
+            for task in pending:
+                task.cancel()
+            if sleeper in done:
+                try:
+                    await self.call_input(self.session.answer_due)
+                except Exception as exc:  # noqa: BLE001 - one failed close must not stop the input
+                    log.warning("live question close failed: error=%s", type(exc).__name__)
 
     async def _run_script(self) -> None:
         try:
@@ -195,6 +251,7 @@ class LiveHandle:
         """After `ended`: stop the input and the timer and release the executors. Sockets close themselves
         (1000) when they send the final `session.state`; later reads (tracker, audit) use worker threads."""
         current = asyncio.current_task()
+        self.ended.set()
         for task in (self.runner, self._timer):
             if task is not None and task is not current and not task.done():
                 task.cancel()

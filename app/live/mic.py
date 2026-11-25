@@ -1,0 +1,447 @@
+"""Live microphone input (M6 S4; SQUAD_BOOTSTRAP.md §3.7 "Microphone mode", §7 `/ws/live/{id}/audio`).
+
+Frames from the IR console are raw PCM16 (24 kHz, mono, little endian). They are forwarded to transcription
+and dropped: never stored, never logged.
+
+* `SilenceCommitter`: gpt-realtime-whisper has no server VAD (`turn_detection: null`), so the app finds the
+  pauses itself, on the audio it forwards. It commits at each pause of at least `LIVE_MIC_COMMIT_SILENCE_MS`
+  after speech, and when `LIVE_MIC_FORCE_COMMIT_MS` of audio pass without a commit. Silence alone is cleared,
+  not committed.
+* `RealtimeTranscriber`: the Azure OpenAI realtime transcription session on the v1 WebSocket
+  (`/openai/v1/realtime?intent=transcription`, no `api-version`). It shares the rehearsal upstream plumbing
+  (`app.rehearsal.upstream`): keyless bearer token, `aretry_call` connect (timeout, at most 2 retries with
+  jitter, span). A dropped or closed upstream is reopened cycle after cycle, with backoff between cycles
+  (1 s doubling to 30 s, each wait in [d, 2d)). The input state goes `reconnecting`, then `unavailable`, then
+  `ok`, and audio is dropped while the upstream is down.
+* `MockTranscriber` (`MOCK_AZURE=true`): deterministic. Each commit returns the next SIM-A line, as one
+  partial then a final.
+* Diarization is an interface plus a mock only (D6). `NullDiarizer` labels every segment `unknown`, so IR's
+  speaker buttons decide who is speaking. `ScriptDiarizer` (mock mode with `SPEECH_DIARIZATION_ENABLED`)
+  takes the speaker of the mock's script line.
+* `pump`: transcriber events go into the S2 pipeline on the session's input executor. Each final becomes
+  `transcript.final` plus an `asr_final_ms` sample (speech end to final transcript).
+
+Logs carry event types, error codes and counts only: never audio, transcript text, tokens or session IDs.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import contextlib
+import json
+import logging
+import math
+import random
+import re
+import sys
+from array import array
+from collections import OrderedDict, deque
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK
+
+from app.live.script import load_script
+from app.models import VoiceConfig, VoiceEvent
+from app.rehearsal.upstream import RECONNECT_ATTEMPTS, UpstreamVoiceSession, ws_base
+from app.rehearsal.voice_realtime import PCM_FORMAT
+
+log = logging.getLogger("app.live")
+
+SAMPLE_RATE = PCM_FORMAT["rate"]
+SAMPLE_BYTES = 2
+# Mean-square level (int16) at or above which a frame counts as speech: RMS 500, about -36 dBFS. Above room
+# noise on a close microphone, below normal speech.
+SPEECH_MS_LEVEL = 500.0**2
+RECONNECT_BASE_S = 1.0
+RECONNECT_MAX_S = 30.0
+TRACKED_ITEMS = 32  # commits awaiting their transcript; older ones are forgotten (their timing only)
+MOCK_SCRIPT = "SIM-A"
+_EPSILON_MS = 1e-6
+_CODE = re.compile(r"[a-z0-9_.]{1,64}")
+_END = object()
+
+
+def _code(value: Any) -> str:
+    """An upstream error code safe to log: a short identifier, never free text."""
+    return value if isinstance(value, str) and _CODE.fullmatch(value) else "unknown"
+
+
+def mean_square(pcm: bytes) -> float:
+    samples = array("h")
+    samples.frombytes(pcm)
+    if sys.byteorder == "big":
+        samples.byteswap()
+    if not samples:
+        return 0.0
+    return math.sumprod(samples, samples) / len(samples)
+
+
+@dataclass(frozen=True)
+class Commit:
+    kind: str  # "commit" | "clear"
+    speech_start: float | None  # monotonic arrival of the first and last speech frames since the last commit
+    speech_end: float | None
+
+
+class SilenceCommitter:
+    """Decides, frame by frame, when to commit the upstream audio buffer. Durations are audio time (from the
+    sample count), so the decision does not depend on network jitter; `now` only timestamps speech."""
+
+    def __init__(self, commit_silence_ms: float, force_commit_ms: float) -> None:
+        self._commit_ms = commit_silence_ms
+        self._force_ms = force_commit_ms
+        self.reset()
+
+    def reset(self) -> None:
+        self._buffered_ms = 0.0
+        self._silence_ms = 0.0
+        self._speech_start: float | None = None
+        self._speech_end: float | None = None
+
+    def feed(self, pcm: bytes, now: float) -> Commit | None:
+        ms = (len(pcm) // SAMPLE_BYTES) * 1000 / SAMPLE_RATE
+        self._buffered_ms += ms
+        if mean_square(pcm) >= SPEECH_MS_LEVEL:
+            if self._speech_start is None:
+                self._speech_start = now
+            self._speech_end = now
+            self._silence_ms = 0.0
+        else:
+            self._silence_ms += ms
+        speech = self._speech_end is not None
+        paused = speech and self._silence_ms + _EPSILON_MS >= self._commit_ms
+        if not paused and self._buffered_ms + _EPSILON_MS < self._force_ms:
+            return None
+        commit = Commit("commit" if speech else "clear", self._speech_start, self._speech_end)
+        self.reset()
+        return commit
+
+
+class LiveTranscriber(Protocol):
+    """Events: `input` {state}, `transcript.partial` {item, text, speech_start}, `transcript.final` {item,
+    text, speech_start, speech_end, asr_ms}; a mock may add `script_speaker_role` / `script_speaker_id`
+    hints."""
+
+    async def start(self) -> None: ...
+
+    async def send_audio(self, pcm: bytes) -> None: ...
+
+    async def close(self) -> None: ...
+
+    def events(self) -> AsyncIterator[VoiceEvent]: ...
+
+
+class Diarizer(Protocol):
+    def label(self, data: dict[str, Any]) -> tuple[str, str | None]:
+        """(speaker_role, speaker_id) for one transcript event; `unknown` defers to IR's speaker buttons."""
+        ...
+
+
+class NullDiarizer:
+    def label(self, data: dict[str, Any]) -> tuple[str, str | None]:
+        return "unknown", None
+
+
+class ScriptDiarizer:
+    """Mock diarization: the speaker of the mock transcriber's script line."""
+
+    def label(self, data: dict[str, Any]) -> tuple[str, str | None]:
+        role = data.get("script_speaker_role")
+        if role not in {"analyst", "executive", "operator"}:
+            return "unknown", None
+        return role, data.get("script_speaker_id")
+
+
+def _committer(settings: Any) -> SilenceCommitter:
+    return SilenceCommitter(settings.live_mic_commit_silence_ms, settings.live_mic_force_commit_ms)
+
+
+class RealtimeTranscriber(UpstreamVoiceSession):
+    provider = "live-transcribe"
+
+    def __init__(self, settings: Any, clock: Any, **kw: Any) -> None:
+        config = VoiceConfig(persona={}, instructions="", tools=None, provider=self.provider)
+        super().__init__(settings, config, max_session_s=float(settings.live_max_session_s), **kw)
+        self._clock = clock
+        self._committer = _committer(settings)
+        self._commits: deque[Commit] = deque(maxlen=TRACKED_ITEMS)
+        self._items: OrderedDict[str, Commit] = OrderedDict()
+        self._partials: OrderedDict[str, str] = OrderedDict()
+        self._input: str | None = None
+
+    def _url(self) -> str:
+        return f"{ws_base(self._settings)}/realtime?intent=transcription"
+
+    def _open_message(self) -> dict[str, Any]:
+        return {
+            "type": "session.update",
+            "session": {
+                "type": "transcription",
+                "audio": {
+                    "input": {
+                        "format": dict(PCM_FORMAT),
+                        "transcription": {"model": self._settings.realtime_transcribe_deployment},
+                        "turn_detection": None,
+                    }
+                },
+            },
+        }
+
+    async def _after_open(self) -> None:
+        # A new upstream session has an empty buffer: what was buffered before the drop is lost.
+        self._committer.reset()
+        self._commits.clear()
+        self._items.clear()
+        self._partials.clear()
+
+    def _set_input(self, state: str) -> None:
+        if state != self._input:
+            self._input = state
+            self._emit("input", {"state": state})
+
+    def _backoff(self, cycle: int) -> float:
+        d = min(RECONNECT_MAX_S, RECONNECT_BASE_S * 2 ** (cycle - 1))
+        return (self._rng or random).uniform(d, 2 * d)
+
+    async def start(self, persona_id: str | None = None) -> None:
+        """Never raises: the first connect runs in the background like a reconnect, so the audio socket stays
+        up (input `unavailable`) while transcription is down."""
+        # No `_deadline` task: the live session's own maximum duration ends the call, and an upstream session
+        # that expires (60 min) closes cleanly and is reopened by `_run`.
+        self._tasks.append(asyncio.create_task(self._run()))
+
+    async def _connect(self, *, first: bool) -> bool:
+        self._reconnecting = True
+        if not first:
+            self._set_input("reconnecting")
+        old, self._sock = self._sock, None
+        if old is not None:
+            with contextlib.suppress(Exception):
+                await old.close()
+        cycle = 0
+        try:
+            while not self._closing:
+                if cycle:
+                    await self._sleep(self._backoff(cycle))
+                try:
+                    await self._open(retries=RECONNECT_ATTEMPTS)
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("live transcription connect failed (%s)", type(exc).__name__)
+                    self._sock = None
+                    self._set_input("unavailable")
+                    cycle += 1
+                    continue
+                self._set_input("ok")
+                return True
+            return False
+        finally:
+            self._reconnecting = False
+
+    async def _run(self) -> None:
+        if not await self._connect(first=True):
+            return
+        while not self._done:
+            try:
+                raw = await self._sock.recv()
+            except (ConnectionClosedOK, ConnectionClosedError):
+                # A live call outlasts any one upstream session: a clean close (expiry) reconnects too.
+                if self._closing or not await self._connect(first=False):
+                    return
+                continue
+            try:
+                event = json.loads(raw)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(event, dict):
+                try:
+                    await self._handle(event)
+                except Exception as exc:  # noqa: BLE001 - one bad event must not end the input
+                    log.warning("live transcription event failed (%s)", type(exc).__name__)
+
+    async def send_audio(self, pcm: bytes) -> None:
+        if self._done or self._closing or self._reconnecting or self._sock is None:
+            return
+        commit = self._committer.feed(pcm, self._clock.monotonic())
+        try:
+            await self._send({"type": "input_audio_buffer.append", "audio": base64.b64encode(pcm).decode()})
+            if commit is None:
+                return
+            if commit.kind == "commit":
+                self._commits.append(commit)
+                await self._send({"type": "input_audio_buffer.commit"})
+            else:
+                await self._send({"type": "input_audio_buffer.clear"})
+        except (ConnectionClosedOK, ConnectionClosedError):
+            return  # the read loop sees the drop and reconnects; this audio is lost
+
+    @staticmethod
+    def _bounded(store: OrderedDict[str, Any], key: str, value: Any) -> None:
+        store[key] = value
+        store.move_to_end(key)
+        while len(store) > TRACKED_ITEMS:
+            store.popitem(last=False)
+
+    async def _handle(self, ev: dict[str, Any]) -> None:
+        kind = ev.get("type")
+        item = ev.get("item_id")
+        if kind == "input_audio_buffer.committed":
+            if self._commits and isinstance(item, str):
+                self._bounded(self._items, item, self._commits.popleft())
+        elif kind == "conversation.item.input_audio_transcription.delta":
+            if not isinstance(item, str):
+                return
+            text = self._partials.get(item, "") + str(ev.get("delta") or "")
+            self._bounded(self._partials, item, text)
+            commit = self._items.get(item)
+            start = commit.speech_start if commit else self._clock.monotonic()
+            self._emit("transcript.partial", {"item": item, "text": text, "speech_start": start})
+        elif kind == "conversation.item.input_audio_transcription.completed":
+            if not isinstance(item, str):
+                return
+            self._partials.pop(item, None)
+            commit = self._items.pop(item, None)
+            text = str(ev.get("transcript") or "")
+            if not text.strip():
+                return
+            now = self._clock.monotonic()
+            end = commit.speech_end if commit and commit.speech_end is not None else now
+            start = commit.speech_start if commit and commit.speech_start is not None else end
+            self._emit(
+                "transcript.final",
+                {
+                    "item": item,
+                    "text": text,
+                    "speech_start": start,
+                    "speech_end": end,
+                    "asr_ms": max(0.0, (now - end) * 1000),
+                },
+            )
+        elif kind == "conversation.item.input_audio_transcription.failed":
+            if isinstance(item, str):
+                self._partials.pop(item, None)
+                self._items.pop(item, None)
+            log.warning("live transcription failed (%s)", _code((ev.get("error") or {}).get("code")))
+        elif kind == "error":
+            log.warning("live transcription upstream error (%s)", _code((ev.get("error") or {}).get("code")))
+
+
+class MockTranscriber:
+    """`MOCK_AZURE=true`: the same commits as Azure, and each commit transcribes as the next SIM-A line."""
+
+    def __init__(self, settings: Any, clock: Any, script_id: str = MOCK_SCRIPT) -> None:
+        self._clock = clock
+        self._committer = _committer(settings)
+        self._lines = load_script(settings.data_path, script_id)["segments"]
+        self._next = 0
+        self._q: asyncio.Queue[Any] = asyncio.Queue()
+        self._done = False
+
+    def _emit(self, type_: str, data: dict[str, Any]) -> None:
+        if not self._done:
+            self._q.put_nowait(VoiceEvent(type_, data))
+
+    async def start(self) -> None:
+        self._emit("input", {"state": "ok"})
+
+    async def send_audio(self, pcm: bytes) -> None:
+        if self._done:
+            return
+        now = self._clock.monotonic()
+        commit = self._committer.feed(pcm, now)
+        if commit is None or commit.kind != "commit" or self._next >= len(self._lines):
+            return
+        line = self._lines[self._next]
+        self._next += 1
+        item = f"mock_{self._next}"
+        words = line["text"].split()
+        self._emit(
+            "transcript.partial",
+            {
+                "item": item,
+                "text": " ".join(words[: max(1, len(words) // 2)]),
+                "speech_start": commit.speech_start,
+            },
+        )
+        self._emit(
+            "transcript.final",
+            {
+                "item": item,
+                "text": line["text"],
+                "speech_start": commit.speech_start,
+                "speech_end": commit.speech_end,
+                "asr_ms": max(0.0, (now - commit.speech_end) * 1000),
+                "script_speaker_role": line["speaker_role"],
+                "script_speaker_id": line["speaker_id"],
+            },
+        )
+
+    async def close(self) -> None:
+        if not self._done:
+            self._done = True
+            self._q.put_nowait(_END)
+
+    async def events(self) -> AsyncIterator[VoiceEvent]:
+        while True:
+            item = await self._q.get()
+            if item is _END:
+                return
+            yield item
+
+
+def make_transcriber(app: Any, settings: Any, clock: Any) -> LiveTranscriber:
+    factory = getattr(app.state, "live_transcriber_factory", None)
+    if factory is not None:
+        return factory(settings, clock)
+    if settings.mock_azure:
+        return MockTranscriber(settings, clock)
+    return RealtimeTranscriber(settings, clock)
+
+
+def make_diarizer(settings: Any) -> Diarizer:
+    """D6: no live diarization service yet; the mock labels speakers only in mock mode when enabled."""
+    if settings.mock_azure and settings.speech_diarization_enabled:
+        return ScriptDiarizer()
+    return NullDiarizer()
+
+
+# ---------------------------------------------------------------------- into the pipeline
+
+
+def _partial(session: Any, segment_id: str, role: str, speaker: str | None, data: dict[str, Any]) -> None:
+    session.transcript_partial(
+        segment_id, role, speaker, data["text"], session.offset_s(data["speech_start"])
+    )
+
+
+def _final(session: Any, segment_id: str, role: str, speaker: str | None, data: dict[str, Any]) -> None:
+    t_start = session.offset_s(data["speech_start"])
+    t_end = max(t_start, session.offset_s(data["speech_end"]))
+    session.transcript_final(segment_id, role, speaker, data["text"], t_start, t_end, [])
+    session.asr_latency(data["asr_ms"])
+
+
+async def pump(handle: Any, transcriber: LiveTranscriber, diarizer: Diarizer) -> None:
+    """Transcriber events into the session, on its input executor (never on the event loop)."""
+    session = handle.session
+    segments: OrderedDict[str, str] = OrderedDict()
+    async for ev in transcriber.events():
+        if ev.type == "input":
+            await handle.call_input(session.set_input, ev.data["state"])  # in order with `input_lost`
+            continue
+        if ev.type not in {"transcript.partial", "transcript.final"}:
+            continue
+        item = ev.data["item"]
+        segment_id = segments.get(item)
+        if segment_id is None:
+            segment_id = handle.next_segment_id()
+            RealtimeTranscriber._bounded(segments, item, segment_id)
+        role, speaker = diarizer.label(ev.data)
+        if ev.type == "transcript.partial":
+            await handle.call_input(_partial, session, segment_id, role, speaker, ev.data)
+        else:
+            segments.pop(item, None)
+            await handle.call_input(_final, session, segment_id, role, speaker, ev.data)
+            handle.wake()
