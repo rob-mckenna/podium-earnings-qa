@@ -17,6 +17,10 @@ const state = {
   block: null, // projection of the approved block: {answer_bullets, pages, regions}
   page: null,
   awaiting: null, // {question_id, part} while a proposal awaits the Executive's confirm
+  bannerKey: null, // which proposal the banner is for ("qid|part"), or null while it is hidden
+  bannerToken: 0, // bumped whenever the banner changes; a confirm reply only writes onto the banner it was sent for
+  joinGen: 0, // bumped on each join, so an older join that is still awaiting gives up
+  accessOk: false,
   snapshotDisplay: false,
   cards: new Map(),
   dismissed: new Set(),
@@ -129,7 +133,9 @@ async function showDisplay(data) {
 }
 
 async function loadBlock(displayId, blockId, attempt = 0) {
-  const current = () => state.display && state.display.display_id === displayId;
+  // Lead #95 F2: display ids restart per session, so a fetch is only current for the session it was sent in.
+  const sessionId = state.sessionId;
+  const current = () => state.sessionId === sessionId && state.display && state.display.display_id === displayId;
   const res = await liveFetch(`/api/blocks/${encodeURIComponent(blockId)}`);
   if (!current()) return; // a newer display or a clear won the race
   if (!res.ok || !res.data) {
@@ -151,7 +157,7 @@ async function loadBlock(displayId, blockId, attempt = 0) {
   renderPage();
   // exec_render_ms: ack once per display after the approved text is on screen.
   requestAnimationFrame(() => {
-    if (state.acked.has(displayId) || !state.display || state.display.display_id !== displayId) return;
+    if (state.acked.has(displayId) || !current()) return;
     if (state.socket.send({ type: "ack", display_id: displayId })) state.acked.add(displayId);
   });
 }
@@ -160,23 +166,28 @@ async function loadBlock(displayId, blockId, attempt = 0) {
 
 function renderBanner() {
   const banner = $("proposal");
+  const key = state.awaiting ? `${state.awaiting.question_id}|${state.awaiting.part}` : null;
+  // Lead #95 F1: a new proposal (or none) is a new banner; any status meant for the previous one is dropped.
+  if (key !== state.bannerKey || banner.hidden) {
+    state.bannerKey = key;
+    state.bannerToken += 1;
+    $("proposal-msg").textContent = "";
+  }
   if (!state.awaiting) {
     banner.hidden = true;
     return;
   }
   const { question_id: qid, part } = state.awaiting;
   const text = `Question ${questionNumber(qid)} · Part ${part + 1} · Podium proposal ready`;
-  const fresh = $("proposal-text").textContent !== text || banner.hidden;
-  if (fresh) $("proposal-msg").textContent = "";
   $("confirm").disabled = Date.now() < state.confirmUntil;
   // Rai #95 F5: #proposal-text is a polite live region. Show the banner first, then write the text, so VoiceOver
   // announces a new waiting proposal even when the banner was hidden a moment ago.
   if (banner.hidden) {
+    const token = state.bannerToken;
     $("proposal-text").textContent = "";
     banner.hidden = false;
     requestAnimationFrame(() => {
-      if (state.awaiting && state.awaiting.question_id === qid && state.awaiting.part === part)
-        $("proposal-text").textContent = text;
+      if (token === state.bannerToken) $("proposal-text").textContent = text;
     });
   } else $("proposal-text").textContent = text;
 }
@@ -193,6 +204,7 @@ const CONFIRM_ERRORS = {
 async function confirm() {
   if (!state.awaiting) return;
   const target = state.awaiting;
+  const token = state.bannerToken;
   const btn = $("confirm");
   btn.disabled = true;
   $("proposal-msg").textContent = "Confirming…";
@@ -200,6 +212,8 @@ async function confirm() {
     method: "POST",
     body: { question_id: target.question_id, part: target.part, block_id: null, action: "confirm" },
   });
+  // Lead #95 F1: the banner moved on (next proposal, hidden, or another session) while this was in flight.
+  if (token !== state.bannerToken) return;
   if (res.ok) {
     state.confirmBackoffMs = 0;
     $("proposal-msg").textContent = "Confirmed. Loading the approved answer…";
@@ -331,34 +345,70 @@ function onSocketState(kind) {
   }
 }
 
-async function init() {
-  state.sessionId = sessionFromHash();
+// Lead #95 F2: drop everything the previous session put on this page before joining another one.
+function leave() {
+  if (state.socket) state.socket.stop();
+  state.socket = null;
+  state.sessionId = null;
+  state.awaiting = null;
+  state.ended = false;
+  state.stale = false;
+  state.snapshotDisplay = false;
+  state.confirmBackoffMs = 0;
+  state.confirmUntil = 0;
+  state.acked.clear();
+  state.dismissed = new Set();
   clearAnswer();
-  if (!state.sessionId) {
+  clearCards();
+  renderBanner();
+  $("answer").classList.remove("stale");
+  setConnection("");
+}
+
+// Returns "" when this account may open the view, otherwise the message to show.
+async function checkAccess() {
+  const me = await liveFetch("/api/me");
+  // Rai #95 F7: a connection fault is not an access problem, and signing in again does not add a role.
+  if (me.status === 0 || me.status >= 500) return "Could not reach Podium. Check the connection, then reload.";
+  if (!me.ok || !me.data || !Array.isArray(me.data.roles) || !me.data.roles.some((r) => LIVE_ROLES.includes(r)))
+    return "Your account doesn't have access to the Executive view. Ask IR to check your access.";
+  const docs = await liveFetch("/api/documents");
+  state.doc = docs.ok && docs.data.length ? docs.data[docs.data.length - 1] : null;
+  return "";
+}
+
+async function join() {
+  const gen = ++state.joinGen;
+  leave();
+  const sessionId = sessionFromHash();
+  if (!sessionId) {
     setConnection("This link has no session. Ask IR for the Executive view link.", true);
     return;
   }
-  const me = await liveFetch("/api/me");
-  // Rai #95 F7: a connection fault is not an access problem, and signing in again does not add a role.
-  if (me.status === 0 || me.status >= 500) {
-    setConnection("Could not reach Podium. Check the connection, then reload.", true);
-    return;
+  if (!state.accessOk) {
+    const problem = await checkAccess();
+    if (gen !== state.joinGen) return; // the hash changed again while we waited
+    if (problem) {
+      setConnection(problem, true);
+      return;
+    }
+    state.accessOk = true;
   }
-  if (!me.ok || !me.data || !Array.isArray(me.data.roles) || !me.data.roles.some((r) => LIVE_ROLES.includes(r))) {
-    setConnection("Your account doesn't have access to the Executive view. Ask IR to check your access.", true);
-    return;
-  }
-  const docs = await liveFetch("/api/documents");
-  state.doc = docs.ok && docs.data.length ? docs.data[docs.data.length - 1] : null;
+  state.sessionId = sessionId;
   loadDismissed();
-  $("confirm").addEventListener("click", confirm);
-  state.socket = new LiveSocket(`/ws/live/${state.sessionId}?role=exec`, {
+  state.socket = new LiveSocket(`/ws/live/${sessionId}?role=exec`, {
     onFrame,
     onOpen,
     onState: onSocketState,
     onSnapshotEnd,
   });
   state.socket.start();
+}
+
+function init() {
+  $("confirm").addEventListener("click", confirm);
+  window.addEventListener("hashchange", join);
+  return join();
 }
 
 init().catch(() => setConnection("Something went wrong. Reload the page.", true));

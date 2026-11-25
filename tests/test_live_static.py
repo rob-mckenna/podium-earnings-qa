@@ -338,13 +338,54 @@ def test_ipad_banner_and_reminders_are_announced_and_labelled():
 
 
 def test_ipad_access_errors_tell_a_network_fault_from_a_missing_role():
-    body = _function(_code(JS / "live-exec.js"), "init")
+    body = _function(_code(JS / "live-exec.js"), "checkAccess")
     net = body.index("me.status === 0 || me.status >= 500")
     role = body.index("LIVE_ROLES.includes")
     assert net < role, "check reachability before blaming the account"
     assert "Could not reach Podium. Check the connection, then reload." in body
     assert "Your account doesn't have access to the Executive view. Ask IR to check your access." in body
     assert "Sign in again" not in body
+
+
+def test_a_late_confirm_reply_never_writes_onto_a_newer_banner():
+    # Lead #95 F1: the next proposal's session.state can arrive before the confirm POST resolves. A reply
+    # for the old banner must be dropped, or the Executive reads "Confirmed" under an unconfirmed proposal.
+    code = _code(JS / "live-exec.js")
+    banner = _function(code, "renderBanner")
+    assert re.search(r"state\.bannerToken(\s*\+=\s*1|\+\+)", banner), (
+        "a new or hidden banner gets a new token"
+    )
+    body = _function(code, "confirm")
+    sent = body.index("await liveFetch(")
+    assert re.search(r"const (\w+) = state\.bannerToken;", body[:sent]), "the token is taken before sending"
+    token = re.search(r"const (\w+) = state\.bannerToken;", body[:sent]).group(1)
+    after = body[sent:]
+    guard = re.search(rf"if \({token} !== state\.bannerToken\) return;", after)
+    assert guard, "the reply is checked against the banner it was sent for"
+    writes = [m.start() for m in re.finditer(r'\$\("proposal-msg"\)\.textContent\s*=', after)]
+    assert writes and all(w > guard.start() for w in writes), "every status write after the reply is guarded"
+    assert "Confirmed. Loading the approved answer…" in after
+
+
+def test_the_ipad_switches_sessions_on_hashchange_without_old_frames():
+    # Lead #95 F2: a new #session= link in an open tab drops the old socket and state, then joins the new one.
+    code = _code(JS / "live-exec.js")
+    assert re.search(r'window\.addEventListener\("hashchange", join\)', code)
+    join = _function(code, "join")
+    leave = _function(code, "leave")
+    assert join.index("leave()") < join.index("new LiveSocket("), "the old session is torn down first"
+    assert "sessionFromHash()" in join
+    assert re.search(r"state\.socket\.stop\(\)", leave), "the previous connection is closed"
+    for reset in (
+        "state.awaiting = null",
+        "clearAnswer()",
+        "clearCards()",
+        "state.acked.clear()",
+        "renderBanner()",
+    ):
+        assert reset in leave, reset
+    # An in-flight block fetch from the old session cannot paint, even if the new one reuses its display_id.
+    assert "state.sessionId === sessionId" in _function(code, "loadBlock")
 
 
 def test_disclosure_glyph_is_hidden_from_screen_readers():
