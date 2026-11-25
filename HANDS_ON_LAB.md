@@ -423,8 +423,21 @@ never shows "offline" text);
 regional client → **FQ-R04**.
 
 Open **Discussion tracker** (open vs answered questions) and **Audit** (**Load selection audit**): every proposal vs IR selection with
-actor, role, action and latency. The microphone source is not in the console yet (the live audio API is in place;
-the console control comes later); when it is: switch the source to **Microphone** and read an analyst line aloud;
+actor, role, action and latency.
+
+**Microphone source:** create a session with **Source → Microphone** (there is no script or speed choice; **Who
+confirms** still applies). Before you press **Start**, tell everyone on the call that it is being transcribed (the
+console reminds you: "Let everyone on the call know it is being transcribed."). Audio is sent for transcription and is
+not recorded; the transcript text is saved with the session. Press **Start**; the browser asks for the microphone on
+that click. The session panel
+shows a red **Microphone on** badge while the microphone is held, the connection state ("Not connected yet…",
+"Live: your microphone is being sent for transcription.", or "Not connected. Reconnecting the microphone in N s…")
+and the transcription input (*unavailable*, *reconnecting* or *ok*). **Turn microphone off** releases it; **Use
+microphone** takes it again while the session runs (for example after a reload). If the browser blocks the
+microphone, the console says so: allow it in the site settings and press **Start** again (the session stays
+*created*), or **Use microphone** if the session is already running. Only one console can
+send audio per session; a second one reads "The microphone could not connect. Another console may already be
+sending audio…". **Stop**, or the end of the session, releases the microphone. Read an analyst line aloud;
 the transcript arrives after each pause (the app commits the audio itself; there is no server VAD). Press
 **Analyst** first: microphone transcripts carry no speaker, so IR's speaker buttons say who is talking. In mock
 mode each pause transcribes as the next SIM-A line, so any speech works. A microphone session shows the input as

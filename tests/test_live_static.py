@@ -58,7 +58,10 @@ def test_live_css_keeps_hidden_elements_hidden(css):
     assert "[hidden] { display: none !important; }" in _read(STATIC / "css" / css)
 
 
-@pytest.mark.parametrize("name", ["ui.js", "live-common.js", "live-ir.js", "live-exec.js", "ask.js"])
+@pytest.mark.parametrize(
+    "name",
+    ["ui.js", "live-common.js", "live-ir.js", "live-exec.js", "ask.js", "live-mic.js", "mic-capture.js"],
+)
 def test_live_scripts_render_text_only(name):
     code = _code(JS / name)
     for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"):
@@ -404,6 +407,9 @@ LAB_STRINGS = {
         "No approved answer — IR alerted",
         "Closest approved answers (not proposed)",
         "Use Override… to choose one, or answer without",
+        "Live: your microphone is being sent for transcription.",
+        "The microphone could not connect. Another console may already be sending audio",
+        "Turn microphone off",
     ],
     "live-exec.js": [
         "Connection lost. The answer below may be out of date. Reconnecting…",
@@ -411,6 +417,12 @@ LAB_STRINGS = {
         "Podium proposal ready",
     ],
     "live-exec.html": ["Reminders from IR"],
+    "live-ir.html": [
+        "Microphone on",
+        "Use microphone",
+        "Audio is sent for transcription and is not recorded; the transcript text is saved with the session.",
+        "Let everyone on the call know it is being transcribed.",
+    ],
     "ui.js": ["Weak retrieval match · check before confirming", "Swapped by guard · picked"],
 }
 
@@ -421,3 +433,219 @@ def test_lab_quotes_the_strings_the_pages_show(source, text):
     assert text in lab, f"HANDS_ON_LAB.md no longer quotes {text!r}"
     path = STATIC / source if source.endswith(".html") else JS / source
     assert text in _read(path), f"{source} no longer shows {text!r}"
+
+
+# ----------------------------------------------------------------------------- S5b microphone source
+
+
+def _enums_of(node, key):
+    """Every `enum` under a `key` property anywhere in a JSON Schema."""
+    found = []
+    if isinstance(node, dict):
+        props = node.get("properties", {})
+        if key in props and "enum" in props[key]:
+            found.append(props[key]["enum"])
+        for value in node.values():
+            found += _enums_of(value, key)
+    elif isinstance(node, list):
+        for value in node:
+            found += _enums_of(value, key)
+    return found
+
+
+def _method(code: str, signature: str) -> str:
+    return _block(code, code.index(signature))
+
+
+def test_source_options_match_the_contract_enum():
+    from typing import get_args
+
+    from app.live.api import CreateLive
+
+    schema = json.loads((CONTRACTS / "event.session.state.json").read_text(encoding="utf-8"))
+    enums = _enums_of(schema, "source")
+    assert enums and all(e == enums[0] for e in enums), enums
+    assert set(get_args(CreateLive.model_fields["source"].annotation)) == set(enums[0])
+    html = _read(STATIC / "live-ir.html")
+    select = re.search(r'<select id="source"[^>]*>(.*?)</select>', html, flags=re.S).group(1)
+    assert re.findall(r'<option value="([^"]+)"', select) == enums[0]
+    # The script and speed choices are hidden for the microphone and only sent for a script.
+    for field in ("script", "speed"):
+        assert re.search(rf'<select id="{field}"[^>]*class="script-only"', html), field
+        assert re.search(rf'<label for="{field}" class="script-only">', html), field
+    body = _function(_code(JS / "live-ir.js"), "createSession")
+    assert 'const source = $("source").value;' in body
+    assert 'const body = { source, gate: $("gate").value };' in body
+    script_only = _block(body, body.index('if (source === "script")'))
+    assert "body.script_id" in script_only and "body.speed" in script_only
+    assert body.count("body.script_id") == body.count("body.speed") == 1
+
+
+def test_audio_socket_path_matches_the_server_route():
+    from app.live.api import AUDIO_ENDPOINT, router
+
+    code = _code(JS / "live-mic.js")
+    template = re.search(r"return `(/ws/live/\$\{sessionId\}/audio)`;", code).group(1)
+    assert template.replace("${sessionId}", "{id}") == AUDIO_ENDPOINT
+    assert "/ws/live/{session_id}/audio" in {r.path for r in router.routes}
+    assert "this.path = audioPath(sessionId);" in code and "new WebSocket(wsUrl(this.path))" in code
+    # Only the microphone module opens the audio socket.
+    for path in JS.glob("*.js"):
+        if path.name != "live-mic.js":
+            assert "/audio" not in _code(path), path.name
+
+
+def test_audio_socket_sends_binary_pcm_only_within_the_caps():
+    from app.config import Settings
+
+    code = _code(JS / "live-mic.js")
+    assert re.findall(r"\.send\(([^)]*)\)", code) == ["buffer"], "the only send is the PCM ArrayBuffer"
+    assert "JSON.stringify" not in code and 'ws.binaryType = "arraybuffer";' in code
+    assert "openMic((buffer) => this.sendPcm(buffer))" in code
+    send = _method(code, "sendPcm(buffer) {")
+    check = send.index("if (!bytes || bytes % 2 || bytes > MAX_FRAME_BYTES) return;")
+    rate = send.index("if (this.sent.length >= MAX_FRAMES_PER_S || used + bytes > MAX_BYTES_PER_S) return;")
+    assert check < rate < send.index("ws.send(buffer);"), "non-empty, even, capped frames only"
+    assert "ws.readyState !== WebSocket.OPEN) return;" in send, "no buffering while the socket is not open"
+
+    def const(name):
+        return float(re.search(rf"const {name} = (\d+);", code).group(1))
+
+    fields = Settings.model_fields
+    assert const("MAX_FRAME_BYTES") <= fields["live_audio_max_frame_bytes"].default
+    assert const("MAX_FRAMES_PER_S") < fields["live_audio_max_frames_per_s"].default
+    assert const("MAX_BYTES_PER_S") < fields["ws_max_bytes_per_s"].default
+    assert const("WINDOW_MS") == 1000
+    # The worklet's ~100 ms frames (2,400 samples, 4,800 bytes) fit every cap with room to spare.
+    worklet = _code(JS / "pcm-capture.js")
+    assert "const TARGET_RATE = 24000;" in worklet and "const CHUNK_SAMPLES = 2400;" in worklet
+    assert "new Int16Array(CHUNK_SAMPLES)" in worklet
+    assert const("MAX_BYTES_PER_S") >= 10 * 2400 * 2 and const("MAX_FRAMES_PER_S") >= 10
+
+
+def test_the_capture_worklet_is_served_same_origin_and_the_csp_allows_it(client):
+    capture = _code(JS / "mic-capture.js")
+    url = re.search(r'export const WORKLET_URL = "([^"]+)";', capture).group(1)
+    assert url == "/static/js/pcm-capture.js" and "addModule(WORKLET_URL)" in capture
+    assert 'new AudioWorkletNode(ctx, "pcm-capture"' in capture
+    assert 'registerProcessor("pcm-capture", PcmCapture);' in _read(JS / "pcm-capture.js")
+    res = client.get(url)
+    assert res.status_code == 200 and "javascript" in res.headers["content-type"]
+    # Worklet modules load under script-src: 'self' covers a same-origin module, no header change needed.
+    page = client.get("/static/live-ir.html")
+    csp = page.headers["content-security-policy"].split("; ")
+    assert "script-src 'self'" in csp and not any("unsafe" in d for d in csp)
+    assert "microphone=(self)" in page.headers["permissions-policy"]
+    for asset in ("/static/js/live-mic.js", "/static/js/mic-capture.js"):
+        assert client.get(asset).status_code == 200, asset
+    # Rehearsal and the console share the one capture path.
+    for name in ("rehearsal.js", "live-mic.js"):
+        code = _code(JS / name)
+        assert 'from "./mic-capture.js"' in code, name
+        assert "getUserMedia" not in code and "addModule" not in code and "AudioWorkletNode" not in code, name
+
+
+def test_audio_socket_close_codes_follow_section_7():
+    from app import ws_guard
+    from app.live.api import CLOSE_ENDED
+
+    code = _code(JS / "live-mic.js")
+    for name, value in (
+        ("CLOSE_ENDED", CLOSE_ENDED),
+        ("CLOSE_POLICY", ws_guard.CLOSE_POLICY),
+        ("CLOSE_TOO_BIG", ws_guard.CLOSE_TOO_BIG),
+    ):
+        assert f"const {name} = {value};" in code, name
+    close = _block(code, code.index('ws.addEventListener("close"'))
+    ended = close.index('if (e.code === CLOSE_ENDED) {\n        this.close("ended");\n        return;')
+    policy = close.index('if (e.code === CLOSE_POLICY) {\n        this.close("refused");\n        return;')
+    retry = close.index("const wait = this.backoff.next(openedAt);")
+    assert ended < retry and policy < retry, "1000 and 1008 stop before any retry"
+    assert 'e.code === CLOSE_TOO_BIG ? "too_big" : "reconnecting"' in close
+    assert 'import { Backoff, wsUrl } from "./live-common.js";' in code
+    backoff = _method(_code(JS / "live-common.js"), "next(openedAt) {")
+    assert "const wait = this.delay + Math.random() * this.delay;" in backoff, "[d, 2d)"
+
+
+def test_capture_stops_and_tracks_are_released_on_stop_and_session_end():
+    capture = _code(JS / "mic-capture.js")
+    release = _method(capture, "close() {")
+    assert "stream.getTracks().forEach((t) => t.stop());" in release and "ctx.close()" in release
+    link = _method(_code(JS / "live-mic.js"), 'close(reason = "off") {')
+    assert "mic.close();" in link and "ws.close(CLOSE_ENDED);" in link and "clearTimeout(this.timer);" in link
+    ir = _code(JS / "live-ir.js")
+    stop = _function(ir, "stopSession")
+    assert stop.index('state.mic.close("stopped")') < stop.index("liveFetch("), "capture stops before /stop"
+    sync = _function(ir, "syncMic")
+    assert 'if (s.status === "running") state.mic.connect();' in sync
+    assert re.search(
+        r'\(s\.status === "stopped" \|\| s\.status === "ended"\) && state\.mic\.on\) state\.mic\.close\(',
+        sync,
+    )
+    assert "syncMic();" in ir.split('case "session.state":', 1)[1].split("break;", 1)[0]
+    assert "state.mic.close();" in _function(ir, "join"), "switching sessions releases the microphone"
+    assert re.search(
+        r'addEventListener\("pagehide", \(\) => \{\s*if \(state\.mic\) state\.mic\.close\(\);', ir
+    )
+
+
+@pytest.mark.parametrize("name", ["live-mic.js", "mic-capture.js", "pcm-capture.js"])
+def test_audio_is_never_stored_or_logged_on_the_client(name):
+    code = _code(JS / name)
+    for sink in (
+        "console.",
+        "localStorage",
+        "sessionStorage",
+        "indexedDB",
+        "caches.",
+        "MediaRecorder",
+        "Blob",
+        "fetch(",
+        "sendBeacon",
+    ):
+        assert sink not in code, (name, sink)
+
+
+def test_microphone_state_is_announced_and_on_is_shown_in_words():
+    html = _read(STATIC / "live-ir.html")
+    assert re.search(
+        r'<p id="mic-on" class="mic-on" hidden><span[^>]*aria-hidden="true"></span>Microphone on</p>', html
+    )
+    assert '<p id="mic-state" role="status" aria-live="polite"></p>' in html
+    assert '<button type="button" id="mic-toggle" aria-pressed="false">Use microphone</button>' in html
+    ir = _code(JS / "live-ir.js")
+    render = _function(ir, "renderMic")
+    assert '$("mic-on").hidden = !on;' in render and 'setAttribute("aria-pressed", String(on))' in render
+    texts = re.search(r"const INPUT_TEXT = \{(.*?)\};", ir, flags=re.S).group(1)
+    schema = json.loads((CONTRACTS / "event.session.state.json").read_text(encoding="utf-8"))
+    assert set(re.findall(r"^\s*(\w+):", texts, flags=re.M)) == set(_enums_of(schema, "input")[0])
+    mic_text = re.search(r"const MIC_TEXT = \{(.*?)\n\};", ir, flags=re.S).group(1)
+    keys = set(re.findall(r"^  (\w+):", mic_text, flags=re.M))
+    # Every state the link reports has words: the microphone errors, the socket states and the stops.
+    capture_kinds = set(
+        re.findall(
+            r'"(\w+)"',
+            re.search(r"// kind: (.*?)\n  constructor", _read(JS / "mic-capture.js"), flags=re.S).group(1),
+        )
+    )
+    link_kinds = set(re.findall(r'onState\("(\w+)"|this\.close\("(\w+)"\)', _code(JS / "live-mic.js")))
+    link_kinds = {k for pair in link_kinds for k in pair if k} | {"too_big", "reconnecting", "off"}
+    assert capture_kinds | link_kinds | {"stopped"} <= keys, (capture_kinds | link_kinds) - keys
+
+
+def test_blocked_microphone_points_to_a_button_that_is_enabled():
+    # Lead #101 B1 / Rai F1: a block at Start leaves the session `created`, where Use microphone is disabled.
+    ir = _code(JS / "live-ir.js")
+    mic_text = re.search(r"const MIC_TEXT = \{(.*?)\n\};", ir, flags=re.S).group(1)
+    for kind in ("denied", "unavailable"):
+        text = re.search(rf'^  {kind}: "([^"]*)",', mic_text, flags=re.M).group(1)
+        assert "press Use microphone" not in text and text.endswith("then press {action}."), (kind, text)
+    render = _function(ir, "renderMic")
+    action = re.search(r"const action = s\.status === \"running\" \? \"Use microphone\" : \"Start\";", render)
+    assert action and '.replace("{action}", action)' in render
+    # The two buttons named are the ones enabled in those states.
+    assert 'toggle.disabled = !on && s.status !== "running";' in render
+    assert '$("start").disabled = s.status !== "created";' in _function(ir, "setStatus")
+    lab = " ".join(_read(ROOT / "HANDS_ON_LAB.md").split())
+    assert "allow it in the site settings and press **Start** again (the session stays *created*)" in lab
+    assert "site settings and press **Use microphone**." not in lab

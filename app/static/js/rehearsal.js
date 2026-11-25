@@ -1,5 +1,6 @@
 import { getJson } from "./api.js";
 import { renderScorecard } from "./scorecard.js";
+import { openMic } from "./mic-capture.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -8,6 +9,12 @@ const TARGET_RATE = 24000;
 const BACKOFF_START_MS = 1000;
 const BACKOFF_MAX_MS = 8000;
 const DEFAULT_GRACE_S = 60;
+const MIC_ERRORS = {
+  unsupported: "Microphone capture is not supported in this browser. Type your answers instead.",
+  denied: "Microphone access was blocked. Allow it in the browser, or type your answers.",
+  unavailable: "Microphone access was blocked. Allow it in the browser, or type your answers.",
+  failed: "Could not start microphone capture. Type your answers instead.",
+};
 const END_REASONS = {
   max_duration: "The 30-minute rehearsal limit was reached. Start a new rehearsal to continue.",
   completed: "The analyst has no more questions for these sections. Rehearsal complete.",
@@ -428,31 +435,10 @@ function endSession() {
 
 async function startMic() {
   if (state.mic) return;
-  if (!(navigator.mediaDevices && window.AudioContext && window.AudioWorkletNode)) {
-    $("mic-state").textContent = "Microphone capture is not supported in this browser. Type your answers instead.";
-    return;
-  }
-  let stream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
-    });
-  } catch {
-    $("mic-state").textContent = "Microphone access was blocked. Allow it in the browser, or type your answers.";
-    return;
-  }
-  try {
-    const ctx = new AudioContext();
-    await ctx.audioWorklet.addModule("/static/js/pcm-capture.js");
-    const source = ctx.createMediaStreamSource(stream);
-    const node = new AudioWorkletNode(ctx, "pcm-capture", { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1 });
-    node.port.onmessage = (e) => sendPcm(e.data);
-    source.connect(node);
-    if (ctx.state === "suspended") await ctx.resume();
-    state.mic = { ctx, stream, node, source };
-  } catch {
-    stream.getTracks().forEach((t) => t.stop());
-    $("mic-state").textContent = "Could not start microphone capture. Type your answers instead.";
+    state.mic = await openMic(sendPcm);
+  } catch (e) {
+    $("mic-state").textContent = MIC_ERRORS[e.kind] || MIC_ERRORS.failed;
     return;
   }
   $("mic-on").textContent = "Release microphone";
@@ -464,12 +450,7 @@ async function startMic() {
 function stopMic() {
   const m = state.mic;
   state.mic = null;
-  if (m) {
-    m.node.port.onmessage = null;
-    m.source.disconnect();
-    m.stream.getTracks().forEach((t) => t.stop());
-    m.ctx.close().catch(() => {});
-  }
+  if (m) m.close();
   $("mic-on").textContent = "Use microphone";
   $("mic-on").setAttribute("aria-pressed", "false");
   $("talk").disabled = true;
@@ -479,7 +460,7 @@ function stopMic() {
 
 function setCapture(on) {
   if (!state.mic) return;
-  state.mic.node.port.postMessage({ active: on });
+  state.mic.setActive(on);
 }
 
 // Push to talk: capture only while the button is held. Otherwise the button toggles mute.

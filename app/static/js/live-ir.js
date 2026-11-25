@@ -2,6 +2,7 @@
 // Podium's proposal for each question part and the text of the block a human picks; nothing is generated here.
 import { confidenceText, disclosure, el, guardSwapLabel, lowRetrievalLabel } from "./ui.js";
 import { LiveSocket, execLink, liveFetch, questionNumber, sessionFromHash, severityClass } from "./live-common.js";
+import { MicLink } from "./live-mic.js";
 
 const $ = (id) => document.getElementById(id);
 const CONTROL_ROLES = ["IR", "Admin"];
@@ -28,6 +29,9 @@ const ERRORS = {
 const state = {
   sessionId: null,
   socket: null,
+  mic: null, // MicLink of a microphone session
+  micState: "off",
+  micWait: 0,
   session: null, // latest session.state data
   lastExecDisplay: null, // latest exec.display data (the block on the iPad)
   questions: new Map(), // question_id -> {question_id, text, follow_up_of, status, parts: Map part -> {...}}
@@ -123,30 +127,119 @@ function setStatus() {
 async function createSession(e) {
   e.preventDefault();
   showError("");
-  const body = {
-    source: "script",
-    script_id: $("script").value,
-    speed: Number($("speed").value),
-    gate: $("gate").value,
-  };
+  const source = $("source").value;
+  const body = { source, gate: $("gate").value };
+  if (source === "script") {
+    body.script_id = $("script").value;
+    body.speed = Number($("speed").value);
+  }
   const res = await liveFetch("/api/live/sessions", { method: "POST", body });
   if (!res.ok) {
-    showError(res.status === 422 ? "That script is not available." : errorText(res));
+    showError(res.status === 422 ? "That source or script is not available." : errorText(res));
     return;
   }
   location.hash = `session=${res.data.session_id}`; // hashchange joins it
 }
 
+function onSourceChange() {
+  const mic = $("source").value === "microphone";
+  for (const node of document.querySelectorAll("#create-form .script-only")) node.hidden = mic;
+  $("source-hint").textContent = mic
+    ? "Microphone transcribes this computer's microphone once you press Start. Audio is not recorded; the transcript text is saved with the session. Join an existing session by opening its console link."
+    : "Script replays a simulated call. Join an existing session by opening its console link.";
+}
+
 async function startSession() {
   $("start").disabled = true;
+  // The microphone is asked for on this click: browsers start audio only from a user action.
+  if (isMicSession() && !(await state.mic.acquire())) {
+    setStatus();
+    return;
+  }
   const res = await liveFetch(`/api/live/sessions/${state.sessionId}/start`, { method: "POST" });
-  if (!res.ok) showError(errorText(res));
+  if (!res.ok) {
+    showError(errorText(res));
+    if (state.mic) state.mic.close();
+    setStatus();
+  }
 }
 
 async function stopSession() {
   if (!window.confirm("Stop this session? The Executive view will clear.")) return;
+  if (state.mic) state.mic.close("stopped");
   const res = await liveFetch(`/api/live/sessions/${state.sessionId}/stop`, { method: "POST" });
   if (!res.ok) showError(errorText(res));
+}
+
+// ----------------------------------------------------------------------------- microphone (S5b)
+
+const MIC_TEXT = {
+  off: "Microphone off.",
+  unsupported: "This browser cannot capture the microphone. Use a current Edge, Chrome or Safari.",
+  denied: "Microphone access was blocked. Allow the microphone for this site in the browser settings, then press {action}.",
+  unavailable: "No microphone could be opened. Check that one is connected and not in use, then press {action}.",
+  failed: "Could not start the microphone. Reload the page and try again.",
+  ready: "Microphone ready. Not connected: audio is sent once the session is running.",
+  connecting: "Not connected yet. Connecting the microphone…",
+  live: "Live: your microphone is being sent for transcription.",
+  reconnecting: "Not connected. Reconnecting the microphone in {s} s…",
+  too_big: "Podium refused an audio frame as too large. This is a bug, please report it. Reconnecting in {s} s…",
+  refused: "The microphone could not connect. Another console may already be sending audio for this session, or the session has ended. Microphone released.",
+  ended: "The session ended. Microphone released.",
+  stopped: "Session stopped. Microphone released.",
+};
+
+const INPUT_TEXT = {
+  unavailable: "Transcription input: unavailable (waiting for the microphone and transcription).",
+  reconnecting: "Transcription input: reconnecting. Audio is dropped until it is back.",
+  ok: "Transcription input: ok.",
+};
+
+function isMicSession() {
+  return Boolean(state.mic && state.session && state.session.source === "microphone");
+}
+
+function onMicState(kind, waitMs = 0) {
+  state.micState = kind;
+  state.micWait = waitMs;
+  renderMic();
+}
+
+function renderMic() {
+  const s = state.session;
+  const show = Boolean(s && s.source === "microphone");
+  $("mic").hidden = !show;
+  if (!show) return;
+  const on = Boolean(state.mic && state.mic.on);
+  $("mic-on").hidden = !on;
+  const text = MIC_TEXT[state.micState] || MIC_TEXT.off;
+  // Before the session runs the toggle is disabled and Start asks for the microphone again (Lead #101 B1).
+  const action = s.status === "running" ? "Use microphone" : "Start";
+  $("mic-state").textContent = text.replace("{s}", String(Math.ceil(state.micWait / 1000))).replace("{action}", action);
+  $("mic-input").textContent = INPUT_TEXT[s.input] || `Transcription input: ${s.input}.`;
+  const toggle = $("mic-toggle");
+  toggle.textContent = on ? "Turn microphone off" : "Use microphone";
+  toggle.setAttribute("aria-pressed", String(on));
+  // Off is always allowed; on only while the session runs (Start asks for it before that).
+  toggle.disabled = !on && s.status !== "running";
+}
+
+async function toggleMic() {
+  if (!state.mic) return;
+  if (state.mic.on) {
+    state.mic.close();
+    return;
+  }
+  if (await state.mic.acquire()) syncMic();
+}
+
+// Follows session.state: send while running, release the microphone once the session stops or ends.
+function syncMic() {
+  const s = state.session;
+  if (!state.mic || !s || s.source !== "microphone") return;
+  if (s.status === "running") state.mic.connect();
+  else if ((s.status === "stopped" || s.status === "ended") && state.mic.on) state.mic.close(s.status === "ended" ? "ended" : "stopped");
+  renderMic();
 }
 
 async function setTurn(role, followUp = false) {
@@ -602,6 +695,7 @@ function onFrame(frame) {
       if (data.status === "ended" || IPAD_EMPTY.includes((data.display || {}).status)) state.lastExecDisplay = null;
       setStatus();
       renderQuestions();
+      syncMic();
       break;
     case "transcript.partial":
       onTranscript(data, false);
@@ -665,6 +759,7 @@ function onSocketState(kind) {
     if (state.session) state.session.status = "ended";
     setStatus();
     renderQuestions();
+    syncMic();
   } else if (kind === "unavailable") showError("This session is not available, or you may not open its console.");
 }
 
@@ -673,6 +768,9 @@ function onSocketState(kind) {
 function join() {
   if (state.socket) state.socket.stop();
   state.socket = null;
+  if (state.mic) state.mic.close();
+  state.mic = null;
+  state.micState = "off";
   state.sessionId = sessionFromHash();
   state.session = null;
   state.lastExecDisplay = null;
@@ -701,6 +799,11 @@ function join() {
   renderReminders();
   renderViewers();
   renderLatency();
+  renderMic();
+  const micLink = new MicLink(state.sessionId, (kind, waitMs) => {
+    if (state.mic === micLink) onMicState(kind, waitMs);
+  });
+  state.mic = micLink;
   state.socket = new LiveSocket(`/ws/live/${state.sessionId}?role=ir`, { onFrame, onOpen, onState: onSocketState });
   state.socket.start();
 }
@@ -713,6 +816,13 @@ async function init() {
     return;
   }
   $("create-form").addEventListener("submit", createSession);
+  $("source").addEventListener("change", onSourceChange);
+  onSourceChange();
+  $("mic-toggle").addEventListener("click", toggleMic);
+  // Leaving the page releases the microphone at once.
+  window.addEventListener("pagehide", () => {
+    if (state.mic) state.mic.close();
+  });
   $("start").addEventListener("click", startSession);
   $("stop").addEventListener("click", stopSession);
   $("new-session").addEventListener("click", () => {

@@ -21,13 +21,18 @@
     <section id="create" class="panel" aria-labelledby="create-h" hidden>
       <h2 id="create-h">New session</h2>
       <form id="create-form" class="form-row">
-        <label for="script">Script</label>
-        <select id="script" name="script">
+        <label for="source">Source</label>
+        <select id="source" name="source">
+          <option value="script">Script (simulated call)</option>
+          <option value="microphone">Microphone</option>
+        </select>
+        <label for="script" class="script-only">Script</label>
+        <select id="script" name="script" class="script-only">
           <option value="SIM-A">SIM-A</option>
           <option value="SIM-B">SIM-B</option>
         </select>
-        <label for="speed">Speed</label>
-        <select id="speed" name="speed">
+        <label for="speed" class="script-only">Speed</label>
+        <select id="speed" name="speed" class="script-only">
           <option value="1">&times;1</option>
           <option value="2">&times;2</option>
         </select>
@@ -38,7 +43,7 @@
         </select>
         <button type="submit" class="primary">Create session</button>
       </form>
-      <p class="hint">Scripted sessions only. Join an existing session by opening its console link.</p>
+      <p id="source-hint" class="hint">Script replays a simulated call. Join an existing session by opening its console link.</p>
     </section>
 
     <section id="session" class="panel" aria-labelledby="session-h" hidden>
@@ -48,6 +53,18 @@
         <button type="button" id="start" class="primary">Start</button>
         <button type="button" id="stop">Stop</button>
         <button type="button" id="new-session">New session</button>
+      </div>
+      <div id="mic" class="mic" role="group" aria-labelledby="mic-h" hidden>
+        <h3 id="mic-h">Microphone</h3>
+        <p id="mic-on" class="mic-on" hidden><span class="mic-dot" aria-hidden="true"></span>Microphone on</p>
+        <p id="mic-state" role="status" aria-live="polite"></p>
+        <p id="mic-input" class="hint"></p>
+        <div class="form-row">
+          <button type="button" id="mic-toggle" aria-pressed="false">Use microphone</button>
+        </div>
+        <p class="hint">Audio is sent for transcription and is not recorded; the transcript text is saved with the session.</p>
+        <p class="hint">Let everyone on the call know it is being transcribed.</p>
+        <p class="hint">Microphone transcripts carry no speaker: press Analyst, Executive or Operator to say who is talking.</p>
       </div>
       <div class="form-row exec-link">
         <label for="exec-link">Executive view link</label>

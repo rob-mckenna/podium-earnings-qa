@@ -35,8 +35,29 @@ export async function liveFetch(path, { method = "GET", body } = {}) {
   return { ok: res.ok, status: res.status, detail, data };
 }
 
-// A live socket with the §7 client rules: reconnect after a drop, 1009 or 1013 with backoff in [d, 2d), d from
-// 1 s doubling to 30 s and reset once a socket stayed open 30 s; 1008 stops; 1000 means the session ended.
+// §7 client reconnect backoff: each wait is random in [d, 2d), d from 1 s doubling to 30 s, and d resets once a
+// socket stayed open 30 s, so the first retry never comes before the server's 1 s RECONNECT_MIN_S.
+export class Backoff {
+  constructor() {
+    this.delay = BACKOFF_START_MS;
+  }
+
+  // `openedAt`: when the socket that just closed opened (0 if it never did). Returns the wait in ms.
+  next(openedAt) {
+    if (openedAt && Date.now() - openedAt >= STABLE_MS) this.delay = BACKOFF_START_MS;
+    const wait = this.delay + Math.random() * this.delay;
+    this.delay = Math.min(this.delay * 2, BACKOFF_MAX_MS);
+    return wait;
+  }
+}
+
+export function wsUrl(path) {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${location.host}${path}`;
+}
+
+// A live socket with the §7 client rules: reconnect after a drop, 1009 or 1013 with the Backoff above; 1008
+// stops; 1000 means the session ended.
 // A seq gap (or a heartbeat ahead of the last event) closes and reconnects so the snapshot redraws the page.
 export class LiveSocket {
   constructor(path, { onFrame, onOpen, onState, onSnapshotEnd = () => {} }) {
@@ -45,7 +66,7 @@ export class LiveSocket {
     this.onOpen = onOpen;
     this.onState = onState;
     this.onSnapshotEnd = onSnapshotEnd;
-    this.delay = BACKOFF_START_MS;
+    this.backoff = new Backoff();
     this.ws = null;
     this.timer = null;
     this.stopped = false;
@@ -72,8 +93,7 @@ export class LiveSocket {
   }
 
   connect() {
-    const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${proto}//${location.host}${this.path}`);
+    const ws = new WebSocket(wsUrl(this.path));
     this.ws = ws;
     let openedAt = 0;
     let lastSeq = null;
@@ -125,9 +145,7 @@ export class LiveSocket {
         this.onState("unavailable");
         return;
       }
-      if (openedAt && Date.now() - openedAt >= STABLE_MS) this.delay = BACKOFF_START_MS;
-      const wait = this.delay + Math.random() * this.delay;
-      this.delay = Math.min(this.delay * 2, BACKOFF_MAX_MS);
+      const wait = this.backoff.next(openedAt);
       this.onState("reconnecting", wait);
       this.timer = setTimeout(() => {
         if (!this.stopped) this.connect();
