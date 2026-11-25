@@ -485,6 +485,8 @@ class RecordingSplitter:
             "what gets you to the top end versus the bottom end of the range?",
         ),
         ("Fair enough. Any early view on fiscal 2028?", "Any early view on fiscal 2028?"),
+        ("Okay, thanks. Understood. What is the MBR?", "What is the MBR?"),
+        ("Morgan, could you size the 340B exposure?", None),
     ],
 )
 def test_an_unambiguous_single_question_never_calls_the_model_splitter(adapters, settings, question, part):
@@ -509,6 +511,19 @@ def test_an_unambiguous_single_question_never_calls_the_model_splitter(adapters,
         "Can you also talk about Medicaid rates?",
         "On Medicaid - any comment on rates, and any comment on the merger rumors?",
         "Is the MBR improving and is trend still elevated?",
+        # #106 B1 / Security N1-N2: an earlier sentence that is not a bare acknowledgement is never dropped
+        "Talk about the Medicaid rate outlook. And how does that affect margins?",
+        "Please walk us through your 340B exposure. What is the impact on 2027?",
+        "Can you comment on the selling season. What are you assuming for utilization?",
+        "Give us some color on Stars. Then what does the MA margin target look like?",
+        "I wanted to ask about Medicaid. What are you seeing in acuity?",
+        "Talk about Medicaid. What's the margin?",
+        "On Europe. What's the margin?",
+        "What is the MBR. How is trend?",
+        "Thanks. On Europe. What's the margin?",
+        # #106 Lead N3: comma-joined questions
+        "Is MBR improving, is utilization slowing?",
+        "Did membership grow, did margins expand?",
     ],
 )
 def test_an_ambiguous_utterance_still_goes_to_the_model_splitter(adapters, settings, question):

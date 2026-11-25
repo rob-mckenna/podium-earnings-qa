@@ -73,7 +73,8 @@ _shared_lock = threading.Lock()
 
 def shared_openai_client(settings: Settings) -> Any:
     """One OpenAI client, so one warm connection pool, per endpoint for every chat and embedding adapter
-    (httpx clients are thread-safe)."""
+    (httpx clients are thread-safe). Keyed by endpoint only, so its default timeout is not per adapter: every
+    call passes its own per-attempt timeout through app.resilience."""
     with _shared_lock:
         client = _shared_clients.get(settings.azure_openai_endpoint)
         if client is None:

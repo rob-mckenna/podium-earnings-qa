@@ -786,6 +786,69 @@ def test_openai_adapters_share_one_client_whose_pool_keeps_idle_connections(monk
     assert pool._keepalive_expiry >= 30  # questions are usually more than httpx's default 5 s apart
 
 
+class _SlowSearchSession:
+    """A requests session whose search response takes `delay_s`: like a socket, it raises ReadTimeout when the
+    per-request read timeout fires first. Time is simulated (`waited_s`), nothing sleeps."""
+
+    def __init__(self, delay_s: float) -> None:
+        self.delay_s, self.timeouts, self.waited_s = delay_s, [], 0.0
+
+    def mount(self, *_a) -> None:
+        pass
+
+    def request(self, method, url, timeout=None, **_kw):
+        import requests
+
+        self.timeouts.append(timeout)
+        self.waited_s += min(self.delay_s, timeout[1])
+        raise requests.exceptions.ReadTimeout("read timed out")
+
+
+def test_a_slow_live_search_read_is_bounded_and_the_part_abstains(ingested, ingested_settings):
+    """#106 B2: the live search limit bounds the response read, not only the connect, through the real
+    azure-search-documents + azure-core pipeline; the live session then abstains that part."""
+    import dataclasses
+    import time
+
+    from azure.core.credentials import AccessToken
+    from azure.core.pipeline.transport import RequestsTransport
+    from azure.search.documents import SearchClient
+
+    from app.adapters.azure_common import sdk_client_kwargs
+    from app.retrieval.core import RetrievalCore
+    from tests.live_fakes import Speaker, new_session
+
+    class Cred:
+        def get_token(self, *_a, **_k):
+            return AccessToken("t", int(time.time()) + 3600)
+
+    http = _SlowSearchSession(delay_s=45.0)  # longer than the 30 s default read timeout
+    sdk = sdk_client_kwargs()
+    transport = RequestsTransport(
+        session=http,
+        session_owner=False,
+        connection_timeout=sdk["connection_timeout"],
+        read_timeout=sdk["read_timeout"],
+    )
+    client = SearchClient(
+        "https://s.search.windows.net", "podium", Cred(), transport=transport, retry_total=0
+    )
+    adapters, _ = ingested
+    assert "search" in adapters.retrievers
+    slow = AzureSearchRetriever(az_settings(search_endpoint="https://s.search.windows.net"), client)
+    core = RetrievalCore(
+        dataclasses.replace(adapters, retrievers={**adapters.retrievers, "search": slow}), ingested_settings
+    )
+    session, collector, clock, _ = new_session(retrieve=core.ask, settings=ingested_settings)
+    session.start()
+    Speaker(session, clock).ask("What gets you to the top end versus the bottom end of the range?")
+
+    assert http.timeouts == [(2.5, 2.5), (2.5, 2.5)]  # LIVE_BUDGET: 2.5 s per attempt, one retry
+    assert http.waited_s <= 5.0
+    (result,) = [f["data"]["result"] for f in collector.stream("ir") if f["type"] == "candidates.updated"]
+    assert result["abstained"] is True and result["match"] is None
+
+
 # ---------------------------------------------------------------- PostgreSQL attempt timeout, idempotent save
 
 
