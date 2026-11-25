@@ -102,7 +102,8 @@ class Settings(BaseSettings):
     # Guard 2: abstain when another family is within the margin (0 = off); min score 0 = off.
     min_retrieval_score: float = 0.0
     family_margin_search: float = 0.0
-    family_margin_pgvector: float = 0.02
+    # pgvector 0.005 (M6, Rob): below SIM-A Q1's 0.0095 family gap; still abstains when another family leads.
+    family_margin_pgvector: float = 0.005
     # #65 (D3): label an answer "low retrieval support" (IR/Admin only) when its block's retrieval score is
     # below this floor. No effect on confidence or abstain. search: 0.50 = semantic reranker score 2.0, the
     # documented "somewhat relevant" band (learn.microsoft.com/azure/search/semantic-search-overview). It is
