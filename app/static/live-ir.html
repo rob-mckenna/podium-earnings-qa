@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Podium &ndash; Live console</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/css/app.css">
+  <link rel="stylesheet" href="/static/css/disclosure.css">
+  <link rel="stylesheet" href="/static/css/live-ir.css">
+</head>
+<body class="live-ir">
+  <header class="ir-head">
+    <h1>Live console</h1>
+    <a class="btn" href="/static/ask.html">Ask</a>
+    <a class="btn" href="/">Home</a>
+  </header>
+  <main class="ir-main">
+    <p id="gate-msg" role="alert" hidden></p>
+
+    <section id="create" class="panel" aria-labelledby="create-h" hidden>
+      <h2 id="create-h">New session</h2>
+      <form id="create-form" class="form-row">
+        <label for="script">Script</label>
+        <select id="script" name="script">
+          <option value="SIM-A">SIM-A</option>
+          <option value="SIM-B">SIM-B</option>
+        </select>
+        <label for="speed">Speed</label>
+        <select id="speed" name="speed">
+          <option value="1">&times;1</option>
+          <option value="2">&times;2</option>
+        </select>
+        <label for="gate">Who confirms</label>
+        <select id="gate" name="gate">
+          <option value="ir">IR confirms (gate ir)</option>
+          <option value="exec">Executive confirms on the iPad (gate exec)</option>
+        </select>
+        <button type="submit" class="primary">Create session</button>
+      </form>
+      <p class="hint">Scripted sessions only. Join an existing session by opening its console link.</p>
+    </section>
+
+    <section id="session" class="panel" aria-labelledby="session-h" hidden>
+      <h2 id="session-h">Session</h2>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+      <div class="form-row">
+        <button type="button" id="start" class="primary">Start</button>
+        <button type="button" id="stop">Stop</button>
+        <button type="button" id="new-session">New session</button>
+      </div>
+      <div class="form-row exec-link">
+        <label for="exec-link">Executive view link</label>
+        <input id="exec-link" type="text" readonly>
+        <button type="button" id="copy-link">Copy</button>
+        <a id="open-exec" class="btn" target="_blank" rel="noopener">Preview</a>
+      </div>
+      <p id="copy-msg" class="hint" role="status" aria-live="polite"></p>
+    </section>
+
+    <p id="error" role="alert" hidden></p>
+
+    <div id="workspace" class="workspace" hidden>
+      <section class="panel transcript-panel" aria-labelledby="transcript-h">
+        <h2 id="transcript-h">Transcript</h2>
+        <div class="form-row speaker" role="group" aria-label="Who is speaking">
+          <button type="button" data-role="analyst">Analyst</button>
+          <button type="button" data-role="executive">Executive</button>
+          <button type="button" data-role="operator">Operator</button>
+          <button type="button" id="follow-up">Follow-up</button>
+        </div>
+        <p id="turn" class="hint" aria-live="polite"></p>
+        <ol id="transcript" class="transcript" aria-live="off"></ol>
+      </section>
+
+      <section class="panel questions-panel" aria-labelledby="questions-h">
+        <h2 id="questions-h">Questions</h2>
+        <p id="action-msg" class="hint" role="status" aria-live="polite"></p>
+        <div id="questions"><p class="hint">No questions yet.</p></div>
+      </section>
+
+      <aside class="side">
+        <section class="panel" aria-labelledby="reminders-h">
+          <h2 id="reminders-h">Reminders</h2>
+          <ul id="reminders" class="plain"></ul>
+        </section>
+        <section class="panel" aria-labelledby="viewers-h">
+          <h2 id="viewers-h">Viewers</h2>
+          <ul id="viewers" class="plain"></ul>
+        </section>
+        <section class="panel" aria-labelledby="tracker-h">
+          <h2 id="tracker-h">Discussion tracker</h2>
+          <ul id="tracker" class="plain"></ul>
+        </section>
+        <section class="panel" aria-labelledby="latency-h">
+          <details>
+            <summary id="latency-h">Latency</summary>
+            <table class="latency">
+              <thead><tr><th scope="col">Stage</th><th scope="col">Last ms</th><th scope="col">Question</th></tr></thead>
+              <tbody id="latency"></tbody>
+            </table>
+          </details>
+        </section>
+        <section class="panel" aria-labelledby="audit-h">
+          <h2 id="audit-h">Audit</h2>
+          <button type="button" id="load-audit">Load selection audit</button>
+          <p id="audit-warn" role="alert" hidden></p>
+          <div id="audit"></div>
+        </section>
+      </aside>
+    </div>
+  </main>
+
+  <dialog id="override" aria-labelledby="override-h">
+    <form id="override-form" method="dialog">
+      <h2 id="override-h">Override with an approved answer</h2>
+      <p id="override-target" class="hint"></p>
+      <label for="override-search">Search approved answers</label>
+      <input id="override-search" type="search" autocomplete="off">
+      <ul id="override-results" class="override-results"></ul>
+      <div id="override-preview" class="override-preview" aria-live="polite"></div>
+      <p id="override-msg" class="override-msg" role="alert" hidden></p>
+      <div class="form-row">
+        <button type="button" id="override-show" class="primary" disabled>Show this answer</button>
+        <button type="button" id="override-cancel">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/static/js/live-ir.js"></script>
+</body>
+</html>

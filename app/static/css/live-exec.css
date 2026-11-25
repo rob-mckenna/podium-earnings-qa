@@ -1,0 +1,47 @@
+/* Executive iPad view: landscape first, large type, 44px touch targets. */
+[hidden] { display: none !important; }
+body.live-exec { font-size: 22px; }
+.live-exec :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.live-exec button {
+  min-height: 44px; min-width: 44px; padding: 0 18px; font: inherit;
+  border: 2px solid var(--blue); border-radius: 6px; background: transparent; color: var(--text); cursor: pointer;
+}
+.live-exec button.primary, .live-exec button[aria-pressed="true"] { background: var(--blue); }
+.live-exec button:disabled { opacity: 0.5; cursor: default; }
+.connection {
+  position: sticky; top: 0; z-index: 2; margin: 0; padding: 10px 24px; text-align: center;
+  background: #1d3557; border-bottom: 2px solid var(--accent);
+}
+.connection.bad { border-bottom-color: #ff8c00; }
+.proposal {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin: 0; padding: 16px 24px;
+  background: #12345e; border-bottom: 2px solid var(--blue);
+}
+.proposal-text { margin: 0; font-weight: 600; }
+.proposal button { min-height: 56px; min-width: 160px; font-size: 1.1em; }
+.proposal-msg { margin: 0; flex-basis: 100%; font-size: 0.8em; }
+.proposal-msg:empty { display: none; }
+.exec-main {
+  max-width: none; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start;
+}
+.exec-answer h1 { font-size: 1.1em; margin-bottom: 12px; }
+.bullets { margin: 0; padding-left: 28px; }
+.bullets li { margin-bottom: 12px; }
+.waiting { opacity: 0.8; }
+.stale { opacity: 0.5; }
+.cards-wrap { margin-top: 24px; }
+.cards-wrap h2 { font-size: 0.9em; margin: 0 0 8px; color: var(--accent); }
+.cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.card { border: 2px solid var(--accent); border-radius: 8px; padding: 12px 16px; }
+.card.severity-warning { border-color: #ffd8a8; }
+.card h3 { margin: 0 0 4px; font-size: 1em; color: var(--accent); }
+.card.severity-warning h3 { color: #ffd8a8; }
+.card p { margin: 0 0 8px; }
+.pager { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; font-size: 0.8em; }
+.page-frame { position: relative; width: 100%; background: #fff; line-height: 0; }
+.page-frame img { width: 100%; height: auto; display: block; }
+.overlay { position: absolute; inset: 0; pointer-events: none; }
+.hl { position: absolute; border: 3px solid #ff8c00; background: rgba(255, 140, 0, 0.25); border-radius: 3px; }
+@media (max-width: 900px) and (orientation: portrait) {
+  .exec-main { grid-template-columns: 1fr; }
+}

@@ -1,4 +1,5 @@
 import { getJson } from "./api.js";
+import { confidenceText, el, guardSwapLabel, lowRetrievalLabel } from "./ui.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -9,13 +10,6 @@ const state = {
   contextBlockId: null,
   sections: [],
 };
-
-function el(tag, attrs = {}, text) {
-  const node = document.createElement(tag);
-  Object.assign(node, attrs);
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
 
 function showError(message) {
   $("error").textContent = message;
@@ -49,10 +43,6 @@ async function request(path, options) {
   if (res.status === 401 || res.status === 403) throw new Error("You are not allowed to ask questions. Sign in again.");
   if (res.status === 422) throw new Error(`The question could not be used${typeof detail === "string" && detail ? ": " + detail : "."}`);
   throw new Error(`Request failed (${res.status}). Try again.`);
-}
-
-function pct(value) {
-  return `${Math.round(value * 100)}%`;
 }
 
 function buttonRow(label, items, onPick) {
@@ -112,16 +102,6 @@ function renderPageView(section, block) {
   view.append(frame);
 }
 
-// #46: the confidence shown is the picker's score for its original pick; only the picked ID is ever shown.
-// The server sends the flag to IR and Admin only.
-function guardSwapBadge(pickedId) {
-  const picked = pickedId ? `the picked block ${pickedId}` : "the picked block";
-  return el("span", {
-    className: "badge guard",
-    title: `A retrieval guard replaced ${picked} with this approved answer; confidence is the picker's score for the original pick.`,
-  }, pickedId ? `Swapped by guard · picked ${pickedId}` : "Swapped by guard");
-}
-
 // All answer text below is the approved text exactly as returned by the API (textContent only).
 function renderAnswer(section, block, { confidence = null, score = null, isBest = true } = {}) {
   const box = section.answer;
@@ -133,8 +113,10 @@ function renderAnswer(section, block, { confidence = null, score = null, isBest 
     box.append(el("span", { className: "badge" }, `Deterministic · ${section.part.rule_id}`));
   }
   if (confidence !== null) {
-    box.append(el("span", { className: "badge" }, `Confidence ${pct(confidence)}`));
-    if (section.part.guard_swapped === true) box.append(guardSwapBadge(section.part.picked_block_id));
+    const swapped = section.part.guard_swapped;
+    box.append(el("span", { className: "badge" }, confidenceText(confidence, swapped, section.part.picked_block_id)));
+    if (section.part.guard_swapped === true) box.append(guardSwapLabel(section.part.picked_block_id));
+    if (section.part.low_retrieval_support === true) box.append(lowRetrievalLabel());
   } else if (score !== null) box.append(el("span", { className: "badge warn" }, `Alternative · score ${score.toFixed(2)}`));
   else box.append(el("span", { className: "badge warn" }, "Related block"));
   if (block.speaker) box.append(el("p", { className: "meta" }, block.speaker));

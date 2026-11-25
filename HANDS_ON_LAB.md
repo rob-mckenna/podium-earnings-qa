@@ -261,7 +261,10 @@ answer text must equal the approved bullets in `data/focus_questions.json`, and 
 Each answer shows the approved bullets verbatim, a **Confidence** badge (plus a **Swapped by guard** label when a
 retrieval guard answered a different block than the picker chose, followed by the picked block ID, for example
 "Swapped by guard · picked FQ-001-P1"; shown to IR and Admin only, and the confidence is the picker's score for
-that original pick), the page image with the block
+that original pick, so the badge then names it, for example "Confidence 87% · for FQ-001-P1"; tap or press Enter on
+the label to read that explanation, tap again to hide it). IR and Admin
+may see "Weak retrieval match · check before confirming" on an answer whose search score is low. It is a prompt to
+read the answer before confirming, not a verdict, and Executives never see it. Then the page image with the block
 highlighted (Executives always get the redacted image; IR gets a **Show internal** toggle), **If pressed**
 follow-ups, **See placemat**, and **Alternative candidates** (select one to switch the displayed block; **Back to
 best match** returns). A multi-part question shows one section per part; a later part that names no topic of its own (for
@@ -379,11 +382,26 @@ from the approved block, feedback cites pages.
 
 ## Module 7 — Live call assist (15 min)
 
-Setup: **IR console** (`live-ir.html`) on the laptop as ir-demo; **Executive view** (`live-exec.html`) on the
-iPad as exec-demo. IR creates a session: **Script → SIM-A**, gate **IR**, speed ×1; the iPad opens the session
-link. The console lists who is viewing. Reminder cards appear on the IR console; the iPad shows a card only after IR
-taps **Show to executive**.
-Optional: create a second session with gate **Executive**. When a proposal is ready the iPad keeps the previous
+Setup: **IR console** (`live-ir.html`, linked from Home for IR and Admin) on the laptop as ir-demo; **Executive
+view** (`live-exec.html`) on the iPad as exec-demo. IR creates a session: **Script → SIM-A**, speed ×1, **Who
+confirms → IR**, then **Create session**; **Copy** the Executive view link (or **Preview** it) and open it on the
+iPad, then press **Start**. The console URL (`live-ir.html#session=…`) lets a second IR or Admin join the same
+session. The console lists who is viewing. Reminder cards appear on the IR console; the iPad shows a card only after IR
+taps **Show to executive**. The **Analyst**, **Executive**, **Operator** and **Follow-up** buttons tell Podium who
+is speaking when the script or the audio gets it wrong. Each proposal is labelled **Podium proposal**; tap it to read
+that an AI model picked the block from the approved answers (or that an IR rule did, labelled **IR rule · RULE-xx**)
+and that the text is the approved collateral, word for word. It shows its **Confidence** (and the tap-to-show guard
+and weak-retrieval labels from Module 4; after a guard swap the badge names the block the confidence belongs to, for
+example "Confidence 87% · for FQ-001-P1"). An abstain reads "No approved answer — IR alerted" with the hint "Podium
+found no approved answer above the 70% threshold and did not guess. Use Override… to choose one, or answer without
+the iPad."; any near misses are listed as *Closest approved answers (not proposed)*. On a narrow screen (iPad
+landscape or smaller) the reminders sit under the transcript, and the transcript follows new lines only while you
+are at its end; it never scrolls the page. Errors from the **Override…** dialog appear inside the dialog. The iPad
+shows only the approved bullets, the redacted page with the block highlighted and, under a **Reminders from IR**
+heading, the cards IR chose to show; if its connection drops it shows "Connection lost. The answer below may be out
+of date. Reconnecting…", dims the answer, and redraws itself when it reconnects. A link to a session that has ended
+(or never existed) reads "This live session isn't available. It may have ended. Ask IR for a new link."
+Optional: create a second session with **Who confirms → Executive**. When a proposal is ready the iPad keeps the previous
 answer and shows only a small banner with the question number and part ("Question 2 · Part 1 · Podium proposal
 ready") and **Confirm**, never the analyst's words; the approved text appears only after the tap. Clearing or
 taking offline another part leaves the iPad as it is; only the part on display clears it. IR can still act on
@@ -397,15 +415,16 @@ latest one. Reload either page mid-call: it redraws the display, the open candid
 | Taylor Brooks' two-part medical cost question, then crosstalk | Two parts: **FQ-003** and **FQ-003-P1**; the "Sorry - go ahead" crosstalk is not treated as a question; reminder **Medical cost ratio** |
 | Riley Park: selling season + 340B contract pharmacy | **FQ-007** and **FQ-025-P1**; reminder card **340B** on the console; tap **Show to executive** and it appears on the iPad |
 | Jamie Rivera on a noisy line: Medicaid | **FQ-019-P1** and **FQ-019**; reminder **Medicaid** |
-| Casey Novak: stars, then MA margin target | **FQ-004**, then **FQ-005-P1**. **Override drill:** pick **FQ-005** instead and click **Override** — the iPad switches |
+| Casey Novak: stars, then MA margin target | **FQ-004**, then **FQ-005-P1**. **Override drill:** click **Override…**, pick **FQ-005** (or tap it under *Other approved answers*) and click **Show this answer** — the iPad switches |
 
 Run **SIM-B**: press-report question → **FQ-R01** (deterministic, rule fires mid-sentence); GLP-1 interruption →
 **FQ-009-P1** + reminder **GLP-1**; Europe → **Abstain**, click **Take offline** (the iPad clears quietly; it
 never shows "offline" text);
 regional client → **FQ-R04**.
 
-Open **Discussion tracker** (open vs answered questions) and **Audit**: every proposal vs IR selection with
-actor, role, action and latency. Optional: switch the source to **Microphone** and read an analyst line aloud;
+Open **Discussion tracker** (open vs answered questions) and **Audit** (**Load selection audit**): every proposal vs IR selection with
+actor, role, action and latency. The microphone source is not in the console yet (the live audio API is in place;
+the console control comes later); when it is: switch the source to **Microphone** and read an analyst line aloud;
 the transcript arrives after each pause (the app commits the audio itself; there is no server VAD). Press
 **Analyst** first: microphone transcripts carry no speaker, so IR's speaker buttons say who is talking. In mock
 mode each pause transcribes as the next SIM-A line, so any speech works. A microphone session shows the input as
