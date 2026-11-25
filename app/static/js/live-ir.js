@@ -145,7 +145,7 @@ function onSourceChange() {
   const mic = $("source").value === "microphone";
   for (const node of document.querySelectorAll("#create-form .script-only")) node.hidden = mic;
   $("source-hint").textContent = mic
-    ? "Microphone transcribes this computer's microphone once you press Start. Join an existing session by opening its console link."
+    ? "Microphone transcribes this computer's microphone once you press Start. Audio is not recorded; the transcript text is saved with the session. Join an existing session by opening its console link."
     : "Script replays a simulated call. Join an existing session by opening its console link.";
 }
 
@@ -176,8 +176,8 @@ async function stopSession() {
 const MIC_TEXT = {
   off: "Microphone off.",
   unsupported: "This browser cannot capture the microphone. Use a current Edge, Chrome or Safari.",
-  denied: "Microphone access was blocked. Allow the microphone for this site in the browser settings, then press Use microphone.",
-  unavailable: "No microphone could be opened. Check that one is connected and not in use, then press Use microphone.",
+  denied: "Microphone access was blocked. Allow the microphone for this site in the browser settings, then press {action}.",
+  unavailable: "No microphone could be opened. Check that one is connected and not in use, then press {action}.",
   failed: "Could not start the microphone. Reload the page and try again.",
   ready: "Microphone ready. Not connected: audio is sent once the session is running.",
   connecting: "Not connected yet. Connecting the microphone…",
@@ -213,7 +213,9 @@ function renderMic() {
   const on = Boolean(state.mic && state.mic.on);
   $("mic-on").hidden = !on;
   const text = MIC_TEXT[state.micState] || MIC_TEXT.off;
-  $("mic-state").textContent = text.replace("{s}", String(Math.ceil(state.micWait / 1000)));
+  // Before the session runs the toggle is disabled and Start asks for the microphone again (Lead #101 B1).
+  const action = s.status === "running" ? "Use microphone" : "Start";
+  $("mic-state").textContent = text.replace("{s}", String(Math.ceil(state.micWait / 1000))).replace("{action}", action);
   $("mic-input").textContent = INPUT_TEXT[s.input] || `Transcription input: ${s.input}.`;
   const toggle = $("mic-toggle");
   toggle.textContent = on ? "Turn microphone off" : "Use microphone";

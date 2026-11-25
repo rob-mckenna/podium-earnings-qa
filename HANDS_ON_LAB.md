@@ -426,12 +426,16 @@ Open **Discussion tracker** (open vs answered questions) and **Audit** (**Load s
 actor, role, action and latency.
 
 **Microphone source:** create a session with **Source → Microphone** (there is no script or speed choice; **Who
-confirms** still applies) and press **Start**; the browser asks for the microphone on that click. The session panel
+confirms** still applies). Before you press **Start**, tell everyone on the call that it is being transcribed (the
+console reminds you: "Let everyone on the call know it is being transcribed."). Audio is sent for transcription and is
+not recorded; the transcript text is saved with the session. Press **Start**; the browser asks for the microphone on
+that click. The session panel
 shows a red **Microphone on** badge while the microphone is held, the connection state ("Not connected yet…",
 "Live: your microphone is being sent for transcription.", or "Not connected. Reconnecting the microphone in N s…")
 and the transcription input (*unavailable*, *reconnecting* or *ok*). **Turn microphone off** releases it; **Use
 microphone** takes it again while the session runs (for example after a reload). If the browser blocks the
-microphone, the console says so: allow it in the site settings and press **Use microphone**. Only one console can
+microphone, the console says so: allow it in the site settings and press **Start** again (the session stays
+*created*), or **Use microphone** if the session is already running. Only one console can
 send audio per session; a second one reads "The microphone could not connect. Another console may already be
 sending audio…". **Stop**, or the end of the session, releases the microphone. Read an analyst line aloud;
 the transcript arrives after each pause (the app commits the audio itself; there is no server VAD). Press

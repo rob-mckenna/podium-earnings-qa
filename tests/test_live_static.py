@@ -417,7 +417,12 @@ LAB_STRINGS = {
         "Podium proposal ready",
     ],
     "live-exec.html": ["Reminders from IR"],
-    "live-ir.html": ["Microphone on", "Use microphone"],
+    "live-ir.html": [
+        "Microphone on",
+        "Use microphone",
+        "Audio is sent for transcription and is not recorded; the transcript text is saved with the session.",
+        "Let everyone on the call know it is being transcribed.",
+    ],
     "ui.js": ["Weak retrieval match · check before confirming", "Swapped by guard · picked"],
 }
 
@@ -626,3 +631,21 @@ def test_microphone_state_is_announced_and_on_is_shown_in_words():
     link_kinds = set(re.findall(r'onState\("(\w+)"|this\.close\("(\w+)"\)', _code(JS / "live-mic.js")))
     link_kinds = {k for pair in link_kinds for k in pair if k} | {"too_big", "reconnecting", "off"}
     assert capture_kinds | link_kinds | {"stopped"} <= keys, (capture_kinds | link_kinds) - keys
+
+
+def test_blocked_microphone_points_to_a_button_that_is_enabled():
+    # Lead #101 B1 / Rai F1: a block at Start leaves the session `created`, where Use microphone is disabled.
+    ir = _code(JS / "live-ir.js")
+    mic_text = re.search(r"const MIC_TEXT = \{(.*?)\n\};", ir, flags=re.S).group(1)
+    for kind in ("denied", "unavailable"):
+        text = re.search(rf'^  {kind}: "([^"]*)",', mic_text, flags=re.M).group(1)
+        assert "press Use microphone" not in text and text.endswith("then press {action}."), (kind, text)
+    render = _function(ir, "renderMic")
+    action = re.search(r"const action = s\.status === \"running\" \? \"Use microphone\" : \"Start\";", render)
+    assert action and '.replace("{action}", action)' in render
+    # The two buttons named are the ones enabled in those states.
+    assert 'toggle.disabled = !on && s.status !== "running";' in render
+    assert '$("start").disabled = s.status !== "created";' in _function(ir, "setStatus")
+    lab = " ".join(_read(ROOT / "HANDS_ON_LAB.md").split())
+    assert "allow it in the site settings and press **Start** again (the session stays *created*)" in lab
+    assert "site settings and press **Use microphone**." not in lab
