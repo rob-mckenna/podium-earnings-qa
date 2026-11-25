@@ -15,6 +15,7 @@ ROLES: tuple[str, ...] = ("Executive", "IR", "Admin")
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 MAX_RETENTION_DAYS = 36500
+PICK_REASONING_EFFORTS: tuple[str, ...] = ("", "low", "medium", "high")
 
 
 class Settings(BaseSettings):
@@ -93,6 +94,9 @@ class Settings(BaseSettings):
     retriever: Literal["search", "pgvector"] = "search"
     match_confidence_threshold: float = 0.70
     candidate_top_k: int = 5
+    # reasoning_effort sent on the candidate pick call only (M6 PR F, Rob); empty = not sent (deployment
+    # default). The splitter never sends it. App Service and .env.example set `low` (SQUAD_BOOTSTRAP.md 8).
+    pick_reasoning_effort: str = ""
     # Guard 1: an if-pressed child must beat its own parent by this retrieval score when no context block.
     # Per retriever, in each retriever's own score units. search = semantic reranker score / 4, so 0.25 is one
     # documented relevance band (learn.microsoft.com/azure/search/semantic-search-overview); pgvector scores
@@ -148,6 +152,15 @@ class Settings(BaseSettings):
                 f"ATTEMPT_RETENTION_DAYS must be a whole number of days from 1 to {MAX_RETENTION_DAYS}"
             )
         return int(value)  # type: ignore[arg-type]
+
+    @field_validator("pick_reasoning_effort", mode="before")
+    @classmethod
+    def _pick_reasoning_effort(cls, value: object) -> str:
+        """'none' and 'minimal' are refused: 'none' gave confident wrong picks in the M6 A/B."""
+        effort = value.strip().lower() if isinstance(value, str) else value
+        if effort not in PICK_REASONING_EFFORTS:
+            raise ValueError("PICK_REASONING_EFFORT must be low, medium, high or empty (not none or minimal)")
+        return effort  # type: ignore[return-value]
 
     @model_validator(mode="after")
     def _validate(self) -> Settings:

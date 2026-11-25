@@ -144,12 +144,21 @@ class _OpenAIBase:
             self._client = shared_openai_client(self._settings)
         return self._client
 
-    def _chat_json(self, name: str, system: str, user: str, schema: dict[str, Any]) -> str:
-        return call(f"openai.chat.{name}", self._chat_op(name, system, user, schema))
+    def _chat_json(
+        self, name: str, system: str, user: str, schema: dict[str, Any], *, reasoning_effort: str = ""
+    ) -> str:
+        return call(
+            f"openai.chat.{name}",
+            self._chat_op(name, system, user, schema, reasoning_effort=reasoning_effort),
+        )
 
-    def _chat_op(self, name: str, system: str, user: str, schema: dict[str, Any]) -> Callable[[float], str]:
-        """One chat attempt; callers wrap it in `call` so every model call shares one retry budget."""
+    def _chat_op(
+        self, name: str, system: str, user: str, schema: dict[str, Any], *, reasoning_effort: str = ""
+    ) -> Callable[[float], str]:
+        """One chat attempt; callers wrap it in `call` so every model call shares one retry budget.
+        An empty `reasoning_effort` is not sent, so the deployment default applies."""
         client = self._get_client()
+        extra: dict[str, Any] = {"reasoning_effort": reasoning_effort} if reasoning_effort else {}
 
         def op(timeout_s: float) -> str:
             resp = client.chat.completions.create(
@@ -158,6 +167,7 @@ class _OpenAIBase:
                 response_format=_response_format(name, schema),
                 max_completion_tokens=MAX_COMPLETION_TOKENS,
                 timeout=timeout_s,
+                **extra,
             )
             choice = resp.choices[0]
             _record_usage(resp, getattr(choice, "finish_reason", None))
@@ -221,7 +231,11 @@ class AzurePicker(_OpenAIBase):
             return abstain("no candidates")
         try:
             raw = self._chat_json(
-                "pick", PICK_SYSTEM, pick_prompt(question, candidates, context), PICK_JSON_SCHEMA
+                "pick",
+                PICK_SYSTEM,
+                pick_prompt(question, candidates, context),
+                PICK_JSON_SCHEMA,
+                reasoning_effort=self._settings.pick_reasoning_effort,
             )
         except Exception:  # noqa: BLE001 - a failed model call must degrade to an abstain, never a guess
             return abstain("picker call failed")
