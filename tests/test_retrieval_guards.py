@@ -183,6 +183,17 @@ def test_a_parent_answered_by_a_later_part_does_not_count(adapters):
     assert [p.match["block_id"] for p in parts] == ["FQ-003", "FQ-003"]
 
 
+def test_a_sibling_child_answered_earlier_does_not_count_as_the_parent(adapters):
+    """Lead N1 on #103: only the exact parent counts; an earlier FQ-003-P2 leaves FQ-003-P1 to swap."""
+    table = {
+        S11_PART_1: ([("FQ-003-P2", 0.90), ("FQ-010", 0.40)], "FQ-003-P2", 0.95),
+        S11_PART_2: (S11_P2_SEARCH, "FQ-003-P1", 0.99),
+    }
+    parts = ask_parts(adapters, table)
+    assert [p.match["block_id"] for p in parts] == ["FQ-003-P2", "FQ-003"]
+    assert parts[1].guard_swapped
+
+
 def test_guard_2_is_off_by_default(adapters):
     part = ask(adapters, [("FQ-001", 0.10), ("FQ-002", 0.09)], "FQ-001")
     assert not part.abstained

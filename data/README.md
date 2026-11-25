@@ -46,7 +46,7 @@ appear in the index, embeddings, prompts, Executive API responses or Executive p
 | Grading — approximation | PA-016 ("a little over 26 million") | `partial`, not `incorrect` |
 | Live — multi-part split | SIM-A Taylor Brooks | FQ-003 + FQ-003-P1 |
 | Live — follow-up → if pressed | SIM-A Avery Chen | FQ-001-P1, then nested FQ-001-P2 |
-| Live — crosstalk / noise | SIM-A "Sorry - go ahead", Jamie Rivera `[line noise]` | Not a question / still matched |
+| Live — crosstalk / noise | SIM-A "Sorry - go ahead", Jamie Rivera `[line noise]` | Not a question / FQ-019-P1, then FQ-019 or abstain (never another block) |
 | Live — reminder card | 340B, Medicaid, GLP-1 segments | REM-02, REM-01, REM-03 shown to IR and executive |
 | Live — redirect + abstain | SIM-B | FQ-R01, FQ-R05, FQ-R02, FQ-R04 deterministic; Europe → abstain → "Take offline" |
 

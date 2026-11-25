@@ -65,7 +65,7 @@ BEHAVIOURS = {
     "multi_part_split": "Multi-part split: SIM-A Taylor Brooks -> FQ-003 + FQ-003-P1",
     "follow_up_if_pressed": "Follow-up -> if pressed: SIM-A Avery Chen -> FQ-001-P1, then nested FQ-001-P2",
     "crosstalk_not_a_question": 'Crosstalk: SIM-A "Sorry - go ahead" is not a question',
-    "noise_still_matched": "Noise: SIM-A Jamie Rivera [line noise] is still matched (part 2 may abstain)",
+    "noise_still_matched": "Noise: SIM-A Jamie Rivera [line noise]: FQ-019-P1, then FQ-019 or abstain",
     "reminder_cards": "Reminder cards: 340B, Medicaid, GLP-1 -> REM-02, REM-01, REM-03 to IR and Executive",
     "redirects_deterministic": "Redirects: SIM-B FQ-R01, FQ-R05, FQ-R02, FQ-R04 deterministic",
     "abstain_take_offline": 'Abstain: SIM-B Europe -> abstain -> "Take offline"',
