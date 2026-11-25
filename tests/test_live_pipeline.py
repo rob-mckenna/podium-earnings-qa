@@ -130,7 +130,7 @@ def test_sim_a_detects_exactly_the_analyst_questions(sim_a):
     # Taylor Brooks' two-part question reaches retrieval as one question and comes back as two parts.
     q4 = next(q for q in questions if q["segment_ids"] == ["S-11"])
     assert [p["part"] for p in q4["parts"]] == [0, 1]
-    # Jamie Rivera's noisy line is still matched.
+    # Jamie Rivera's noisy line is still detected as a question.
     assert any(q["segment_ids"] == ["S-19"] for q in questions)
     assert session.status == "stopped"
 
@@ -610,21 +610,53 @@ def test_a_retrieval_failure_after_the_first_part_abstains_only_the_rest(caplog)
     assert "TimeoutError" in caplog.text and "secret" not in caplog.text
 
 
-def test_an_ir_action_on_a_pending_part_stands_when_its_candidates_arrive(live_adapters):
+@pytest.mark.parametrize(
+    ("action", "block_id", "status"),
+    [("override", "FQ-002", "displayed"), ("clear", None, "cleared"), ("offline", None, "offline")],
+)
+def test_an_ir_action_on_a_pending_part_stands_when_its_candidates_arrive(
+    live_adapters, action, block_id, status
+):
+    """Lead N2 / Security N1 on #104: IR's action stands; the tracker keeps the audit row's proposal."""
     adapters, settings = live_adapters
     retrieve, session, collector, clock, speaker = _two_part_session(store=adapters.store, settings=settings)
 
-    def override(i):
+    def act(i):
         if i == 1:
-            session.select("IR", IR_OID, "IR Demo", "Q-1", 1, "FQ-002", "override")
+            session.select("IR", IR_OID, "IR Demo", "Q-1", 1, block_id, action)
 
-    retrieve.before_part = override
+    retrieve.before_part = act
     speaker.say("What gets you to the top end, and how much lands in the first half?")
     assert speaker.pause() == ["Q-1"]
     state = session.question("Q-1")["parts"][1]
-    assert state["status"] == "displayed" and state["selected_block_id"] == "FQ-002"
-    assert state["proposed_block_id"] == "FQ-001-P2"
-    assert [c["part"] for c in _candidates(collector, part=1)] == [1]
+    assert state["status"] == status and state["selected_block_id"] == block_id
+    (audit,) = [r for r in adapters.store.list_selection_audit(session.id) if r["question_id"] == "Q-1"]
+    assert (audit["proposed_block_id"], audit["proposed_confidence"]) == (None, None)
+    assert (state["proposed_block_id"], state["proposed_confidence"]) == (None, None)
+    trackers = [f for f in collector.stream("ir") if f["type"] == "tracker.updated"]
+    tracker = trackers[-1]["data"]["questions"][0]
+    assert tracker["parts"][1]["proposed_block_id"] is None and tracker["parts"][1]["status"] == status
+    (late,) = _candidates(collector, part=1)
+    assert late["result"]["match"]["block_id"] == "FQ-001-P2"
+
+
+def test_a_part_whose_publish_fails_after_its_candidates_were_sent_is_not_resent(monkeypatch):
+    """Lead N1 / Security N2 on #104: one candidates.updated per part, even if publishing fails midway."""
+    retrieve, session, collector, clock, speaker = _two_part_session()
+    original = session._emit_state_if_changed
+    calls = {"n": 0}
+
+    def flaky():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("fan-out failed")
+        return original()
+
+    monkeypatch.setattr(session, "_emit_state_if_changed", flaky)
+    speaker.say("What gets you to the top end, and how much lands in the first half?")
+    assert speaker.pause() == ["Q-1"]
+    assert [c["part"] for c in _candidates(collector)] == [0, 1]
+    assert _candidates(collector, part=0)[0]["result"]["match"]["block_id"] == "FQ-001-P1"
 
 
 def test_no_transcript_or_question_text_is_logged(live_adapters, caplog):

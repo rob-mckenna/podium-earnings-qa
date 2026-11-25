@@ -394,7 +394,9 @@ and that the text is the approved collateral, word for word. It shows its **Conf
 and weak-retrieval labels from Module 4; after a guard swap the badge names the block the confidence belongs to, for
 example "Confidence 87% · for FQ-001-P1"). An abstain reads "No approved answer — IR alerted" with the hint "Podium
 found no approved answer above the 70% threshold and did not guess. Use Override… to choose one, or answer without
-the iPad."; any near misses are listed as *Closest approved answers (not proposed)*. On a narrow screen (iPad
+the iPad."; any near misses are listed as *Closest approved answers (not proposed)*. Each part of a multi-part
+question appears as soon as its own lookup finishes (a later part reads "Searching approved answers…" until then);
+if a lookup fails partway, the parts already shown stand and the rest abstain. On a narrow screen (iPad
 landscape or smaller) the reminders sit under the transcript, and the transcript follows new lines only while you
 are at its end; it never scrolls the page. Errors from the **Override…** dialog appear inside the dialog. The iPad
 shows only the approved bullets, the redacted page with the block highlighted and, under a **Reminders from IR**
@@ -414,7 +416,7 @@ latest one. Reload either page mid-call: it redraws the display, the open candid
 | "What gets you to the top end versus the bottom end?" then "how much of that lands in the first half?" | Follow-up → **FQ-001-P1**; nested follow-up → **FQ-001-P2** |
 | Taylor Brooks' two-part medical cost question, then crosstalk | Two parts: **FQ-003** and **FQ-003-P1**; the "Sorry - go ahead" crosstalk is not treated as a question; reminder **Medical cost ratio** |
 | Riley Park: selling season + 340B contract pharmacy | **FQ-007** and **FQ-025-P1**; reminder card **340B** on the console; tap **Show to executive** and it appears on the iPad |
-| Jamie Rivera on a noisy line: Medicaid | **FQ-019-P1** and **FQ-019**; reminder **Medicaid** |
+| Jamie Rivera on a noisy line: Medicaid | **FQ-019-P1**, then **FQ-019** or **Abstain** (the noisy second part may fall below 70%; Podium never guesses); reminder **Medicaid** |
 | Casey Novak: stars, then MA margin target | **FQ-004**, then **FQ-005-P1**. **Override drill:** click **Override…**, pick **FQ-005** (or tap it under *Other approved answers*) and click **Show this answer** — the iPad switches |
 
 Run **SIM-B**: press-report question → **FQ-R01** (deterministic, rule fires mid-sentence); GLP-1 interruption →
