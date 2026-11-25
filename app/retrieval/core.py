@@ -171,10 +171,14 @@ class RetrievalCore:
         split_ms = (time.perf_counter() - t) * 1000
         parts = self._rule_on_full_question(text, parts)
         queries = self._with_topic_context(text, parts)
-        results = [
-            self._answer(part, query, question, i, context_block_id, name, split_ms, mode, session_id)
-            for i, (part, query) in enumerate(zip(parts, queries, strict=True))
-        ]
+        results: list[PartResult] = []
+        for i, (part, query) in enumerate(zip(parts, queries, strict=True)):
+            answered = frozenset(r.match["block_id"] for r in results if r.match and not r.abstained)
+            results.append(
+                self._answer(
+                    part, query, question, i, context_block_id, name, split_ms, mode, session_id, answered
+                )
+            )
         return AskResult(question=question, retriever=name, parts=results)
 
     def _with_topic_context(self, text: str, parts: list[SubQuestion]) -> list[PartQuery]:
@@ -243,6 +247,7 @@ class RetrievalCore:
         split_ms: float,
         mode: str,
         session_id: str | None,
+        answered: frozenset[str] = frozenset(),
     ) -> PartResult:
         clock = _Clock()
         result = PartResult(text=part.text)
@@ -269,7 +274,9 @@ class RetrievalCore:
                     pick = self._pick(part.text, candidates, query.context)
                 rationale, confidence = pick.rationale, _safe_confidence(pick.confidence)
                 picked_id, picker_confidence = pick.block_id, confidence
-                final_id = self._guarded(picked_id, candidates, blocks, context_id, part.text, retriever_name)
+                final_id = self._guarded(
+                    picked_id, candidates, blocks, context_id, part.text, retriever_name, answered
+                )
                 if final_id is not None and confidence >= self._s.match_confidence_threshold:
                     with clock.stage("pg_ms"):
                         children = self._children(final_id)
@@ -310,7 +317,10 @@ class RetrievalCore:
         context_id: str | None,
         text: str,
         retriever_name: str,
+        answered: frozenset[str] = frozenset(),
     ) -> str | None:
+        """Guard 1 leaves a child alone when the question is asked in its parent's context: a follow-up of the
+        parent (`context_id`) or a parent answered by an earlier part of the same question (`answered`)."""
         if picked_id is None:
             return None
         scores = {c.block_id: c.score for c in candidates}
@@ -321,6 +331,7 @@ class RetrievalCore:
         if (
             block.get("kind") == "if_pressed"
             and not context_id
+            and parent_id not in answered
             and parent_id in scores
             and scores[picked_id] - scores[parent_id] < child_margin
         ):

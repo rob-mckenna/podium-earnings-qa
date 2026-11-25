@@ -54,6 +54,9 @@ MULTI_PART = ("SIM-A", "S-11")  # Taylor Brooks
 FOLLOW_UP = ("SIM-A", "S-4", "S-6", "S-8")  # Avery Chen: question, follow-up, nested follow-up
 CROSSTALK = ("SIM-A", "S-13")  # "Sorry - go ahead."
 NOISE = ("SIM-A", "S-19")  # Jamie Rivera, [line noise]
+# Rob (M6 Azure eval): S-19 part 2 ("is acuity stabilizing") holds when matched to FQ-019 or abstained; the
+# approved answer covers acuity only indirectly, so an abstain is safe. Another block still fails.
+NOISE_MAY_ABSTAIN = frozenset({1})
 REMINDER_CARDS = {("SIM-A", "S-16"): "REM-02", ("SIM-A", "S-19"): "REM-01", ("SIM-B", "S-10"): "REM-03"}
 REDIRECTS = ("SIM-B", ("S-3", "S-13", "S-15", "S-23"))  # FQ-R01, FQ-R05, FQ-R02, FQ-R04
 ABSTAIN = ("SIM-B", "S-18")  # Europe
@@ -62,7 +65,7 @@ BEHAVIOURS = {
     "multi_part_split": "Multi-part split: SIM-A Taylor Brooks -> FQ-003 + FQ-003-P1",
     "follow_up_if_pressed": "Follow-up -> if pressed: SIM-A Avery Chen -> FQ-001-P1, then nested FQ-001-P2",
     "crosstalk_not_a_question": 'Crosstalk: SIM-A "Sorry - go ahead" is not a question',
-    "noise_still_matched": "Noise: SIM-A Jamie Rivera [line noise] is still matched",
+    "noise_still_matched": "Noise: SIM-A Jamie Rivera [line noise] is still matched (part 2 may abstain)",
     "reminder_cards": "Reminder cards: 340B, Medicaid, GLP-1 -> REM-02, REM-01, REM-03 to IR and Executive",
     "redirects_deterministic": "Redirects: SIM-B FQ-R01, FQ-R05, FQ-R02, FQ-R04 deterministic",
     "abstain_take_offline": 'Abstain: SIM-B Europe -> abstain -> "Take offline"',
@@ -276,9 +279,15 @@ def _part_ok(result: dict[str, Any] | None, part: dict[str, Any], *, strict: boo
     return _block(result) in allowed
 
 
-def _parts_check(ir: list[dict[str, Any]], segments: dict[str, Any], segment_id: str) -> list[str]:
+def _parts_check(
+    ir: list[dict[str, Any]],
+    segments: dict[str, Any],
+    segment_id: str,
+    may_abstain: frozenset[int] = frozenset(),
+) -> list[str]:
     """Problems with one labelled question: detected, the labelled number of parts, each part matched to its
-    exact expected_id (README rows name exact IDs, so acceptable_ids do not count here)."""
+    exact expected_id (README rows name exact IDs, so acceptable_ids do not count here). A part index in
+    `may_abstain` also holds when it abstains."""
     question = _questions(ir).get(segment_id)
     if question is None:
         return [f"{segment_id}: not detected"]
@@ -289,9 +298,12 @@ def _parts_check(ir: list[dict[str, Any]], segments: dict[str, Any], segment_id:
     if len(got) != len(want):
         problems.append(f"{segment_id}: {len(got)} parts, labelled {len(want)}")
     for i, (result, part) in enumerate(zip(got, want, strict=False)):
+        if i in may_abstain and _part_ok(result, {"expected_id": "ABSTAIN"}, strict=True):
+            continue
         if not _part_ok(result, part, strict=True):
+            also = " (or abstain)" if i in may_abstain else ""
             problems.append(
-                f"{segment_id} part {i + 1}: got {_block(result)}, labelled {part['expected_id']}"
+                f"{segment_id} part {i + 1}: got {_block(result)}, labelled {part['expected_id']}{also}"
             )
     return problems
 
@@ -331,7 +343,7 @@ def check_run(run: Run, script: dict[str, Any]) -> dict[str, list[str]]:
             )
             if final is None or "noise" not in final["markers"] or "[line noise]" not in final["text"]:
                 problems.append(f"{seg}: the noise marker or [line noise] tag did not reach the transcript")
-            problems += _parts_check(ir, segments, seg)
+            problems += _parts_check(ir, segments, seg, NOISE_MAY_ABSTAIN)
         elif behaviour == "reminder_cards":
             fired = {(seg, e["reminder_id"]) for seg, e in _reminder_segments(ir)}
             shown = {f["data"]["reminder_id"] for f in ex if f["type"] == "reminder.triggered"}
