@@ -57,6 +57,10 @@ class LiveError(Exception):
         self.detail = detail
 
 
+class _Ended(Exception):
+    """Raised into retrieval when the session ended mid-question: no later part is retrieved or published."""
+
+
 @dataclass(frozen=True)
 class SessionConfig:
     source: str = "script"  # "script" | "microphone"
@@ -352,7 +356,8 @@ class LiveSession:
 
     def answer_due(self) -> list[str]:
         """Close the pending analyst speech once the silence window has passed; returns the question IDs
-        published (none when the speech had no interrogative cue)."""
+        published (none when the speech had no interrogative cue). The question is published as soon as the
+        split is known, and each part as soon as its candidates are ready (M6 Azure eval, D2)."""
         with self._lock:
             if (
                 self.status != "running"
@@ -379,58 +384,103 @@ class LiveSession:
                 "parts": [],
                 "detected_mono": closed_at,
             }
-            # Reserve the ID so a concurrent close cannot reuse it; it is published only after retrieval.
+            # Reserve the ID so a concurrent close cannot reuse it; it is published once the split is known.
             self._questions.append(question)
             self._by_id[question_id] = question
             self._floor_last = question
             self._force_follow_up = False
         started = time.perf_counter()
-        result_parts, retriever = self._ask(text, context)
-        elapsed_s = time.perf_counter() - started
-        with self._lock:
-            if self.status == "ended":
-                # The session ended while retrieval ran: nothing more is published (#85, S3).
-                return []
-            question["parts"] = [
-                {
-                    "part": i,
-                    "text": p.text,
-                    "status": "pending",
-                    "result": None,
-                    "proposed_block_id": None,
-                    "proposed_confidence": None,
-                    "selected_block_id": None,
-                    "candidates_mono": None,
-                    "retriever": retriever,
-                }
-                for i, p in enumerate(result_parts)
-            ]
-            self._emit(
-                "question.detected",
-                {
-                    "question_id": question_id,
-                    "text": text,
-                    "parts": [{"part": p["part"], "text": p["text"]} for p in question["parts"]],
-                    "follow_up_of": follow_up_of,
-                    "context_block_id": context,
-                    "speaker_id": question["speaker_id"],
-                    "segment_ids": question["segment_ids"],
-                },
-            )
-            self._emit_latency("question_end_ms", (closed_at - pending["last_final"]) * 1000, question_id)
-            self._emit_tracker()
-            for i, part in enumerate(result_parts):
-                self._publish_part(question, i, part, retriever, closed_at, elapsed_s)
-            return [question_id]
+        retriever = self.cfg.retriever
+        published: set[int] = set()
 
-    def _ask(self, text: str, context: str | None) -> tuple[list[PartResult], str]:
+        def on_split(texts: list[str]) -> None:
+            with self._lock:
+                if self.status == "ended":
+                    raise _Ended
+                self._detect(question, list(texts) or [text], retriever, closed_at, pending["last_final"])
+
+        def on_part(index: int, part: PartResult) -> None:
+            with self._lock:
+                if self.status == "ended":
+                    raise _Ended
+                if index < len(question["parts"]):
+                    elapsed_s = time.perf_counter() - started
+                    self._publish_part(question, index, part, retriever, closed_at, elapsed_s)
+                    published.add(index)
+
+        failed = False
         try:
-            result = self._retrieve(text, context, self.cfg.retriever, mode="live", session_id=self.id)
-            parts = list(result.parts) or [PartResult(text=text)]
-            return parts, result.retriever
+            result = self._retrieve(
+                text,
+                context,
+                self.cfg.retriever,
+                mode="live",
+                session_id=self.id,
+                on_split=on_split,
+                on_part=on_part,
+            )
+            result_parts, retriever = list(result.parts) or [PartResult(text=text)], result.retriever
+        except _Ended:
+            result_parts = []
         except Exception as exc:  # noqa: BLE001 - a failed lookup abstains; the call goes on.
             log.warning("live retrieval failed: error=%s", type(exc).__name__)
-            return [PartResult(text=text)], self.cfg.retriever
+            result_parts, failed = [], True
+        elapsed_s = time.perf_counter() - started
+        with self._lock:
+            detected = bool(question["parts"])
+            if self.status == "ended":
+                # The session ended while retrieval ran: nothing more is published (#85, S3).
+                return [question_id] if detected else []
+            if failed:
+                # Parts already published stand; the rest abstain (Rob, M6 eval plan: abstain only).
+                texts = [p["text"] for p in question["parts"]]
+                result_parts = [PartResult(text=t) for t in texts] or [PartResult(text=text)]
+            if not detected:
+                texts = [p.text for p in result_parts]
+                self._detect(question, texts, retriever, closed_at, pending["last_final"])
+            for i, part in enumerate(result_parts[: len(question["parts"])]):
+                if i not in published:
+                    self._publish_part(question, i, part, retriever, closed_at, elapsed_s)
+            return [question_id]
+
+    def _detect(
+        self,
+        question: dict[str, Any],
+        texts: list[str],
+        retriever: str,
+        closed_at: float,
+        last_final: float,
+    ) -> None:
+        """Publish the question with its parts pending, once the split is known and before any retrieval."""
+        question["parts"] = [
+            {
+                "part": i,
+                "text": part_text,
+                "status": "pending",
+                "result": None,
+                "proposed_block_id": None,
+                "proposed_confidence": None,
+                "selected_block_id": None,
+                "candidates_mono": None,
+                "retriever": retriever,
+            }
+            for i, part_text in enumerate(texts)
+        ]
+        question_id = question["question_id"]
+        self._emit(
+            "question.detected",
+            {
+                "question_id": question_id,
+                "text": question["text"],
+                "parts": [{"part": p["part"], "text": p["text"]} for p in question["parts"]],
+                "follow_up_of": question["follow_up_of"],
+                "context_block_id": question["context_block_id"],
+                "speaker_id": question["speaker_id"],
+                "segment_ids": question["segment_ids"],
+            },
+        )
+        self._emit_latency("question_end_ms", (closed_at - last_final) * 1000, question_id)
+        self._emit_tracker()
 
     def _publish_part(
         self,
@@ -446,7 +496,9 @@ class LiveSession:
         result["low_retrieval_support"] = bool(getattr(part, "low_retrieval_support", False))
         match = result.get("match") if not result.get("abstained") else None
         state["result"] = result
-        state["status"] = "proposed" if match else "abstained"
+        if state["status"] == "pending":
+            # IR may already have acted on the pending part (override, clear, offline); that stands.
+            state["status"] = "proposed" if match else "abstained"
         state["proposed_block_id"] = match["block_id"] if match else None
         state["proposed_confidence"] = match.get("confidence") if match else None
         state["candidates_mono"] = self._clock.monotonic()

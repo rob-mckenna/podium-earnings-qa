@@ -12,7 +12,7 @@ import logging
 import math
 import time
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -161,7 +161,12 @@ class RetrievalCore:
         *,
         mode: str = "ask",
         session_id: str | None = None,
+        on_split: Callable[[list[str]], None] | None = None,
+        on_part: Callable[[int, PartResult], None] | None = None,
     ) -> AskResult:
+        """Live mode streams the result: `on_split` gets the part texts once, before any part is retrieved,
+        and `on_part` each part as soon as it is answered, in order. Parts stay sequential (Guard 1 reads the
+        earlier parts' answers). An exception raised by either callback stops the call."""
         name = retriever or self._s.retriever
         if name not in self._a.retrievers:
             raise UnknownRetrieverError(name)
@@ -171,6 +176,8 @@ class RetrievalCore:
         split_ms = (time.perf_counter() - t) * 1000
         parts = self._rule_on_full_question(text, parts)
         queries = self._with_topic_context(text, parts)
+        if on_split is not None:
+            on_split([p.text for p in parts])
         results: list[PartResult] = []
         for i, (part, query) in enumerate(zip(parts, queries, strict=True)):
             answered = frozenset(r.match["block_id"] for r in results if r.match and not r.abstained)
@@ -179,6 +186,8 @@ class RetrievalCore:
                     part, query, question, i, context_block_id, name, split_ms, mode, session_id, answered
                 )
             )
+            if on_part is not None:
+                on_part(i, results[-1])
         return AskResult(question=question, retriever=name, parts=results)
 
     def _with_topic_context(self, text: str, parts: list[SubQuestion]) -> list[PartQuery]:

@@ -19,6 +19,7 @@ from app.live.script import load_script, script_inputs
 from app.retrieval.core import RetrievalCore
 from tests.conftest import DATA_DIR, make_settings
 from tests.live_fakes import (
+    IR_OID,
     FakeRetrieve,
     Speaker,
     assert_exec_frame,
@@ -527,6 +528,103 @@ def test_a_retrieval_failure_abstains_and_logs_only_the_error_type(caplog):
     assert result["abstained"] is True and result["match"] is None
     assert "RuntimeError" in caplog.text
     assert "secret" not in caplog.text
+
+
+def _two_part_session(**kw):
+    retrieve = FakeRetrieve([("FQ-001-P1", 0.9), ("FQ-001-P2", 0.8)])
+    session, collector, clock, store = new_session(retrieve=retrieve, **kw)
+    session.start()
+    return retrieve, session, collector, clock, Speaker(session, clock)
+
+
+def _candidates(collector, part=None):
+    return [
+        f["data"]
+        for f in collector.stream("ir")
+        if f["type"] == "candidates.updated" and part in (None, f["data"]["part"])
+    ]
+
+
+def test_each_part_is_published_as_soon_as_it_is_ready():
+    """M6 Azure eval: part 1 no longer waits for part 2's retrieval; the detected parts come first."""
+    retrieve, session, collector, clock, speaker = _two_part_session()
+    seen: dict[int, list[dict[str, Any]]] = {}
+
+    def before_part(i):
+        seen[i] = [dict(f) for f in collector.stream("ir")]
+        if i == 1:
+            clock.advance(1.5)  # part 2's retrieval
+
+    retrieve.before_part = before_part
+    speaker.say("What gets you to the top end, and how much lands in the first half?")
+    assert speaker.pause() == ["Q-1"]
+    before_0, before_1 = [[f["type"] for f in seen[i]] for i in (0, 1)]
+    assert "question.detected" in before_0 and "candidates.updated" not in before_0
+    assert [f["data"]["part"] for f in seen[1] if f["type"] == "candidates.updated"] == [0]
+    tracker = [f for f in seen[1] if f["type"] == "tracker.updated"][-1]["data"]["questions"][0]
+    assert [p["status"] for p in tracker["parts"]] == ["proposed", "pending"]
+    emit = {
+        f["data"]["part"]: f["data"]["value_ms"]
+        for f in collector.stream("ir")
+        if f["type"] == "latency.sample" and f["data"]["stage"] == "candidates_emit_ms"
+    }
+    assert emit[0] < 1500 <= emit[1]
+    ir = collector.types("ir")
+    assert ir.index("question.detected") < ir.index("candidates.updated")
+    assert [c["part"] for c in _candidates(collector)] == [0, 1]
+    assert_gap_free(collector.stream("ir"))
+    for frame in collector.stream("ir"):
+        assert_ir_frame(frame)
+
+
+def test_a_session_ended_between_parts_publishes_nothing_more():
+    """#85 S3 per part: once the session ends, retrieval stops and no later part is published."""
+    retrieve, session, collector, clock, speaker = _two_part_session()
+    retrieve.before_part = lambda i: session.stop() if i == 1 else None
+    speaker.say("What gets you to the top end, and how much lands in the first half?")
+    speaker.pause()
+    assert session.status == "ended"
+    assert [c["part"] for c in _candidates(collector)] == [0]
+    last = collector.stream("ir")[-1]
+    assert last["type"] == "session.state" and last["data"]["status"] == "ended"
+    assert session.question("Q-1")["parts"][1]["status"] == "pending"
+
+
+def test_a_retrieval_failure_after_the_first_part_abstains_only_the_rest(caplog):
+    """Rob, M6 eval plan: a search failure mid-call abstains; parts already answered stand."""
+    retrieve, session, collector, clock, speaker = _two_part_session()
+
+    def fail(i):
+        if i == 1:
+            raise TimeoutError("search timed out for: the secret first half")
+
+    retrieve.before_part = fail
+    speaker.say("What gets you to the top end, and how much lands in the first half?")
+    with caplog.at_level(logging.DEBUG):
+        assert speaker.pause() == ["Q-1"]
+    (detected,) = [f["data"] for f in collector.stream("ir") if f["type"] == "question.detected"]
+    first, second = _candidates(collector)
+    assert first["result"]["match"]["block_id"] == "FQ-001-P1"
+    assert second["part"] == 1 and second["result"]["abstained"] is True and second["result"]["match"] is None
+    assert second["result"]["text"] == detected["parts"][1]["text"]
+    assert "TimeoutError" in caplog.text and "secret" not in caplog.text
+
+
+def test_an_ir_action_on_a_pending_part_stands_when_its_candidates_arrive(live_adapters):
+    adapters, settings = live_adapters
+    retrieve, session, collector, clock, speaker = _two_part_session(store=adapters.store, settings=settings)
+
+    def override(i):
+        if i == 1:
+            session.select("IR", IR_OID, "IR Demo", "Q-1", 1, "FQ-002", "override")
+
+    retrieve.before_part = override
+    speaker.say("What gets you to the top end, and how much lands in the first half?")
+    assert speaker.pause() == ["Q-1"]
+    state = session.question("Q-1")["parts"][1]
+    assert state["status"] == "displayed" and state["selected_block_id"] == "FQ-002"
+    assert state["proposed_block_id"] == "FQ-001-P2"
+    assert [c["part"] for c in _candidates(collector, part=1)] == [1]
 
 
 def test_no_transcript_or_question_text_is_logged(live_adapters, caplog):
