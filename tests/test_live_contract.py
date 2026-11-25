@@ -331,6 +331,14 @@ def test_select_errors_allow_any_open_question():
     assert re.search(r"^\| 409 \| `unknown_question` \|", LIVE_TEXT, flags=re.M)
 
 
+def test_select_rate_limit_is_a_contract_row_and_an_error_detail():
+    """Rob, S3: /select answers 429 `rate_limited` per user per session (LIVE_SELECT_MAX_PER_S)."""
+    assert "rate_limited" in load("live.error.json")["properties"]["detail"]["enum"]
+    row = re.search(r"^\| 429 \| `rate_limited` \| (.+) \|$", LIVE_TEXT, flags=re.M)
+    assert row and "LIVE_SELECT_MAX_PER_S" in row.group(1)
+    assert {"detail": "rate_limited"} in EXAMPLES
+
+
 def _state(display: dict[str, Any]) -> dict[str, Any]:
     event = next(e for e in EXAMPLES if e.get("type") == "session.state")
     return {**event, "data": {**event["data"], "display": display}}
@@ -403,6 +411,7 @@ def test_settings_match_s1_guard_and_s7_floors():
         "LIVE_IR_RESERVED_VIEWERS": "2",
         "LIVE_MAX_SOCKETS_PER_USER": "3",
         "LIVE_VIEWERS_COALESCE_MS": "1000",
+        "LIVE_SELECT_MAX_PER_S": "5",
         "LIVE_MIC_COMMIT_SILENCE_MS": "700",
         "LIVE_MIC_FORCE_COMMIT_MS": "3000",
     }.items() <= rows.items()

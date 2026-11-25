@@ -17,7 +17,8 @@
         "proposal_changed",
         "nothing_to_confirm",
         "unknown_block",
-        "unknown_reminder"
+        "unknown_reminder",
+        "rate_limited"
       ]
     }
   },
