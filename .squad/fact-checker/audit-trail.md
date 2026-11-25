@@ -17,3 +17,10 @@
 - A4 ✅ (REST: gpt-realtime-whisper turn_detection must be null). A5 ✅ (realtime-audio-reference-ga#server-events). A8 ✅. A7 🔍 (S4 on Azure).
 - S4: whisper null ✅; "like gpt-live-transcribe" ⚠️ (no Learn source); client commits ✅; 60-min/expires_at ✅ (realtime-audio#session-timeout); GA ref ✅.
 - Comment: issuecomment-7133771541. No ❌.
+
+## 2026-11-24 — PR #97 (M6 S4 live mic) verification
+- Verdict: advisory; 0 ❌, 1 ⚠️, 1 🔍; 9 ✅. Review: pullrequestreview-6050835554
+- ✅ v1 URL ?intent=transcription, no api-version; GA session.update shape; whisper turn_detection null + client commit (REST realtime#components); empty-commit error; PCM16/mono/24 kHz/100 ms (realtime-audio#troubleshooting); event names/fields (realtime-audio-reference-ga); 60-min (realtime-audio#session-timeout).
+- ✅ F8 scope: REST realtime#authentication lists cognitiveservices.azure.com/.default; samples use ai.azure.com/.default — both documented; confirm MI token in M6 deploy check.
+- ⚠️ F11: appends before session.updated (Learn sample waits); low risk, non-blocking.
+- 🔍 F7: gpt-realtime-whisper .delta emission still undocumented (carried from #75 A7) — verify on Azure.

@@ -1173,6 +1173,152 @@ diff. Before apply: start PostgreSQL and re-plan with refresh.
 - The state was copied back to the main checkout (the earlier state is kept as `terraform.tfstate.pre-m78.backup`).
   PostgreSQL was left running for the #76 eval.
 
+### 2026-11-24: M6 S4 live microphone input (Backend)
+**By:** Backend · **Refs:** #7 · S4-1 approved by Rob (2026-11-24); revised by Lead for PR #97 (B1–B3)
+
+**S4-1. Audio frame format (approved by Rob, 2026-11-24; frozen in §7 and `tests/contracts/live_allowlist.json`
+`connections.audio.frame`, PR #97 B3).** `WS /ws/live/{id}/audio` takes binary
+messages only, each raw PCM16 little endian, mono, 24 kHz (Learn: the realtime transcription input format), not
+empty, even length. No header, no JSON. The browser should send about 100 ms per frame (4,800 bytes), which is
+Learn's recommended chunk size. A text, empty or odd-length frame closes the socket 1008 `session_unavailable`.
+Size and rate caps: `LIVE_AUDIO_MAX_FRAME_BYTES` (65536) and `LIVE_AUDIO_MAX_FRAMES_PER_S` (50), passed to the
+guard, which keeps the lower of these and the shared `WS_*` values. Over the caps: 1009 `too_big` / 1013 `rate_limited`.
+
+**S4-2. One audio socket per session.** IR/Admin only (other roles, bad Origin, unknown/ended/script sessions: 1008), microphone sessions only, not a
+viewer (no viewer cap, not in `viewers.updated`). A second socket from any user is refused 1008. Only the same
+user reconnecting right after a guard close gets 1013 (`ws_guard.hold_off(busy=…)`). Audio before `start` and
+after the end is dropped. The audio socket closes 1000 `session_ended` when the session ends.
+
+**S4-3. Commits are the app's (no server VAD).** gpt-realtime-whisper needs `turn_detection: null`, so
+`SilenceCommitter` commits when there has been speech and then at least `LIVE_MIC_COMMIT_SILENCE_MS` (700) of
+silence, or after `LIVE_MIC_FORCE_COMMIT_MS` (3000) of audio without a commit. Silence-only audio is
+`input_audio_buffer.clear`ed, never committed (an empty commit is an upstream error). Durations come from the
+sample count, not arrival times. Speech is a frame at RMS ≥ 500 (int16, about −36 dBFS). This value is tuned
+for a close microphone and is an S6 tuning item.
+
+**S4-4. Input state (`session.state.data.input`).** A microphone session starts `unavailable` (PR #97 B2; a script
+session is always `ok`); `ok` after a successful upstream open, `reconnecting` when a
+drop is seen, `unavailable` after a failed reconnect cycle and whenever the audio socket closes. The state is set
+on the input executor, so it stays in order with transcripts.
+
+**S4-5. Reconnect.** Any upstream close, clean or not, reconnects; a clean close includes the 60-minute session
+expiry. The upstream is reopened in cycles. Each cycle is the shared `aretry_call` (timeout, 2 retries with
+jitter, span), with backoff between cycles in [d, 2d): d starts at 1 s and doubles up to 30 s. The backoff resets
+only after a healthy upstream: one that answered a commit sent on that same upstream (an
+`input_audio_buffer.committed` that pops one of its pending commits, or a `…completed` for an item it committed;
+unsolicited transcription events and `session.created`/`session.updated` do not count) or stayed open
+`RECONNECT_HEALTHY_S` (10 s). Even after a healthy upstream, every reconnect waits a jittered floor in
+[`RECONNECT_FLOOR_S`, 2 × `RECONNECT_FLOOR_S`) = [0.25 s, 0.5 s), so a reset can never give a zero-wait loop; only
+the very first connect has no wait. An upstream that accepts and closes at once, with or without unsolicited
+events first, waits longer each time instead of reconnecting in a tight loop (PR #97 B1, Security reviews
+6050856688 and 6051280050). It never gives up
+while the audio socket is open. Audio is dropped while the upstream is down, and the buffer of a dropped session
+is lost. The first connect is the same loop, so the socket opens even when transcription is down (input
+`unavailable`). Planned renewal before 60 minutes stays #79.
+
+**S4-6. Diarization (D6).** `Diarizer` interface; `NullDiarizer` (`unknown`, IR's speaker buttons decide) is used
+everywhere except mock mode with `SPEECH_DIARIZATION_ENABLED`, where `ScriptDiarizer` returns the mock line's
+speaker. No Azure diarization in S4.
+
+**S4-7. Mock transcription.** `MOCK_AZURE=true` uses the same committer, and each commit transcribes as the next
+SIM-A line (one partial, then the final). It is deterministic for any audio with pauses.
+
+**S4-8. `asr_final_ms`** = the time of the `…transcription.completed` event minus the arrival of the last speech
+frame before the commit. It is a `latency.sample` with null `question_id` / `part` / `display_id`. Segment IDs are
+`S-1`, `S-2`, … for the whole session, including across audio reconnects. `t_start` / `t_end` are speech
+arrival times as session offsets.
+
+**Token scope (approved by Rob, 2026-11-24).** Transcription reuses `VOICE_TOKEN_SCOPE` (Cognitive Services),
+although Learn's samples request `https://ai.azure.com/.default`. The M6 deploy smoke test must check that a
+transcription session opens with this scope on the live resource (no Azure calls in S4).
+
+**Open:** (b) Whether gpt-realtime-whisper emits `…transcription.delta` on Azure: partials appear only
+if it does, and finals work either way. (c) The RMS threshold, under S6.
+
+### 2026-11-24: M6 S5 live IR console and Executive view (Frontend)
+**By:** Frontend · **Branch:** `squad/m6-live-ui` · **Refs:** #7, closes #71
+
+1. **Shared tap-to-show labels (#71).** `app/static/js/ui.js` `disclosure(label, explanation)` is the one pattern
+   for any explanatory label: a `<button aria-expanded aria-controls>` toggling a hidden text node, built with
+   `el()`/`textContent`. No hover-only `title`. `guardSwapLabel()` and `lowRetrievalLabel()` are used by Ask and the
+   live console; new labels reuse `disclosure()`. Styles in `css/disclosure.css` (never an error colour).
+2. **Executive view renders an allow-list, not a deny-list.** `live-exec.js` reads only `answer_bullets`, `pages`
+   and `regions` of `GET /api/blocks/{id}` under a fixed "Approved answer" heading (no topic, question, speaker or
+   confidence), and always requests `?variant=redacted`, so IR previewing the iPad link sees exactly what the
+   Executive sees. It sends only `{"type":"ack","display_id":n}` and only a blind `confirm` with `block_id: null`.
+   `tests/test_live_static.py` pins this.
+3. **Client stream rules live in `js/live-common.js` `LiveSocket`:** backoff in [d, 2d) from 1 s doubling to 30 s,
+   reset after 30 s open; 1000 = ended, 1008 = stop; a seq gap (or heartbeat ahead of the last event) closes with
+   client code 4000 and reconnects so the snapshot redraws. Snapshot end = first new seq, a heartbeat or 1.5 s.
+4. **Console file name is `live-ir.html`** (as the lab already said); joining is by `#session={id}` in the URL
+   (D10), the same shape as the S3 `exec_link`. Home links the console for IR/Admin only.
+5. **429 `rate_limited`:** the console disables part actions with backoff 1 s doubling to 8 s; the iPad Confirm
+   backs off from 1 s to 8 s. No automatic retry of the action.
+6. **Microphone source deferred to S4.** The console creates scripted sessions only (SIM-A/SIM-B hardcoded; there
+   is no script-list API). S4 adds the mic option and audio capture.
+7. **Live re-render keeps focus.** A frame redraws only the affected question card and restores keyboard focus and
+   any opened explanation by `data-key`.
+
+Copy for Rai review: "Podium proposal", "No approved answer — IR alerted", the guard-swap label/explanation,
+"Weak retrieval match · check before confirming" (Rai's #76 F3 wording), iPad banner text and error messages.
+
+### 2026-11-24: PR #95 revision by Tester (Frontend locked out)
+**By:** Tester (requested by Rob McKenna)
+**What:**
+- Lead's B1 fix: the transcript auto-scrolls only its own list and only when it was already at the bottom. It never moves the page.
+- Rob runs B2 (the iPad 1024×768 / 768×1024 checklist and screenshots) himself. No Playwright.
+- The Executive link path lives in one place, `EXEC_LINK_PREFIX` in `live-common.js`. A test pins it to the server's `_urls()["exec_link"]`, because only POST `/api/live/sessions` returns the link.
+- Loading a block on the iPad retries at most twice (2 s, 4 s, with jitter; guardrail 19), then shows "Ask IR to show it again."
+- At 1100 px or narrower, reminders sit in the left column under the transcript.
+- Rai F1–F4 and F6–F8 are applied. For F5, only the live region was added; Rob declined the "previous answer" line, so the iPad text stays as it was.
+**Why:** Reviewer Rejection Protocol on #95; Rob's decisions on 2026-11-24. No back-end or contract changes.
+
+### 2026-11-24: M6 S6 live acceptance suite and latency harness (Tester)
+**By:** Tester · **Branch:** `squad/m6-live-eval` · **Refs:** #62, #7
+
+1. **Harness location and CLI.** `app/eval/live.py` + `app/eval/__main__.py`, run as
+   `python -m app.eval --suite live --retriever search|pgvector|both --runs N --scripts SIM-A,SIM-B --speed 1
+   --clock real|virtual --out PATH` (SQUAD_BOOTSTRAP.md §3.8). It lives in `app/` (not `scripts/`) so the
+   packaged zip carries it and it can run inside the App Service container, where the private data plane is
+   reachable. Other suites (retrieval, grading, A/B) stay M7. Reports go to `eval-results/` (git-ignored) as
+   JSON + Markdown; block, question and stage data only, never transcript text, session or object IDs.
+2. **D2 gate metric.** Per question: `question_end_ms` (end-detection silence wait) + `candidates_emit_ms` of
+   part 1, from `latency.sample`. Valid only when MOCK_AZURE=false, wall clock, speed 1, `search` retriever ran,
+   and n ≥ 100; otherwise `passed` is null and the report lists the reasons. Pass = p95 ≤ 2500 ms.
+   One run of SIM-A + SIM-B = 17 questions, so the default 6 runs give 102 samples (~6 min wall time per
+   retriever at ×1).
+3. **Percentile method.** Nearest rank (smallest value with ≥ p% of samples at or below it); no interpolation.
+4. **Matching (revised by Retrieval after Lead B1 on PR #96).** README behaviour rows and the acceptance
+   verdict match the exact `expected_id` only (the README names exact IDs). The §3.8 sub-question metric is
+   reported twice: `sub_questions_matched_strict` (expected_id only) and `sub_questions_matched` (expected_id
+   or an `acceptable_ids` entry, the README's "incl. acceptable parent"). `ABSTAIN` means abstained with no
+   match in both.
+5. **Mock misses are strict xfails, not fixes.** In mock mode (lexical BM25) three README parts abstain:
+   Taylor Brooks part 1 → FQ-003, Avery Chen nested → FQ-001-P2, Jamie Rivera part 2 → FQ-019 (#66).
+   The Azure replay is the authority; when one starts matching, its xfail fails and must be removed.
+6. **Data fix (Rob's #7 Q2).** SIM-A seq 24 (`Q8`) `follow_up_of` is `Q7`, not `Q6`, in
+   `data/live_simulation_script.json` and `scripts/generate_synthetic_data.py`; the S2 special case is gone.
+7. **Azure run (not done; needs a deployment and Rob's go-ahead).** In the app container shell
+   (`az webapp exec -g <rg> -n <app>`, or the portal's browser SSH; `az webapp ssh` is legacy), from the app
+   directory: `python -m app.eval --suite live --retriever both --runs 7 --clock real --speed 1`.
+   Use `--runs 7` (119 samples): with 6 runs (102) two missing part-1 samples make the gate NOT VALID.
+   The run writes `live_session`/`live_event`/`selection_audit`/`match_log` (`mode='live'`) rows with
+   `created_by_oid=eval-live-harness` to the demo database; retention purges them (#59/#53).
+   Open question: whether the SSH shell sees the app settings and the managed identity endpoint
+   (IDENTITY_ENDPOINT/IDENTITY_HEADER); if not, export them from `/proc/1/environ` first or run from a
+   deployment slot / jump host inside the VNet.
+
+### 2026-11-24: Playwright MCP approved for UI checks
+**By:** Rob McKenna (via Copilot)
+**What:** The `playwright` MCP server is approved for UI checks in this project: viewport checks, screenshots and checklist runs against the local mock server. It is developer tooling only, so there is no npm in the app (guardrail 11) and no real data. my-github-copilot-mcp and microsoft.docs.mcp still need approval. VoiceOver and real-device checks remain manual.
+**Why:** So Rob doesn't have to run manual UI checklists such as #95's himself.
+**Addendum (same date):** If the Playwright MCP can't launch a browser, a fallback is accepted: a Python script driving the installed Chrome headless over CDP. No npm and no Python `playwright` package. Used for the #95 checks. Approved by Rob.
+
+### 2026-11-25: VoiceOver check deferred
+**By:** Rob McKenna (via Copilot) · **Refs:** #95, #99
+**What:** The manual VoiceOver check of the #95 Executive banner (Rai F5) is deferred to a later state and tracked in an issue. It does not block merging #95.
+**Why:** Rob's call; the live-region markup is already verified automatically.
+
 ## Open Questions
 
 ### 2026-11-20: OQ-01 — Document Intelligence grey-highlight detection (internal-only text)
@@ -1297,6 +1443,7 @@ diff. Before apply: start PostgreSQL and re-plan with refresh.
 **How it will be verified:** `/mcp list` and `copilot mcp list` show three servers healthy; `azure-mcp subscription_list` `isDefault` subscription equals `subscription_id` in `infra/terraform.tfvars`.
 **Owner:** Lead (record), Infra (config edit once approved).
 **Needs human input?** Yes — approved `Azure.Mcp` version and terraform-mcp-server image/tag; agreement to add `--read-only`; fix the azure-mcp tenant/subscription mismatch.
+**Amended 2026-11-24:** the `playwright` MCP server is approved for UI checks; see Active Decisions "2026-11-24: Playwright MCP approved for UI checks".
 
 ### 2026-11-20: OQ-10 — Deployment scope (subscription, resource group, region, Entra rights)
 **By:** Lead
