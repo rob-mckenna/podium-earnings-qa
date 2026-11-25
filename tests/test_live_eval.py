@@ -136,6 +136,55 @@ def test_a_behaviour_check_fails_when_its_frames_break(behaviour, script_id, mut
     assert live.check_run(broken, script)[behaviour] != []
 
 
+def _pick(run: live.Run, picks: dict[tuple[str, int], str]) -> live.Run:
+    """A copy of `run` whose part results for {(closing segment, part): block_id} pick that block."""
+    out = copy.deepcopy(run)
+    questions = live._questions(out.stream("ir"))
+    by_id = {(questions[seg]["question_id"], part): block for (seg, part), block in picks.items()}
+    for _, frame in out.frames:
+        data = frame["data"]
+        if frame["type"] == "candidates.updated" and (data["question_id"], data["part"]) in by_id:
+            data["result"].update(
+                abstained=False,
+                match={
+                    **(data["result"].get("match") or {}),
+                    "block_id": by_id[data["question_id"], data["part"]],
+                },
+            )
+    return out
+
+
+@pytest.mark.parametrize(
+    ("behaviour", "exact", "parent"),
+    [
+        # Avery Chen nested follow-up: README "then nested FQ-001-P2"; FQ-001 is only an acceptable parent.
+        ("follow_up_if_pressed", {("S-8", 0): "FQ-001-P2"}, {("S-8", 0): "FQ-001"}),
+        # Taylor Brooks: README "FQ-003 + FQ-003-P1"; FQ-003 on part 2 is only an acceptable parent.
+        (
+            "multi_part_split",
+            {("S-11", 0): "FQ-003", ("S-11", 1): "FQ-003-P1"},
+            {("S-11", 0): "FQ-003", ("S-11", 1): "FQ-003"},
+        ),
+    ],
+)
+def test_behaviour_rows_need_the_exact_expected_id_while_the_lenient_metric_counts_the_parent(
+    behaviour, exact, parent
+):
+    adapters, settings = ingested()
+    run = asyncio.run(
+        live.replay("SIM-A", "search", adapters=adapters, settings=settings, clock=live._clock("virtual"))
+    )
+    script = load_script(settings.data_path, "SIM-A")
+    good, loose = _pick(run, exact), _pick(run, parent)
+    assert live.check_run(good, script)[behaviour] == []
+    assert live.check_run(loose, script)[behaviour] != []
+    good_m, loose_m = live.metrics(good, script), live.metrics(loose, script)
+    swapped = sum(exact[k] != parent[k] for k in exact)
+    assert loose_m["sub_questions_matched"] == good_m["sub_questions_matched"]
+    assert loose_m["sub_questions_matched_strict"] == good_m["sub_questions_matched_strict"] - swapped
+    assert good_m["sub_questions_matched_strict"] <= good_m["sub_questions_matched"]
+
+
 def test_cli_writes_json_and_markdown_without_transcript_text_and_exits_1_in_mock(
     tmp_path, monkeypatch, capsys
 ):
@@ -151,6 +200,11 @@ def test_cli_writes_json_and_markdown_without_transcript_text_and_exits_1_in_moc
     md = out.with_suffix(".md").read_text("utf-8")
     assert set(report["retrievers"]) == {"search"} and report["gate"]["valid"] is False
     assert "NOT VALID" in md and "| question_end_to_first_candidate_ms |" in md
+    m = report["retrievers"]["search"]["metrics"]
+    assert (
+        f"{m['sub_questions_matched_strict']}/{m['sub_questions_labelled']} strict (expected_id only)" in md
+        and f"{m['sub_questions_matched']}/{m['sub_questions_labelled']} incl. acceptable parent" in md
+    )
     script = json.loads((DATA_DIR / "live_simulation_script.json").read_text("utf-8"))
     texts = [g["text"] for s in script["sessions"] for g in s["segments"]]
     for text in texts:

@@ -48,7 +48,8 @@ HARNESS_NAME = "Live eval harness"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # data/README.md "Live" rows, by script segment (S-<seq>). Expected block IDs come from each segment's
-# `expected.parts` (expected_id or one of its acceptable_ids).
+# `expected.parts`: behaviour rows need the exact expected_id; only the lenient sub-question metric also
+# counts acceptable_ids ("incl. acceptable parent").
 MULTI_PART = ("SIM-A", "S-11")  # Taylor Brooks
 FOLLOW_UP = ("SIM-A", "S-4", "S-6", "S-8")  # Avery Chen: question, follow-up, nested follow-up
 CROSSTALK = ("SIM-A", "S-13")  # "Sorry - go ahead."
@@ -267,14 +268,17 @@ def _block(result: dict[str, Any] | None) -> str | None:
     return result["match"]["block_id"]
 
 
-def _part_ok(result: dict[str, Any] | None, part: dict[str, Any]) -> bool:
+def _part_ok(result: dict[str, Any] | None, part: dict[str, Any], *, strict: bool) -> bool:
+    """strict: the picked block is the labelled expected_id; otherwise an acceptable_ids entry also counts."""
     if part["expected_id"] == "ABSTAIN":
         return bool(result) and bool(result.get("abstained")) and result.get("match") is None
-    return _block(result) in {part["expected_id"], *part.get("acceptable_ids", [])}
+    allowed = {part["expected_id"]} if strict else {part["expected_id"], *part.get("acceptable_ids", [])}
+    return _block(result) in allowed
 
 
 def _parts_check(ir: list[dict[str, Any]], segments: dict[str, Any], segment_id: str) -> list[str]:
-    """Problems with one labelled question: detected, the labelled number of parts, each part matched."""
+    """Problems with one labelled question: detected, the labelled number of parts, each part matched to its
+    exact expected_id (README rows name exact IDs, so acceptable_ids do not count here)."""
     question = _questions(ir).get(segment_id)
     if question is None:
         return [f"{segment_id}: not detected"]
@@ -285,7 +289,7 @@ def _parts_check(ir: list[dict[str, Any]], segments: dict[str, Any], segment_id:
     if len(got) != len(want):
         problems.append(f"{segment_id}: {len(got)} parts, labelled {len(want)}")
     for i, (result, part) in enumerate(zip(got, want, strict=False)):
-        if not _part_ok(result, part):
+        if not _part_ok(result, part, strict=True):
             problems.append(
                 f"{segment_id} part {i + 1}: got {_block(result)}, labelled {part['expected_id']}"
             )
@@ -388,7 +392,7 @@ def metrics(run: Run, script: dict[str, Any]) -> dict[str, Any]:
     detected = set(_questions(ir))
     results = _results(ir)
     questions = _questions(ir)
-    parts_ok = parts_total = 0
+    parts_strict = parts_lenient = parts_total = 0
     for seg in labelled:
         want = segments[seg]["expected"]["parts"]
         parts_total += len(want)
@@ -396,7 +400,9 @@ def metrics(run: Run, script: dict[str, Any]) -> dict[str, Any]:
         if question is None:
             continue
         for i, part in enumerate(want):
-            parts_ok += _part_ok(results.get((question["question_id"], i)), part)
+            result = results.get((question["question_id"], i))
+            parts_strict += _part_ok(result, part, strict=True)
+            parts_lenient += _part_ok(result, part, strict=False)
     want_rem = {(s, r) for s, g in segments.items() for r in (g.get("expected") or {}).get("reminders") or []}
     fired = {(seg, e["reminder_id"]) for seg, e in _reminder_segments(ir)}
     return {
@@ -404,7 +410,8 @@ def metrics(run: Run, script: dict[str, Any]) -> dict[str, Any]:
         "questions_detected": len(detected),
         "questions_true_positive": len(labelled & detected),
         "sub_questions_labelled": parts_total,
-        "sub_questions_matched": parts_ok,
+        "sub_questions_matched_strict": parts_strict,
+        "sub_questions_matched": parts_lenient,
         "reminders_labelled": len(want_rem),
         "reminders_triggered": len(want_rem & fired),
     }
@@ -573,7 +580,9 @@ def markdown(report: dict[str, Any]) -> str:
             "",
             f"Questions detected {m['questions_true_positive']}/{m['questions_labelled']} labelled"
             f" ({m['questions_detected']} detected in all); sub-questions matched"
-            f" {m['sub_questions_matched']}/{m['sub_questions_labelled']}; reminders triggered"
+            f" {m['sub_questions_matched_strict']}/{m['sub_questions_labelled']} strict (expected_id only),"
+            f" {m['sub_questions_matched']}/{m['sub_questions_labelled']} incl. acceptable parent;"
+            " reminders triggered"
             f" {m['reminders_triggered']}/{m['reminders_labelled']}.",
             "",
             "| Stage | n | p50 ms | p95 ms | max ms |",

@@ -85,15 +85,6 @@ def _replay(script_id: str, retriever: str) -> dict[str, Any]:
     return out
 
 
-def _exec_reminders_so_far(ex: Any, ir: Any, client: Any, api: str) -> list[dict[str, Any]]:
-    """Exec frames delivered before any "Show to executive": a `turn` round trip on the IR stream fences the
-    broadcast, so everything the Executive was sent until now is already queued on its socket."""
-    client.post(f"{api}/turn", json={"speaker_role": "operator"})
-    recv_until(ir, lambda f: f["type"] == "turn.updated")
-    seen = recv_until(ex, lambda f: f["type"] == "session.state" and f["data"]["status"] == "stopped")
-    return [f for f in seen if f["type"] == "reminder.triggered"]
-
-
 def _questions(ir: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """question.detected data by the script segment that closed the question."""
     return {f["data"]["segment_ids"][-1]: f["data"] for f in ir if f["type"] == "question.detected"}
