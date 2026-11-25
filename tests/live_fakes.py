@@ -50,12 +50,14 @@ def match(block_id: str, confidence: float = 0.9, kind: str = "focus_question") 
 
 class FakeRetrieve:
     """Stands in for RetrievalCore.ask: each call pops the next plan, a list of parts given as
-    (block_id, confidence), or None for an abstained part. Records every call's arguments."""
+    (block_id, confidence), or None for an abstained part. Records every call's arguments. Like the core it
+    streams the part texts to `on_split` and each part to `on_part`; `before_part(i)` runs before part i."""
 
     def __init__(self, *plans: Sequence[tuple[str, float] | None]) -> None:
         self.plans = list(plans)
         self.calls: list[dict[str, Any]] = []
         self.fail: Exception | None = None
+        self.before_part: Callable[[int], None] | None = None
 
     def __call__(
         self,
@@ -65,6 +67,8 @@ class FakeRetrieve:
         *,
         mode: str = "ask",
         session_id: str | None = None,
+        on_split: Callable[[list[str]], None] | None = None,
+        on_part: Callable[[int, PartResult], None] | None = None,
     ) -> AskResult:
         self.calls.append(
             {
@@ -78,22 +82,27 @@ class FakeRetrieve:
         if self.fail is not None:
             raise self.fail
         plan = self.plans.pop(0) if self.plans else [None]
+        texts = [f"{question} (part {i})" for i in range(len(plan))]
+        if on_split is not None:
+            on_split(list(texts))
         parts = []
-        for i, item in enumerate(plan):
-            text = f"{question} (part {i})"
+        for i, (text, item) in enumerate(zip(texts, plan, strict=True)):
+            if self.before_part is not None:
+                self.before_part(i)
             if item is None:
-                parts.append(PartResult(text=text, timings={"total_ms": 5}))
+                part = PartResult(text=text, timings={"total_ms": 5})
             else:
                 block_id, confidence = item
                 kind = "if_pressed" if "-P" in block_id else "focus_question"
-                parts.append(
-                    PartResult(
-                        text=text,
-                        abstained=False,
-                        match=match(block_id, confidence, kind),
-                        timings={"total_ms": 5},
-                    )
+                part = PartResult(
+                    text=text,
+                    abstained=False,
+                    match=match(block_id, confidence, kind),
+                    timings={"total_ms": 5},
                 )
+            parts.append(part)
+            if on_part is not None:
+                on_part(i, part)
         return AskResult(question=question, retriever=retriever or "search", parts=parts)
 
 

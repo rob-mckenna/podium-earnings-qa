@@ -243,6 +243,53 @@ def test_multi_part_question_is_split_and_spans_are_substrings(adapters, setting
     assert res.parts[0].match["block_id"] == "FQ-013"
 
 
+def test_parts_are_streamed_in_order_as_each_is_answered(adapters, settings):
+    """M6 live: the part texts come before any retrieval, then each part as soon as it is answered."""
+    q = (
+        "Thanks. First, how much buyback is assumed in the guide, and second, does that change your path "
+        "to three times leverage?"
+    )
+    events: list[tuple] = []
+    picker = adapters.picker
+
+    class RecordingPicker:
+        def pick(self, question, candidates, *, context=None):
+            events.append(("pick", question))
+            return picker.pick(question, candidates, context=context)
+
+    adapters.picker = RecordingPicker()
+    res = RetrievalCore(adapters, settings).ask(
+        q,
+        on_split=lambda texts: events.append(("split", list(texts))),
+        on_part=lambda i, part: events.append(("part", i, part)),
+    )
+    texts = [p.text for p in res.parts]
+    assert len(texts) == 2
+    assert events == [
+        ("split", texts),
+        ("pick", texts[0]),
+        ("part", 0, res.parts[0]),
+        ("pick", texts[1]),
+        ("part", 1, res.parts[1]),
+    ]
+
+
+def test_an_exception_from_a_part_callback_stops_the_remaining_parts(adapters, settings):
+    q = (
+        "Thanks. First, how much buyback is assumed in the guide, and second, does that change your path "
+        "to three times leverage?"
+    )
+    seen = []
+
+    def stop(i, part):
+        seen.append(i)
+        raise LookupError("ended")
+
+    with pytest.raises(LookupError):
+        RetrievalCore(adapters, settings).ask(q, on_part=stop)
+    assert seen == [0]
+
+
 def test_invalid_split_falls_back_to_whole_question(adapters, settings):
     adapters.splitter = type("S", (), {"split": lambda self, t: [SubQuestion("invented text", 0, 13)]})()
     res = RetrievalCore(adapters, settings).ask(EPS_Q)
