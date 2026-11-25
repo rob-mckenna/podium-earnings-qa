@@ -21,7 +21,6 @@ from tests.live_fakes import ingested
 MOCK_MISSES = {
     ("multi_part_split", "S-11 part 1: got None, labelled FQ-003"),
     ("follow_up_if_pressed", "S-8 part 1: got None, labelled FQ-001-P2"),
-    ("noise_still_matched", "S-19 part 2: got None, labelled FQ-019"),
 }
 
 
@@ -183,6 +182,38 @@ def test_behaviour_rows_need_the_exact_expected_id_while_the_lenient_metric_coun
     assert loose_m["sub_questions_matched"] == good_m["sub_questions_matched"]
     assert loose_m["sub_questions_matched_strict"] == good_m["sub_questions_matched_strict"] - swapped
     assert good_m["sub_questions_matched_strict"] <= good_m["sub_questions_matched"]
+
+
+def _abstain(run: live.Run, parts: set[tuple[str, int]]) -> live.Run:
+    """A copy of `run` whose part results for {(closing segment, part)} abstain."""
+    out = copy.deepcopy(run)
+    questions = live._questions(out.stream("ir"))
+    keys = {(questions[seg]["question_id"], part) for seg, part in parts}
+    for _, frame in out.frames:
+        data = frame["data"]
+        if frame["type"] == "candidates.updated" and (data["question_id"], data["part"]) in keys:
+            data["result"].update(abstained=True, match=None)
+    return out
+
+
+def test_noise_row_accepts_fq_019_or_an_abstain_on_part_2_but_never_another_block():
+    """Rob (M6 Azure eval): S-19 part 2 "is acuity stabilizing" is matched (FQ-019) or abstains."""
+    adapters, settings = ingested()
+    run = asyncio.run(
+        live.replay("SIM-A", "search", adapters=adapters, settings=settings, clock=live._clock("virtual"))
+    )
+    script = load_script(settings.data_path, "SIM-A")
+    matched = _pick(run, {("S-19", 0): "FQ-019-P1", ("S-19", 1): "FQ-019"})
+    assert live.check_run(matched, script)["noise_still_matched"] == []
+    assert live.check_run(_abstain(matched, {("S-19", 1)}), script)["noise_still_matched"] == []
+    wrong = _pick(matched, {("S-19", 1): "FQ-003"})
+    assert live.check_run(wrong, script)["noise_still_matched"] == [
+        "S-19 part 2: got FQ-003, labelled FQ-019 (or abstain)"
+    ]
+    part_1_abstains = _abstain(matched, {("S-19", 0)})
+    assert live.check_run(part_1_abstains, script)["noise_still_matched"] == [
+        "S-19 part 1: got None, labelled FQ-019-P1"
+    ]
 
 
 def test_cli_writes_json_and_markdown_without_transcript_text_and_exits_1_in_mock(

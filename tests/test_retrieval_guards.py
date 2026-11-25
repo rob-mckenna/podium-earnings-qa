@@ -5,10 +5,10 @@ import json
 
 import pytest
 
-from app.models import Candidate
+from app.models import Candidate, PickResult
 from app.retrieval.core import RetrievalCore
 from tests.conftest import make_settings
-from tests.test_retrieval_core import FixedPicker, FixedRetriever
+from tests.test_retrieval_core import FixedPicker, FixedRetriever, keep_only
 
 
 @pytest.fixture
@@ -82,6 +82,105 @@ def test_cold_child_without_its_parent_candidate_stays_the_child(adapters):
 def test_child_is_allowed_when_the_question_is_asked_in_its_parent_context(adapters):
     part = ask(adapters, [("FQ-001-P1", 0.70), ("FQ-001", 0.65)], "FQ-001-P1", context="FQ-001")
     assert part.match["block_id"] == "FQ-001-P1"
+
+
+# M6 Azure live eval (SIM-A S-11, Taylor Brooks): part 2's candidates as logged in `match_log`, 7/7 runs.
+S11_PART_1 = "is that the same outpatient and behavioral pressure you flagged"
+S11_PART_2 = "how much of the excess trend was outpatient versus behavioral"
+S11_P2_SEARCH = [
+    ("FQ-003-P1", 0.870),
+    ("FQ-003", 0.652),
+    ("FQ-003-P2", 0.359),
+    ("FQ-010-P1", 0.326),
+    ("FQ-010", 0.325),
+]
+S11_P2_PGVECTOR = [
+    ("FQ-003-P1", 0.992),
+    ("FQ-003", 0.961),
+    ("FQ-009", 0.918),
+    ("FQ-003-P2", 0.833),
+    ("FQ-019", 0.756),
+]
+
+
+class ByPart:
+    """Retriever and picker fakes that answer each part by a fragment of its text."""
+
+    name = "search"
+
+    def __init__(self, table):
+        self.table = table  # fragment -> (hits, pick, confidence)
+
+    def _row(self, text):
+        return next(row for fragment, row in self.table.items() if fragment in text)
+
+    def search(self, query, k, context=None, query_vector=None):
+        return hits(*self._row(query)[0])
+
+    def pick(self, question, candidates, *, context=None):
+        _, block_id, confidence = self._row(question)
+        return PickResult(block_id, confidence, "fixed")
+
+
+def ask_parts(adapters, table, retriever="search", context=None, **overrides):
+    fake = ByPart(table)
+    adapters.retrievers = {retriever: fake}
+    adapters.picker = fake
+    adapters.splitter = keep_only(*table)
+    core = RetrievalCore(adapters, make_settings(**overrides))
+    question = "Two on medical cost. " + "? And second, ".join(table) + "?"
+    return core.ask(question, context_block_id=context, retriever=retriever).parts
+
+
+@pytest.mark.parametrize(("retriever", "part_2"), [("search", S11_P2_SEARCH), ("pgvector", S11_P2_PGVECTOR)])
+def test_s11_child_stays_the_child_when_an_earlier_part_answered_its_parent(adapters, retriever, part_2):
+    table = {
+        S11_PART_1: ([("FQ-003", 0.90), ("FQ-003-P1", 0.60)], "FQ-003", 0.95),
+        S11_PART_2: (part_2, "FQ-003-P1", 0.99),
+    }
+    parts = ask_parts(adapters, table, retriever=retriever)
+    assert [p.match["block_id"] for p in parts] == ["FQ-003", "FQ-003-P1"]
+    assert not parts[1].guard_swapped
+
+
+@pytest.mark.parametrize(("retriever", "part_2"), [("search", S11_P2_SEARCH), ("pgvector", S11_P2_PGVECTOR)])
+def test_s11_part_2_asked_on_its_own_still_answers_the_parent(adapters, retriever, part_2):
+    table = {S11_PART_2: (part_2, "FQ-003-P1", 0.99)}
+    (part,) = ask_parts(adapters, table, retriever=retriever)
+    assert part.match["block_id"] == "FQ-003" and part.guard_swapped
+
+
+def test_an_abstained_earlier_part_does_not_count_as_its_parent_answered(adapters):
+    table = {
+        S11_PART_1: ([("FQ-003", 0.90)], "FQ-003", 0.50),
+        S11_PART_2: (S11_P2_SEARCH, "FQ-003-P1", 0.99),
+    }
+    parts = ask_parts(adapters, table)
+    assert parts[0].abstained
+    assert parts[1].match["block_id"] == "FQ-003"
+
+
+def test_an_earlier_part_in_another_family_does_not_stop_the_swap(adapters):
+    """SIM-A S-16: part 1 is FQ-007, so part 2's FQ-025-P1 still answers its parent when within the margin."""
+    table = {
+        "how did the selling season shake out": ([("FQ-007", 0.90)], "FQ-007", 0.95),
+        "how do the manufacturer restrictions affect you": (
+            [("FQ-025-P1", 0.95), ("FQ-025", 0.90)],
+            "FQ-025-P1",
+            0.95,
+        ),
+    }
+    parts = ask_parts(adapters, table, retriever="pgvector")
+    assert [p.match["block_id"] for p in parts] == ["FQ-007", "FQ-025"]
+
+
+def test_a_parent_answered_by_a_later_part_does_not_count(adapters):
+    table = {
+        S11_PART_2: (S11_P2_SEARCH, "FQ-003-P1", 0.99),
+        S11_PART_1: ([("FQ-003", 0.90)], "FQ-003", 0.95),
+    }
+    parts = ask_parts(adapters, table)
+    assert [p.match["block_id"] for p in parts] == ["FQ-003", "FQ-003"]
 
 
 def test_guard_2_is_off_by_default(adapters):
