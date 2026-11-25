@@ -206,13 +206,51 @@ def test_min_retrieval_score_abstains_below_the_floor(adapters):
     assert not ok.abstained
 
 
-def test_family_margin_defaults_are_pgvector_0_02_and_everything_else_off():
+def test_family_margin_defaults_are_pgvector_0_005_and_everything_else_off():
     s = make_settings()
-    assert (s.family_margin_pgvector, s.family_margin_search, s.min_retrieval_score) == (0.02, 0.0, 0.0)
+    assert (s.family_margin_pgvector, s.family_margin_search, s.min_retrieval_score) == (0.005, 0.0, 0.0)
+
+
+# M6 Azure live eval (SIM-A, pgvector): Q1 (seq 4) and its follow-up S-6 (seq 6), as logged in `match_log`.
+SIM_A_Q1_PGVECTOR = [
+    ("FQ-001", 0.9357),
+    ("FQ-013-P1", 0.9262),
+    ("FQ-013", 0.9155),
+    ("FQ-001-P1", 0.8663),
+    ("FQ-003", 0.8513),
+]
+SIM_A_S6_PGVECTOR = [
+    ("FQ-001-P1", 0.9919),
+    ("FQ-001", 0.9173),
+    ("FQ-002", 0.8971),
+    ("FQ-005-P1", 0.8908),
+    ("FQ-015", 0.8458),
+]
+
+
+def answer(part):
+    return None if part.abstained else part.match["block_id"]
+
+
+@pytest.mark.parametrize(
+    ("overrides", "q1", "s6"),
+    [
+        ({}, "FQ-001", "FQ-001-P1"),
+        # The old default: Q1's family gap (0.0095) abstains; S-6 loses its context and swaps to the parent.
+        ({"family_margin_pgvector": 0.02}, None, "FQ-001"),
+    ],
+)
+def test_sim_a_q1_and_its_follow_up_s6_on_pgvector(adapters, overrides, q1, s6):
+    first = ask(adapters, SIM_A_Q1_PGVECTOR, "FQ-001", conf=0.99, retriever="pgvector", **overrides)
+    assert answer(first) == q1
+    follow_up = ask(
+        adapters, SIM_A_S6_PGVECTOR, "FQ-001-P1", conf=0.99, context=q1, retriever="pgvector", **overrides
+    )
+    assert answer(follow_up) == s6
 
 
 def test_family_margin_is_per_retriever(adapters):
-    close = [("FQ-001", 0.60), ("FQ-002", 0.595)]
+    close = [("FQ-001", 0.60), ("FQ-002", 0.597)]
     assert ask(adapters, close, "FQ-001", retriever="pgvector").abstained
     assert not ask(adapters, close, "FQ-001", retriever="search").abstained
     assert not ask(adapters, close, "FQ-001", retriever="pgvector", family_margin_pgvector=0.0).abstained
