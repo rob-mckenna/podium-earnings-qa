@@ -655,6 +655,32 @@ def test_chat_budget_leaves_room_for_reasoning_tokens():
     assert "max_tokens" not in client.calls[0]
 
 
+PICK_REPLY = json.dumps({"block_id": "FQ-001", "confidence": 0.91, "rationale": "r"})
+
+
+@pytest.mark.parametrize("effort", ["low", "medium", "high"])
+def test_pick_sends_the_configured_reasoning_effort(effort):
+    """M6 PR F (Rob): PICK_REASONING_EFFORT applies to the candidate pick call only."""
+    client = _FakeChat(PICK_REPLY)
+    res = AzurePicker(az_settings(pick_reasoning_effort=effort), client).pick("q", CANDS)
+    assert res.block_id == "FQ-001"
+    assert client.calls[0]["reasoning_effort"] == effort
+
+
+def test_pick_sends_no_reasoning_effort_when_the_setting_is_empty_or_unset(monkeypatch):
+    monkeypatch.delenv("PICK_REASONING_EFFORT", raising=False)
+    for settings in (az_settings(pick_reasoning_effort=""), az_settings()):
+        client = _FakeChat(PICK_REPLY)
+        AzurePicker(settings, client).pick("q", CANDS)
+        assert "reasoning_effort" not in client.calls[0]
+
+
+def test_split_never_sends_reasoning_effort():
+    client = _FakeChat(json.dumps({"parts": ["What is the MBR outlook?"]}))
+    AzureSplitter(az_settings(pick_reasoning_effort="low"), client).split("What is the MBR outlook?")
+    assert client.calls and "reasoning_effort" not in client.calls[0]
+
+
 def test_picker_abstains_when_the_reasoning_budget_returns_empty_content():
     res = AzurePicker(az_settings(), _FakeChat("")).pick("q", CANDS)
     assert res.block_id is None

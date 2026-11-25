@@ -37,6 +37,40 @@ def test_env_overrides(monkeypatch):
     assert (s.match_confidence_threshold, s.candidate_top_k) == (0.8, 3)
 
 
+@pytest.mark.parametrize(
+    ("raw", "value"), [("low", "low"), ("MEDIUM", "medium"), (" high ", "high"), ("", "")]
+)
+def test_pick_reasoning_effort_accepts_low_medium_high_or_empty(monkeypatch, raw, value):
+    monkeypatch.setenv("PICK_REASONING_EFFORT", raw)
+    assert Settings(_env_file=None, mock_azure=True).pick_reasoning_effort == value
+
+
+def test_pick_reasoning_effort_unset_sends_nothing(monkeypatch):
+    monkeypatch.delenv("PICK_REASONING_EFFORT", raising=False)
+    assert Settings(_env_file=None, mock_azure=True).pick_reasoning_effort == ""
+
+
+@pytest.mark.parametrize("raw", ["none", "minimal", "xhigh", "max", "fast"])
+def test_pick_reasoning_effort_rejects_other_values_at_load(monkeypatch, raw):
+    """'none' gave confident wrong picks in the M6 A/B; only low, medium, high or empty load."""
+    monkeypatch.setenv("PICK_REASONING_EFFORT", raw)
+    with pytest.raises(ValidationError, match="PICK_REASONING_EFFORT must be low, medium, high or empty"):
+        Settings(_env_file=None, mock_azure=True)
+
+
+def test_pick_reasoning_effort_matches_across_section_8_terraform_and_env_example():
+    import re
+
+    from app.config import REPO_ROOT
+
+    bootstrap = (REPO_ROOT / "SQUAD_BOOTSTRAP.md").read_text(encoding="utf-8")
+    app_tf = (REPO_ROOT / "infra" / "app.tf").read_text(encoding="utf-8")
+    env = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
+    assert re.search(r"^\| `PICK_REASONING_EFFORT` \| `low` \|", bootstrap, flags=re.M)
+    assert re.search(r'^\s*PICK_REASONING_EFFORT\s*=\s*"low"\s*$', app_tf, flags=re.M)
+    assert re.search(r"^PICK_REASONING_EFFORT=low$", env, flags=re.M)
+
+
 def test_invalid_threshold_rejected():
     with pytest.raises(ValidationError):
         Settings(_env_file=None, mock_azure=True, match_confidence_threshold=1.5)
