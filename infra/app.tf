@@ -63,7 +63,7 @@ locals {
     MATCH_CONFIDENCE_THRESHOLD = "0.70"
     CANDIDATE_TOP_K            = "5"
     # reasoning_effort on the candidate pick call only (M6, Rob); the splitter sends none.
-    # Empty sends nothing; low is suspended pending the 7-run check (E-101, #108 condition (a)).
+    # Empty sends nothing; low is suspended: 7-run check, E-114 confident wrong 4/7 with low, 0/7 unset.
     PICK_REASONING_EFFORT = ""
     # D3 low-retrieval-support floors (label only; never change confidence or abstain).
     LOW_RETRIEVAL_FLOOR_SEARCH   = "0.50"
