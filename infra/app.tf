@@ -36,7 +36,7 @@ locals {
     LIVE_WS_MAX_FRAMES_PER_S     = "10"
     LIVE_AUDIO_MAX_FRAME_BYTES   = "65536"
     LIVE_AUDIO_MAX_FRAMES_PER_S  = "50"
-    LIVE_SPECULATIVE_PART0       = "true"
+    LIVE_SPECULATIVE_PART0       = "false"
 
     # Shared WebSocket guard. WS_MAX_FRAME_BYTES matches uvicorn's --ws-max-size in app_command_line.
     WS_MAX_FRAME_BYTES  = "1048576"

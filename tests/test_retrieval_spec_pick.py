@@ -95,7 +95,7 @@ def adapters(ingested):
 
 
 def live(adapters, question, *, settings=None, session_id="spec-test", **kwargs):
-    core = RetrievalCore(adapters, settings or make_settings())
+    core = RetrievalCore(adapters, settings or make_settings(live_speculative_part0=True))
     published: list[tuple[int, str, dict | None, bool]] = []
 
     def on_part(i, part):
@@ -315,6 +315,12 @@ def test_no_guess_outside_live_mode_or_with_the_switch_off(adapters, mode, on):
     assert adapters.picker.questions == [S11_P0, S11_P1]
 
 
+def test_no_guess_in_live_mode_with_the_default_settings(adapters):
+    adapters.splitter = Splitter(S11_P0, S11_P1)
+    live(adapters, S11, settings=make_settings())
+    assert adapters.picker.questions == [S11_P0, S11_P1]
+
+
 def test_no_guess_when_the_heuristic_splits_without_the_model(adapters):
     adapters.splitter = None  # the model splitter must not be called
     live(adapters, "Thanks. What is the EPS range for fiscal 2027?")
@@ -331,7 +337,8 @@ def test_an_ir_rule_part0_is_never_guessed_and_stays_deterministic(adapters):
 
 def test_live_session_with_early_start_and_speculative_part0_logs_only_published_parts():
     """J + D together: nothing before the close, then one row per published part."""
-    adapters, settings = live_ingested()
+    adapters, _ = live_ingested()
+    settings = make_settings(live_speculative_part0=True)
     session, collector, clock, store = new_session(
         retrieve=RetrievalCore(adapters, settings).ask,
         store=adapters.store,
