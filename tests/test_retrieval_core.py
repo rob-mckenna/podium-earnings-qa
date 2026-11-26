@@ -768,15 +768,39 @@ def test_topic_context_is_not_used_for_ir_rules(adapters, settings):
 
 
 # --- #76 R2b (Lead decision 7135613205): part 1 is never carried; picker and guards see the part text -----
+# Exception (E-116, Rob option A, TOPIC_CARRY_PART0): part 1 with no topic word of its own is SEARCHED with
+# the topic words of the preamble the splitter dropped; its text, the picker and the guards are unchanged.
 
 Q6_PARTS = ("how much of the book has received new rates for next year", "is acuity stabilizing?")
 Q6_DROPPED_PREAMBLE = f"On Medicaid - {Q6_PARTS[0]}, and {Q6_PARTS[1]}"
 
 
 @pytest.mark.parametrize("name", ["search", "pgvector"])
-def test_t1_part_1_is_never_carried_even_when_the_splitter_dropped_its_preamble(adapters, settings, name):
+def test_t1_part_1_without_a_topic_word_is_searched_with_the_dropped_preamble_topic(adapters, settings, name):
+    adapters.splitter = keep_only(*Q6_PARTS)
+    retriever, picker = _recording(adapters, name)
+    res = RetrievalCore(adapters, settings).ask(Q6_DROPPED_PREAMBLE, retriever=name)
+    assert [p.text for p in res.parts] == list(Q6_PARTS)
+    assert retriever.queries == [f"Medicaid: {Q6_PARTS[0]}", f"Medicaid: {Q6_PARTS[1]}"]
+    # Search only: the picker sees part 1 as asked, with no carried context.
+    assert picker.questions == list(Q6_PARTS)
+    assert picker.contexts == [None, "Medicaid"]
+
+
+@pytest.mark.parametrize("name", ["search", "pgvector"])
+def test_t1_part_1_with_its_own_topic_word_is_never_carried(adapters, settings, name):
+    parts = ("is the 2027 EPS outlook de-risked", "what are the swing factors?")
+    adapters.splitter = keep_only(*parts)
+    retriever, _ = _recording(adapters, name)
+    RetrievalCore(adapters, settings).ask(f"On Medicaid - {parts[0]}, and {parts[1]}", retriever=name)
+    assert retriever.queries == [parts[0], "EPS: what are the swing factors?"]
+
+
+@pytest.mark.parametrize("name", ["search", "pgvector"])
+def test_t1_flag_off_part_1_is_never_carried_even_when_the_splitter_dropped_its_preamble(adapters, name):
     adapters.splitter = keep_only(*Q6_PARTS)
     retriever, _ = _recording(adapters, name)
+    settings = make_settings(topic_carry_part0=False)
     res = RetrievalCore(adapters, settings).ask(Q6_DROPPED_PREAMBLE, retriever=name)
     assert [p.text for p in res.parts] == list(Q6_PARTS)
     # Part 1 keeps its own text; part 2 still carries the topic from the dropped preamble.
@@ -901,7 +925,8 @@ def test_a_switch_to_a_topic_outside_the_collateral_is_not_answered(adapters, se
 E116_PART0 = "was the 88.9 in line with plan"
 E116_PART1 = "how much of the excess trend was outpatient versus behavioral"
 E116_RECORDED = {
-    # Bare part 0, as retrieved today: no FQ-003 family in the top 5 (FQ-003 itself is pgvector doc rank ~13).
+    # Bare part 0 (TOPIC_CARRY_PART0=false, the R2b behaviour): no FQ-003 family in the top 5 (FQ-003 itself
+    # is pgvector doc rank ~13).
     E116_PART0: [("FQ-005-P2", 0.929577), ("FQ-011", 0.896289), ("FQ-001-P1", 0.896104), ("FQ-016", 0.882961),
                  ("FQ-013", 0.870547)],
     # Part 0 with the dropped preamble's topic carried ("medical"; "cost" is in GENERIC_TOPIC_WORDS).
@@ -927,9 +952,11 @@ class CandidateSpy:
     def __init__(self, pick_id=None):
         self.pick_id = pick_id
         self.seen: list[list[str]] = []
+        self.asked: list[tuple[str, str | None]] = []
 
     def pick(self, question, candidates, *, context=None):
         self.seen.append([c.block_id for c in candidates])
+        self.asked.append((question, context))
         if self.pick_id in self.seen[-1]:
             return PickResult(self.pick_id, 0.9, "spy")
         return PickResult(None, 0.0, "spy abstain")
@@ -947,16 +974,23 @@ def _e116(adapters, picker, *fragments):
     return question
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="E-116 recall miss: part 0 is never topic-carried (#76 R2b), so its dropped 'on medical cost' "
-    "preamble is lost; the fix needs a Lead/Rob decision (.squad/decisions/inbox/retrieval-m6-e116.md)",
-)
 def test_e116_part0_pgvector_candidates_include_fq003_when_the_splitter_drops_the_topic(adapters, settings):
+    # Rob option A (TOPIC_CARRY_PART0, default true): part 0 names no topic, so it is searched with the
+    # dropped preamble's topic. Search only: the picker and the published part keep the split's text.
+    picker = CandidateSpy("FQ-003")
+    question = _e116(adapters, picker, E116_PART0, E116_PART1)
+    res = RetrievalCore(adapters, settings).ask(question, retriever="pgvector")
+    assert "FQ-003" in picker.seen[0]
+    assert ids(res)[0] == "FQ-003"
+    assert picker.asked[0] == (E116_PART0, None)
+    assert res.parts[0].text == E116_PART0
+
+
+def test_e116_flag_off_part0_is_searched_bare_as_before(adapters):
     picker = CandidateSpy()
     question = _e116(adapters, picker, E116_PART0, E116_PART1)
-    RetrievalCore(adapters, settings).ask(question, retriever="pgvector")
-    assert "FQ-003" in picker.seen[0]
+    RetrievalCore(adapters, make_settings(topic_carry_part0=False)).ask(question, retriever="pgvector")
+    assert picker.seen[0] == [b for b, _ in E116_RECORDED[E116_PART0]]
 
 
 def test_e116_candidate_selection_keeps_fq003_once_retrieval_sees_the_topic(adapters, settings):

@@ -66,6 +66,9 @@ locals {
     # reasoning_effort on the candidate pick call only (M6, Rob); the splitter sends none.
     # Empty sends nothing; low is suspended: 7-run check, E-114 confident wrong 4/7 with low, 0/7 unset.
     PICK_REASONING_EFFORT = ""
+    # E-116 (exception to #76 R2b; pending Rob's 8 approval): search a topic-less first part with the
+    # topic of the preamble the splitter dropped. Search only; part text unchanged. "false" = R2b.
+    TOPIC_CARRY_PART0 = "true"
     # D3 low-retrieval-support floors (label only; never change confidence or abstain).
     LOW_RETRIEVAL_FLOOR_SEARCH   = "0.50"
     LOW_RETRIEVAL_FLOOR_PGVECTOR = "0.60"

@@ -310,7 +310,8 @@ class RetrievalCore:
         session_id: str | None,
     ) -> list[_SpeculativePart0]:
         """Option D: start part 0 on each guess of its text (a guess an IR rule matches needs no model, so it
-        is not guessed). Part 0 is never rewritten by the topic carry, so a guess is retrieved as itself."""
+        is not guessed). Without TOPIC_CARRY_PART0 a guess is retrieved as itself; when part 0 is searched
+        with carried topic words, _use_speculative discards the guess and part 0 runs on its own query."""
         runs = []
         for kind, guess in zip(("clause", "body"), part0_guesses(text), strict=False):
             if match_rule(guess.text, self._rules) is not None:
@@ -371,9 +372,13 @@ class RetrievalCore:
         (e.g. "is acuity stabilizing?") is retrieved with the topic words said earlier in the question ("On
         Medicaid - ..."), including a preamble the splitter dropped. The picker still gets the part text, with
         those words as separate labelled context; guards, IR rules and the displayed part use the part text
-        (#76 R2b). The first part is never rewritten (it has no sibling to inherit from), a single-part
-        question is never rewritten (its dropped preamble is usually a pleasantry), and generic call words
-        ("quarter", "results") are never carried.
+        (#76 R2b). A single-part question is never rewritten (its dropped preamble is usually a pleasantry),
+        and generic call words ("quarter", "results") are never carried.
+
+        The first part is never rewritten (R2b), except under TOPIC_CARRY_PART0 (E-116, Rob option A): when
+        it names no topic of its own and the splitter dropped a preamble that does ("On medical cost, was the
+        88.9 in line with plan?"), it is SEARCHED with those words. Search only: its text, the picker
+        question and context, guards and IR rules are unchanged.
         """
         if len(parts) < 2:
             return [PartQuery(p.text) for p in parts]
@@ -384,7 +389,9 @@ class RetrievalCore:
         queries = []
         for p in parts:
             earlier: list[str] = []
-            if p.start > first and not topic_mentions(p.text, vocabulary, self._synonyms):
+            is_first = p.start == first
+            may_carry = not is_first or (self._s.topic_carry_part0 and p.start > 0)
+            if may_carry and not topic_mentions(p.text, vocabulary, self._synonyms):
                 # The nearest earlier stretch that names a topic: the previous part first, then further back.
                 for start in sorted({0, *(q.start for q in parts if q.start < p.start)}, reverse=True):
                     if start < p.start and (
@@ -394,7 +401,7 @@ class RetrievalCore:
             if earlier:
                 trace.get_current_span().set_attribute("podium.topic_context", True)
                 words = " ".join(earlier)
-                queries.append(PartQuery(f"{words}: {p.text}", words))
+                queries.append(PartQuery(f"{words}: {p.text}", None if is_first else words))
             else:
                 queries.append(PartQuery(p.text))
         return queries

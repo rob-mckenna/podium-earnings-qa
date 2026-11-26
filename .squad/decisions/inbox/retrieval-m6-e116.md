@@ -23,36 +23,41 @@ offsets and scores were printed.
   part 0 is retrieved with no topic word. The picker then sees five wrong-family candidates. Abstain is the usual
   outcome (20/21 in re-run 2). In one case it picked FQ-005-P2 at 0.72, and the family gap of 0.033 is above the 0.005 margin.
 
-**Proposed fix (not made: it reverses a Lead decision; needs Lead and Rob).** Let `_with_topic_context` carry into part 0
-when the text before it (`text[0:part0.start]`, the dropped preamble) names a non-generic collateral topic and part 0
-names none. Retrieval would use `medical: was the 88.9 in line with plan`, and the picker would still see the bare part
-plus a labelled context (as in #76).
-- **Recorded result:** the candidates are FQ-003 0.984127, FQ-003-P2 0.940465, FQ-006 0.939351, FQ-005-P2 0.896104,
-  FQ-005 0.877878. The FQ-003 family gap is 0.044, above the 0.005 margin.
-- **Prior Azure evidence, R2 (#76 issuecomment-7135344220, C3), the only data with part-1 carry ON:**
-  - E-116 p1: abstain → FQ-003 on pgvector, unchanged on search.
-  - SIM-A-19 p1: FQ-019-P1 → FQ-019 (acceptable, strict miss).
-  - P6 and P12: part 1 carried; no wrong answer was attributed to it.
-  - C3 failed as "outside the allowed set", not on correctness.
-- **Trial in mock:** with the fix, the new strict-xfail test XPASSes. `test_t1_*` (2) and `test_t2_*` fail by design,
-  because they pin "part 1 is never carried".
-- **Cost of the fix:**
-  - Revise t1/t2.
-  - Update the SQUAD_BOOTSTRAP §3.4 / HANDS_ON_LAB carry text.
-  - Option D discards its guess whenever part 0 is carried (`_use_speculative` already requires an uncarried query).
-  - Re-run the carry eval on Azure: 10+ runs, gate 0 confident-wrong, and SIM-A-19 p1 strict reported.
-- **Alternatives:**
-  - (b) A splitter prompt rule that keeps a lead-in topic ("On X,") with the part it introduces. This is a prompt
-    change, so it needs Rai's review. It would also need Azure eval, because the split is model output.
-  - (c) Raise `CANDIDATE_TOP_K` to about 10. This is a setting change and not recommended: FQ-003 would enter at
-    0.48 against 0.93, so it does not address the cause.
-  - I recommend the fix above, or (b), not (c).
+**Decision (Rob, option A, 2026-11-26) — implemented on #116.** `_with_topic_context` may now carry into the first
+part (part 0) behind a new flag, `TOPIC_CARRY_PART0` (proposed default `true`; **new §8 setting, pending Rob's approval**).
+- **Narrow:** only when part 0 names no collateral topic of its own and the text before it (`text[0:part0.start]`, the
+  dropped preamble) names a non-generic one. Only the SEARCH query changes (`medical: was the 88.9 in line with plan`).
+  `part.text`, the published text, the picker question (with **no** carried context for part 0), guards and IR rules are unchanged.
+  Single-part questions are still never carried. `false` = R2b exactly.
+- **Recorded result:** candidates FQ-003 0.984127, FQ-003-P2 0.940465, FQ-006 0.939351, FQ-005-P2 0.896104,
+  FQ-005 0.877878. The FQ-003 family leads by 0.044, above the 0.005 margin.
+- **Exception to R2b (#76):** recorded in `.squad/decisions.md` ("E-116 — exception to #76 R2b ...").
+- **Wiring:** `app/config.py` (`topic_carry_part0`), `.env.example`, `infra/app.tf` (`TOPIC_CARRY_PART0 = "true"`),
+  SQUAD_BOOTSTRAP §8 row and §3.4 bullet, HANDS_ON_LAB Ask section. No threshold, margin or k change.
+- **Option D:** off by default (#114). If turned on, it discards its guess whenever part 0 is carried
+  (`_use_speculative` requires an uncarried query).
+- **Prior Azure evidence (R2, #76 issuecomment-7135344220, C3), carry into the first part ON (picker saw the carried text then):**
+  E-116 p1 abstain → FQ-003 on pgvector; SIM-A-19 p1 FQ-019-P1 → FQ-019 (acceptable, strict miss); P6/P12 carried
+  with no wrong answer attributed. This fix is narrower: search only, no picker context.
+- **Gate after merge:** Azure eval re-run (search and pgvector), no new wrong answers and no accuracy drop; report SIM-A-19 p1 strict.
 
-**What this PR does.** It adds tests only, with no code, threshold, §8, setting or Terraform change.
-- `test_e116_part0_pgvector_candidates_include_fq003_when_the_splitter_drops_the_topic` replays the recorded split
-  and pgvector candidates. It is `xfail(strict=True)` and fails on the cause, because FQ-003 is not in part 0's
-  candidates. When a fix lands, it XPASSes and breaks the suite until the marker is removed.
-- `test_e116_candidate_selection_keeps_fq003_once_retrieval_sees_the_topic` passes now. It pins that candidate
-  selection (k, aggregation, family margin) keeps FQ-003 once retrieval sees the topic.
-- **Limit:** a deterministic mock cannot reproduce the live splitter's span choice. The tests use recorded split
+**Tests (tests first).**
+- `test_e116_part0_pgvector_candidates_include_fq003_when_the_splitter_drops_the_topic`: was strict-xfail, now a
+  **required pass**. Replays the recorded split and pgvector candidates; FQ-003 is in part 0's candidates and is
+  answered; the picker sees the bare part with no context; the published text is unchanged.
+- `test_e116_flag_off_part0_is_searched_bare_as_before`: flag off → the recorded bare candidates (old behaviour).
+- R2b tests: `test_t1_part_1_without_a_topic_word_is_searched_with_the_dropped_preamble_topic` (search, pgvector),
+  `test_t1_part_1_with_its_own_topic_word_is_never_carried` (search, pgvector),
+  `test_t1_flag_off_part_1_is_never_carried_even_when_the_splitter_dropped_its_preamble` (search, pgvector); t2 unchanged.
+- `test_topic_carry_part0_is_on_across_defaults_section_8_terraform_and_env_example`.
+- `test_e116_candidate_selection_keeps_fq003_once_retrieval_sees_the_topic` (unchanged): k, aggregation and the
+  family margin keep FQ-003 once retrieval sees the topic.
+- **Limit:** a deterministic mock cannot reproduce the live splitter's span choice; the tests use recorded split
   offsets and recorded Azure scores as fixtures.
+
+**Follow-up for Rai (not part of this fix): Option B.** A splitter prompt rule that keeps a lead-in topic phrase
+("On X, …") with the part it introduces. That would fix the cause upstream (the shown part would read "on medical
+cost, was the 88.9 in line with plan"), but it is a prompt change on model output, so it needs Rai's review and its own
+Azure eval. Option C (raise `CANDIDATE_TOP_K` to ~10) stays rejected: FQ-003 would enter at 0.48 against 0.93.
+
+**Housekeeping:** the diagnostic scripts in `/home/LogFiles/retrieval-e116/` on the app were deleted (2026-11-26).
