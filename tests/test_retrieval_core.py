@@ -891,3 +891,79 @@ def test_a_switch_to_a_topic_outside_the_collateral_is_not_answered(adapters, se
     europe = res.parts[1]
     assert europe.text == europe_text  # the displayed part is never rewritten
     assert not europe.deterministic and europe.abstained and europe.match is None
+
+
+# --- M6 E-116 (Azure re-run 2): pgvector part 0 recall when the live splitter drops the topic preamble -----
+# Recorded on Azure (deployed 9b7ee5c, 2026-11-26, read-only): the live splitter returned E-116 part 0 as
+# the span "was the 88.9 in line with plan" (17-47 of the normalised question), dropping "on medical cost, ".
+# Values are the pgvector block candidates `RetrievalCore._candidates` produced per retrieval query (k = 5).
+
+E116_PART0 = "was the 88.9 in line with plan"
+E116_PART1 = "how much of the excess trend was outpatient versus behavioral"
+E116_RECORDED = {
+    # Bare part 0, as retrieved today: no FQ-003 family in the top 5 (FQ-003 itself is pgvector doc rank ~13).
+    E116_PART0: [("FQ-005-P2", 0.929577), ("FQ-011", 0.896289), ("FQ-001-P1", 0.896104), ("FQ-016", 0.882961),
+                 ("FQ-013", 0.870547)],
+    # Part 0 with the dropped preamble's topic carried ("medical"; "cost" is in GENERIC_TOPIC_WORDS).
+    f"medical: {E116_PART0}": [("FQ-003", 0.984127), ("FQ-003-P2", 0.940465), ("FQ-006", 0.939351),
+                               ("FQ-005-P2", 0.896104), ("FQ-005", 0.877878)],
+    # The eval-set part text, which keeps the topic.
+    f"on medical cost, {E116_PART0}": [("FQ-003", 1.0), ("FQ-003-P2", 0.976062), ("FQ-003-P1", 0.931786),
+                                       ("FQ-026", 0.862638), ("FQ-005-P2", 0.838664)],
+    E116_PART1: [("FQ-003-P1", 0.991935), ("FQ-003", 0.960689), ("FQ-009", 0.91776), ("FQ-003-P2", 0.833055),
+                 ("FQ-019", 0.755967)],
+}  # fmt: skip
+
+
+class E116RecordedPgvector:
+    name = "pgvector"
+
+    def search(self, query, k, context=None, query_vector=None):
+        assert query in E116_RECORDED, "no recording for this retrieval query"
+        return [Candidate(b, s, "t", "variant") for b, s in E116_RECORDED[query]][:k]
+
+
+class CandidateSpy:
+    def __init__(self, pick_id=None):
+        self.pick_id = pick_id
+        self.seen: list[list[str]] = []
+
+    def pick(self, question, candidates, *, context=None):
+        self.seen.append([c.block_id for c in candidates])
+        if self.pick_id in self.seen[-1]:
+            return PickResult(self.pick_id, 0.9, "spy")
+        return PickResult(None, 0.0, "spy abstain")
+
+
+def _e116(adapters, picker, *fragments):
+    question = next(
+        json.loads(line)
+        for line in (DATA_DIR / "eval_set.jsonl").read_text(encoding="utf-8").splitlines()
+        if '"E-116"' in line
+    )["question"]
+    adapters.splitter = keep_only(*fragments)
+    adapters.retrievers = {**adapters.retrievers, "pgvector": E116RecordedPgvector()}
+    adapters.picker = picker
+    return question
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="E-116 recall miss: part 0 is never topic-carried (#76 R2b), so its dropped 'on medical cost' "
+    "preamble is lost; the fix needs a Lead/Rob decision (.squad/decisions/inbox/retrieval-m6-e116.md)",
+)
+def test_e116_part0_pgvector_candidates_include_fq003_when_the_splitter_drops_the_topic(adapters, settings):
+    picker = CandidateSpy()
+    question = _e116(adapters, picker, E116_PART0, E116_PART1)
+    RetrievalCore(adapters, settings).ask(question, retriever="pgvector")
+    assert "FQ-003" in picker.seen[0]
+
+
+def test_e116_candidate_selection_keeps_fq003_once_retrieval_sees_the_topic(adapters, settings):
+    # k, the per-block aggregation and the pgvector family margin (0.005) do not drop FQ-003 when the part
+    # keeps its topic: the miss above is in the retrieval query, not in candidate selection.
+    picker = CandidateSpy("FQ-003")
+    question = _e116(adapters, picker, f"on medical cost, {E116_PART0}", E116_PART1)
+    res = RetrievalCore(adapters, settings).ask(question, retriever="pgvector")
+    assert picker.seen[0][0] == "FQ-003" and len(picker.seen[0]) == settings.candidate_top_k
+    assert ids(res)[0] == "FQ-003"
