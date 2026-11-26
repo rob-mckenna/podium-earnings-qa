@@ -66,9 +66,10 @@ def test_pick_reasoning_effort_matches_across_section_8_terraform_and_env_exampl
     bootstrap = (REPO_ROOT / "SQUAD_BOOTSTRAP.md").read_text(encoding="utf-8")
     app_tf = (REPO_ROOT / "infra" / "app.tf").read_text(encoding="utf-8")
     env = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
-    assert re.search(r"^\| `PICK_REASONING_EFFORT` \| `low` \|", bootstrap, flags=re.M)
-    assert re.search(r'^\s*PICK_REASONING_EFFORT\s*=\s*"low"\s*$', app_tf, flags=re.M)
-    assert re.search(r"^PICK_REASONING_EFFORT=low$", env, flags=re.M)
+    # low is suspended pending the 7-run check (Rob, M6): every source must send nothing.
+    assert re.search(r'^\| `PICK_REASONING_EFFORT` \| `""` \|', bootstrap, flags=re.M)
+    assert re.search(r'^\s*PICK_REASONING_EFFORT\s*=\s*""\s*$', app_tf, flags=re.M)
+    assert re.search(r"^PICK_REASONING_EFFORT=$", env, flags=re.M)
 
 
 def test_invalid_threshold_rejected():
