@@ -61,7 +61,7 @@ appear in the index, embeddings, prompts, Executive API responses or Executive p
 | Grading: `missing` recall | ≥ 90% | `practice_answers.jsonl` |
 | Grading: false-incorrect rate (points labelled covered/partial judged incorrect) | ≤ 5% | `practice_answers.jsonl` |
 | Grading: wrong-figure detection | 100% | `practice_answers.jsonl` (`wrong_figure`) |
-| Live: p95 question end → first candidate | ≤ 2.5 s | `live_simulation_script.json` |
+| Live gate: question close → first candidate (p95, max reported beside it; last-word latency also reported; see `SQUAD_BOOTSTRAP.md` §3.7) | single-part ≤ 2500 ms (n ≥ 100); multi-part ≤ 3500 ms (PROVISIONAL while n < 30; n = 0 not valid) | `live_simulation_script.json` |
 
 Mock mode reports the same metrics but is not held to the Azure targets, except: redirect recall 100%,
 wrong-figure detection 100% and false-incorrect ≤ 5% (all deterministic).

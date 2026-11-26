@@ -216,9 +216,9 @@ question text (+ optional context_block_id from the previous question)
 - Return per-stage timings: `rules_ms`, `split_ms`, `embed_ms`, `search_ms`, `pick_ms`, `pg_ms`, `total_ms`.
 - **Topic carry (#66, #76 R2b, E-116):** a later part that names no topic of its own is retrieved with the topic words said earlier in the question (including a preamble the splitter dropped); the picker gets the part text plus those words as labelled context. The first part is never carried (R2b) unless `TOPIC_CARRY_PART0=true` (§8, pending Rob's approval): then a first part with no topic word is searched with the dropped preamble's topic, with no picker context. `text` is never changed.
 - **Speculative part 0 (live only, M6 option D, `LIVE_SPECULATIVE_PART0`, off by default):** Rob turned it off
-  after the M6 Azure re-run 2 of J + D: search p95 was 3054 ms with D on and 3457 ms with it off   (old single
-    wait-inclusive gate 2500 ms, missed either way; §3.7 now has the split gate), and D on added one confident wrong answer (E-116, pgvector, run 7, part 0 → FQ-005-P2 at
-  0.72) never seen with D off (numbers in
+  after the M6 Azure re-run 2 of J + D: search p95 was 3054 ms with D on and 3457 ms with it off (old single
+  wait-inclusive gate 2500 ms, missed either way; §3.7 now has the split gate), and D on added one confident
+  wrong answer (E-116, pgvector, run 7, part 0 → FQ-005-P2 at 0.72) never seen with D off (numbers in
   [`retrieval-m6-spec-off.md`](.squad/decisions/inbox/retrieval-m6-spec-off.md)). The code path stays; with
   `true`, when the chat model splitter runs,
   part 0 is answered in parallel on at most two guesses of its text: the question body (from the first
