@@ -394,10 +394,12 @@ and that the text is the approved collateral, word for word. It shows its **Conf
 and weak-retrieval labels from Module 4; after a guard swap the badge names the block the confidence belongs to, for
 example "Confidence 87% · for FQ-001-P1"). An abstain reads "No approved answer — IR alerted" with the hint "Podium
 found no approved answer above the 70% threshold and did not guess. Use Override… to choose one, or answer without
-the iPad."; any near misses are listed as *Closest approved answers (not proposed)*. As soon as Podium detects a
-question it lists the question and its parts, and each part reads "Searching approved answers…" with a small
-spinner (its heading says *searching*) until its proposal or abstain arrives; it never shows answer text or
-candidates while searching. A screen reader hears "Question N: searching approved answers." once, and only if the
+the iPad."; any near misses are listed as *Closest approved answers (not proposed)*. As soon as the analyst's
+question ends, the console adds the question, by number only, reading "Searching approved answers…" with a small
+spinner; once Podium has split the question it shows the question's words and its parts, and each part reads
+"Searching approved answers…" (its heading says *searching*) until its proposal or abstain arrives. It never
+shows answer text or candidates while searching, and nothing changes on the iPad. A screen reader hears
+"Question N: searching approved answers." once, and only if the
 lookup is still running after a moment. If the console loses its connection the searching line goes; after the
 reconnect it comes back for parts still being looked up. A part with no proposal that is not being looked up (for
 example one IR already overrode) reads "No Podium proposal yet." Each part of a multi-part
@@ -419,7 +421,7 @@ latest one. Reload either page mid-call: it redraws the display, the open candid
 
 | Moment in SIM-A | Expected |
 |---|---|
-| Operator intro, then Avery Chen asks about the EPS range | Transcript streams; at question end candidates appear (≤ 2.5 s); **FQ-001** proposed. Click **Confirm** → iPad shows FQ-001 within ~300 ms |
+| Operator intro, then Avery Chen asks about the EPS range | Transcript streams; about 0.7 s after she stops, the console shows the question as searching, and candidates follow (single-part target ≤ 2.5 s after that); **FQ-001** proposed. Click **Confirm** → iPad shows FQ-001 within ~300 ms |
 | "What gets you to the top end versus the bottom end?" then "how much of that lands in the first half?" | Follow-up → **FQ-001-P1**; nested follow-up → **FQ-001-P2** |
 | Taylor Brooks' two-part medical cost question, then crosstalk | Two parts: **FQ-003** and **FQ-003-P1**; the "Sorry - go ahead" crosstalk is not treated as a question; reminder **Medical cost ratio** |
 | Riley Park: selling season + 340B contract pharmacy | **FQ-007** and **FQ-025-P1**; reminder card **340B** on the console; tap **Show to executive** and it appears on the iPad |
@@ -458,8 +460,14 @@ and the Audit rows (`selection_audit`) are deleted after the same window; transc
 
 | Measure | Target |
 |---|---|
-| Question end → first candidate (p95) | ≤ 2.5 s |
+| Question close → first candidate, single-part questions (p95, ≥ 100 samples) | ≤ 2.5 s |
+| Question close → first candidate, multi-part questions (p95) | ≤ 3.5 s |
 | IR click → iPad render | < 300 ms |
+
+The question closes about 0.7 s after the analyst's last words (the end-of-question wait, reported separately
+as `question_end_ms`). Single-part and multi-part go by how many parts Podium published for the question. This
+split target is a deliberate change from the original single 2.5 s target (Rob, M6), not a result: it counts as
+met only after an Azure run with at least 100 single-part samples.
 
 ✅ **Checkpoint:** 17 questions (20 sub-questions) handled, reminders shown, override reflected, audit complete.
 
@@ -476,7 +484,7 @@ and the Audit rows (`selection_audit`) are deleted after the same window; transc
 | Redirect recall | 100% |
 | Grading: `missing` recall | ≥ 90% |
 | Grading: false-incorrect on correct paraphrases | ≤ 5% |
-| Live: p95 question end → candidate | ≤ 2.5 s |
+| Live: p95 question close → first candidate | single-part ≤ 2.5 s (≥ 100 samples); multi-part ≤ 3.5 s |
 
 Compare **search** vs **pgvector**: synonym recall and multi-part coverage usually favour Azure AI Search
 (semantic ranker + synonym map); discuss what it would take to augment an existing pgvector app instead. Change

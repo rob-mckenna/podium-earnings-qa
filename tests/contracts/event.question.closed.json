@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "event.question.closed.json",
+  "title": "Analyst question closed (timing only, before the split); IR/Admin only. The envelope ts is the close time.",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "question.closed"
+    },
+    "data": {
+      "$ref": "#/$defs/data"
+    }
+  },
+  "$defs": {
+    "data": {
+      "type": "object",
+      "required": [
+        "question_id"
+      ],
+      "properties": {
+        "question_id": {
+          "$ref": "common.json#/$defs/question_id"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
