@@ -214,7 +214,12 @@ question text (+ optional context_block_id from the previous question)
   and index the same documents; this mirrors "augment an existing pgvector app" versus "move retrieval to
   Azure AI Search", and the evaluation compares them (§3.8).
 - Return per-stage timings: `rules_ms`, `split_ms`, `embed_ms`, `search_ms`, `pick_ms`, `pg_ms`, `total_ms`.
-- **Speculative part 0 (live only, M6 option D, `LIVE_SPECULATIVE_PART0`):** when the chat model splitter runs,
+- **Speculative part 0 (live only, M6 option D, `LIVE_SPECULATIVE_PART0`, off by default):** Rob turned it off
+  after the M6 Azure re-run 2 of J + D: search p95 was 3054 ms with D on and 3457 ms with it off (gate 2500 ms,
+  missed either way), and D on added one confident wrong answer (E-116, pgvector, run 7, part 0 → FQ-005-P2 at
+  0.72) never seen with D off (numbers in
+  [`retrieval-m6-spec-off.md`](.squad/decisions/inbox/retrieval-m6-spec-off.md)). The code path stays; with
+  `true`, when the chat model splitter runs,
   part 0 is answered in parallel on at most two guesses of its text: the question body (from the first
   sentence ending in "?") and its first clause (up to the first ", and <question word>"-style join), each
   without a leading "And/So/Also/Then" or "First,/Second,". A guess's answer is used only if the split's part 0
@@ -958,7 +963,7 @@ resumable by its owner within `REHEARSAL_RESUME_GRACE_S`. Only 1008 tells the pa
 | `LIVE_VIEWERS_COALESCE_MS` | `1000` | At most one `viewers.updated` per window per session; changes within it are merged and only the merged event is stored (§7) |
 | `LIVE_MIC_COMMIT_SILENCE_MS` | `700` | Microphone mode: the app commits the transcription audio buffer at each pause of at least this long (`turn_detection: null`, no server VAD; Rob, S4) |
 | `LIVE_MIC_FORCE_COMMIT_MS` | `3000` | Microphone mode: forced commit when this long passes without one (Rob, S4) |
-| `LIVE_SPECULATIVE_PART0` | `true` | Live mode (M6 option D, Rob): while the chat model splitter runs, part 0 is answered on guesses of its text (§3.4); a guess's answer is used only if the split's part 0 has the same words, otherwise part 0 is answered on its own text as before. `false` = off |
+| `LIVE_SPECULATIVE_PART0` | `false` | Live mode (M6 option D, Rob): `true` = while the chat model splitter runs, part 0 is answered on guesses of its text (§3.4); a guess's answer is used only if the split's part 0 has the same words, otherwise part 0 is answered on its own text as before. Off by default since the M6 Azure re-run 2: J + D missed the 2500 ms gate (search p95 3054 ms on, 3457 ms off) and D on added one confident wrong answer (E-116); see [`retrieval-m6-spec-off.md`](.squad/decisions/inbox/retrieval-m6-spec-off.md) |
 | `WS_MAX_FRAME_BYTES` | `1048576` | Shared WebSocket guard (S1), every app socket: per-frame cap, close 1009 `too_big`; endpoint caps below only lower it |
 | `WS_MAX_FRAMES_PER_S` / `WS_FRAME_BURST` | `50` / `100` | Guard frame-rate token bucket (rate / burst); over it closes 1013 `rate_limited` |
 | `WS_MAX_BYTES_PER_S` | `524288` | Guard byte-rate token bucket; over it closes 1013 `rate_limited` |

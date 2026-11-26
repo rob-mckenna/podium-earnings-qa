@@ -80,7 +80,8 @@ class Settings(BaseSettings):
     live_mic_force_commit_ms: int = 3000
     # M6 option D (Rob): while the model splitter runs on a live question, answer part 0 on guesses of its
     # text; a guess's answer is used only if the split's part 0 has the same words (app.retrieval.speculate).
-    live_speculative_part0: bool = True
+    # Off by default since the M6 Azure re-run 2 (J + D missed the gate and D added a confident wrong answer).
+    live_speculative_part0: bool = False
     speech_diarization_enabled: bool = False
     speech_resource_id: str = ""
 
