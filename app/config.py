@@ -102,6 +102,11 @@ class Settings(BaseSettings):
     # default). The splitter never sends it. App Service and .env.example set it empty; `low` is suspended
     # (E-114 confident wrong 4/7 with `low` in the 7-run cause check, 0/7 unset; SQUAD_BOOTSTRAP.md 8).
     pick_reasoning_effort: str = ""
+    # E-116 (Rob option A, exception to #76 R2b; pending Rob's 8 approval): the first part of a multi-part
+    # question that names no topic of its own is SEARCHED with the topic words of a preamble the splitter
+    # dropped ("On medical cost, was the 88.9 in line with plan?"). Its text, picker and guards are unchanged.
+    # false = R2b: the first part is never carried.
+    topic_carry_part0: bool = True
     # Guard 1: an if-pressed child must beat its own parent by this retrieval score when no context block.
     # Per retriever, in each retriever's own score units. search = semantic reranker score / 4, so 0.25 is one
     # documented relevance band (learn.microsoft.com/azure/search/semantic-search-overview); pgvector scores

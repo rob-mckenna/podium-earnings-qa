@@ -1014,6 +1014,28 @@ awaiting confirm; clear/offline affect the iPad only for the part on display; a 
   `89c491a` (5/5 on search for each); the part was not carried; aggregate pgvector 115 correct / 22 abstain /
   0 confident-wrong against 116 / 22 / 0 in R2 OFF. Waived as picker variance; #76 approved on R2b.
 
+### 2026-11-26: E-116 — exception to #76 R2b: a topic-less first part is searched with the dropped preamble's topic (`TOPIC_CARRY_PART0`)
+**By:** Retrieval (Rob chose option A on PR #116) · **Status:** implemented on #116; the new §8 setting is **pending Rob's approval**
+- **Exception to:** "#76 topic carry targets parts 2+ only" (above; Lead decision #76 issuecomment-7135613205). That
+  rule still holds when the flag is off, and when the first part names a topic of its own.
+- **Rule (Rob's conditions):** with `TOPIC_CARRY_PART0=true` (proposed default), the first part (part 0 in code) of a multi-part question
+  that names no collateral topic is **searched** (embed + retrieval only) with the non-generic topic words of the
+  text before it, which is the preamble the splitter dropped. The part `text`, the published text, the picker question,
+  the guards and IR rules are unchanged; the picker gets **no** carried context for the first part. Single-part questions
+  are still never carried. `false` restores R2b exactly.
+- **Evidence (Azure, read-only, deployed 9b7ee5c, 2026-11-26):** the live splitter returns E-116 part 0 as
+  `was the 88.9 in line with plan` and drops `on medical cost, `. Bare-part pgvector candidates: FQ-005-P2 .930,
+  FQ-011 .896, FQ-001-P1 .896, FQ-016 .883, FQ-013 .871 (no FQ-003 family; re-run 2 run 7 was confident wrong
+  FQ-005-P2 at 0.72, 20/21 abstain). Searched as `medical: was the 88.9 in line with plan`: FQ-003 .984,
+  FQ-003-P2 .940, FQ-006 .939, FQ-005-P2 .896, FQ-005 .878. k, aggregation, HNSW, embeddings and the 0.005
+  family margin were ruled out (`.squad/decisions/inbox/retrieval-m6-e116.md`).
+- **Why it is safe to narrow R2b here:** R2b was about C3, where the carry rewrote what the picker saw. This exception
+  changes only the search query, and only when the first part has no topic word of its own, so a first part that names its own
+  topic is unaffected. Option D (now off) discards its guess whenever part 0 is carried.
+- **Gate:** an Azure eval re-run after merge (search and pgvector) with no new wrong answers and no accuracy drop.
+- **Follow-up (not in this fix):** Option B, the splitter prompt keeps a lead-in topic phrase ("On X, …") with the
+  part it introduces. This is for Rai's review.
+
 ### 2026-11-24: M6 S2 live pipeline (Backend)
 **By:** Backend
 **What:** `app/live/session.py` is a transport-free `LiveSession`. Transcript partials/finals go in, and `(stream, frame)` pairs come out to subscribers.
