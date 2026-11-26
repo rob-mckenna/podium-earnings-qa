@@ -421,7 +421,7 @@ latest one. Reload either page mid-call: it redraws the display, the open candid
 
 | Moment in SIM-A | Expected |
 |---|---|
-| Operator intro, then Avery Chen asks about the EPS range | Transcript streams; about 0.7 s after she stops, the console shows the question as searching, and candidates follow (single-part target ≤ 2.5 s after that); **FQ-001** proposed. Click **Confirm** → iPad shows FQ-001 within ~300 ms |
+| Operator intro, then Avery Chen asks about the EPS range | Transcript streams; about 0.7 s after she stops, the console shows the question as searching, and candidates follow within about 3.2 s of her last word (single-part, p95); **FQ-001** proposed. Click **Confirm** → iPad shows FQ-001 within ~300 ms |
 | "What gets you to the top end versus the bottom end?" then "how much of that lands in the first half?" | Follow-up → **FQ-001-P1**; nested follow-up → **FQ-001-P2** |
 | Taylor Brooks' two-part medical cost question, then crosstalk | Two parts: **FQ-003** and **FQ-003-P1**; the "Sorry - go ahead" crosstalk is not treated as a question; reminder **Medical cost ratio** |
 | Riley Park: selling season + 340B contract pharmacy | **FQ-007** and **FQ-025-P1**; reminder card **340B** on the console; tap **Show to executive** and it appears on the iPad |
@@ -460,14 +460,18 @@ and the Audit rows (`selection_audit`) are deleted after the same window; transc
 
 | Measure | Target |
 |---|---|
-| Question close → first candidate, single-part questions (p95, ≥ 100 samples) | ≤ 2.5 s |
-| Question close → first candidate, multi-part questions (p95) | ≤ 3.5 s |
+| Analyst's last word → first candidate, single-part questions (p95; what you see) | about 3.2 s |
+| Analyst's last word → first candidate, multi-part questions (p95; what you see) | about 4.2 s |
+| Gate: question close → first candidate, single-part questions (p95, ≥ 100 samples) | ≤ 2.5 s |
+| Gate: question close → first candidate, multi-part questions (p95, ≥ 1 sample; provisional below 30) | ≤ 3.5 s |
 | IR click → iPad render | < 300 ms |
 
-The question closes about 0.7 s after the analyst's last words (the end-of-question wait, reported separately
-as `question_end_ms`). Single-part and multi-part go by how many parts Podium published for the question. This
-split target is a deliberate change from the original single 2.5 s target (Rob, M6), not a result: it counts as
-met only after an Azure run with at least 100 single-part samples.
+The question closes about 0.7 s after the analyst's last word (the end-of-question wait, reported separately
+as `question_end_ms`). The gate is timed from the close, so it leaves that wait out; the last-word rows add it
+back and are the numbers to quote when you demo or describe Podium. The eval report shows p95 and max for both.
+Single-part and multi-part go by how many parts Podium published for the question. This split target is a
+deliberate change from the original single 2.5 s target (Rob, M6), not a result: it counts as met only after an
+Azure run with at least 100 single-part samples.
 
 ✅ **Checkpoint:** 17 questions (20 sub-questions) handled, reminders shown, override reflected, audit complete.
 
@@ -484,7 +488,8 @@ met only after an Azure run with at least 100 single-part samples.
 | Redirect recall | 100% |
 | Grading: `missing` recall | ≥ 90% |
 | Grading: false-incorrect on correct paraphrases | ≤ 5% |
-| Live: p95 question close → first candidate | single-part ≤ 2.5 s (≥ 100 samples); multi-part ≤ 3.5 s |
+| Live: p95 analyst's last word → first candidate (what you see) | single-part about 3.2 s; multi-part about 4.2 s |
+| Live gate: p95 question close → first candidate | single-part ≤ 2.5 s (≥ 100 samples); multi-part ≤ 3.5 s (≥ 1 sample) |
 
 Compare **search** vs **pgvector**: synonym recall and multi-part coverage usually favour Azure AI Search
 (semantic ranker + synonym map); discuss what it would take to augment an existing pgvector app instead. Change

@@ -1324,7 +1324,7 @@ Copy for Rai review: "Podium proposal", "No approved answer — IR alerted", the
 **Why:** Rob's call; the live-region markup is already verified automatically.
 
 ### 2026-11-26: M6 latency gate split — a DELIBERATE GATE CHANGE, not a pass (decided by Rob McKenna)
-**By:** Rob McKenna (recorded by Lead) · **Status:** accepted by Rob; wording pending his approval of this PR; **not yet passed** · **Refs:** #62, #7 (D2),
+**By:** Rob McKenna (recorded by Lead; revised by Retrieval after Tester's review) · **Status:** accepted by Rob, including the from-close gate definition (explicit OK, 2026-11-26); wording pending his approval of this PR; **not yet passed** · **Refs:** #62, #7 (D2), #117,
 Tester `m6-azure-rerun2.md`, Lead `m6-latency-gate-options.md` (options A + E) · **PR:** this contract PR into
 `squad/m6-live`
 **Supersedes:** the single D2 gate "p95 question-end → first candidate ≤ 2.5 s, ≥ 100 samples" (SQUAD_BOOTSTRAP
@@ -1338,24 +1338,44 @@ Tester `m6-azure-rerun2.md`, Lead `m6-latency-gate-options.md` (options A + E) �
   `question_end_ms`. Proposals, abstains and rule redirects all count.
 - **Buckets** by the part count the server published in `question.detected` (not the script label):
   single-part p95 ≤ **2500 ms**, valid only with **≥ 100 single-part samples**; multi-part p95 ≤ **3500 ms**,
-  one sample per multi-part question, no minimum, n reported. Parts 1+ are reported, not gated. The report lists
-  every question whose published part count differs from its labelled `parts`.
+  one sample per multi-part question, n reported. **An empty multi-part bucket (n = 0) is NOT VALID**, not a
+  pass (Tester fix (a)), and the multi-part result is labelled **PROVISIONAL while n < 30**. Parts 1+ are
+  reported, not gated. The report lists every question whose published part count differs from its labelled
+  `parts`, and the single-part p95 bucketed by label.
+- **Timed from the question close: a DELIBERATE GATE DEFINITION, with Rob's explicit OK (2026-11-26).** This
+  is a **second loosening**, separate from the split: the ~700 ms end-of-question wait (`question_end_ms`, p95
+  706–707 ms in re-run 2) is taken out of the gate. On the old wait-inclusive formula, J only, single-part
+  search p95 is **2661 ms → fail**; on the from-close metric it is 1960 ms. Rob's J acknowledgement covered only
+  how `candidates_emit_ms` is defined; he approved removing the wait from the gate explicitly in this revision.
+  In terms of the analyst's last word the budgets are about **3.2 s single-part and 4.2 s multi-part**.
+- **Reporting:** for each bucket the report gives n, p50, and **p95 with the max beside it** for both
+  - **question-close latency** (part 0's `candidates_emit_ms`): the gate; and
+  - **last-word latency** (`question_end_ms` + part 0's `candidates_emit_ms`): what the user perceives.
+- **External materials** (customer-facing or demo talk tracks, HANDS_ON_LAB, any latency claim) **quote
+  last-word latency, not the gate number** (or both, clearly labelled).
 - Scripted mode, Azure, ×1, wall clock, `search` gated (pgvector reported). Nearest-rank p95.
-- **Pass needs** both buckets within budget and the single-part minimum. Re-run 2 had too few single-part
-  samples (by published count: A 96, B 95), so **the split gate is not passed**. The next check is an 8-run Azure
-  run with D off (about 108 single-part samples), and it needs Rob's go.
+- **Pass needs** both buckets within budget, the single-part minimum and multi-part n ≥ 1. Re-run 2 had too few
+  single-part samples (by published count: A 96, B 95), so **the split gate is not passed**. The next check is an
+  8-run Azure run with D off (about 108 single-part samples), and it needs Rob's go.
 - **For reference only, not a pass:** re-run 2 recomputed on this metric (search, part 0 from the close): J + D
-  single 1342 / multi 3005 ms; J only single 1960 / multi 3246 ms (n 95 / 24, multi max 5040).
-**Why:** single-part questions are within budget on J alone. The tail is the model split on multi-part
-questions, which J and D cannot hide. Rob accepts a separate, looser budget for multi-part questions rather than
-more pipeline work now.
+  single 1342 / multi 3005 ms; J only single 1960 (max 2580) / multi 3246 ms (max 5040) (n 95 / 24; multi
+  PROVISIONAL). Last-word (old formula, published buckets): J + D 2045 / 3708 ms; J only 2661 / 3948 ms.
+- **Follow-up (#117):** trial a ~500 ms end-of-question silence threshold, with a mid-sentence-split test, to
+  bring last-word latency down without closing questions early.
+**Why:** on the from-close metric single-part questions are within budget on J alone (on the old
+wait-inclusive formula they are not: 2661 ms). The tail is the model split on multi-part questions, which J and
+D cannot hide. Rob accepts a separate, looser budget for multi-part questions and a gate timed from the close
+rather than more pipeline work now; last-word latency stays visible in every report and is the number quoted
+externally.
 
 ### 2026-11-26: `candidates_emit_ms` is measured from the question close (J)
 **By:** Rob McKenna (acknowledged with option J; recorded by Lead) · **Status:** accepted
 **What:** `candidates_emit_ms` runs from the question close (the silence window ending; `question.closed`) to
 the part's `candidates.updated`. It is never negative. Time an early-started run spent before the close is not
 counted. Written into SQUAD_BOOTSTRAP §3.7 "Latency stages" (it was only in Backend's inbox note
-`backend-m6-early-start.md` item 3). This is the gate sample above.
+`backend-m6-early-start.md` item 3). This is the gate sample above. Rob's J acknowledgement covered this
+definition only; taking the end-of-question wait out of the gate is his separate, explicit OK recorded in the
+gate entry above.
 
 ### 2026-11-26: `question.closed` live event (IR only, timing only) — §7 contract change (decided by Rob McKenna)
 **By:** Rob McKenna (contract by Lead) · **Status:** accepted by Rob; contract wording pending his approval of this PR · **Refs:** Frontend

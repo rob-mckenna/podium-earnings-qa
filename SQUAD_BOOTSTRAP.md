@@ -215,8 +215,8 @@ question text (+ optional context_block_id from the previous question)
   Azure AI Search", and the evaluation compares them (§3.8).
 - Return per-stage timings: `rules_ms`, `split_ms`, `embed_ms`, `search_ms`, `pick_ms`, `pg_ms`, `total_ms`.
 - **Speculative part 0 (live only, M6 option D, `LIVE_SPECULATIVE_PART0`, off by default):** Rob turned it off
-  after the M6 Azure re-run 2 of J + D: search p95 was 3054 ms with D on and 3457 ms with it off (gate 2500 ms,
-  missed either way), and D on added one confident wrong answer (E-116, pgvector, run 7, part 0 → FQ-005-P2 at
+  after the M6 Azure re-run 2 of J + D: search p95 was 3054 ms with D on and 3457 ms with it off   (old single
+    wait-inclusive gate 2500 ms, missed either way; §3.7 now has the split gate), and D on added one confident wrong answer (E-116, pgvector, run 7, part 0 → FQ-005-P2 at
   0.72) never seen with D off (numbers in
   [`retrieval-m6-spec-off.md`](.squad/decisions/inbox/retrieval-m6-spec-off.md)). The code path stays; with
   `true`, when the chat model splitter runs,
@@ -356,10 +356,19 @@ input: scripted simulation (default, deterministic) | microphone
     is published before the close.
   - **`candidates_emit_ms`** is measured from the question close to that part's `candidates.updated`, never
     negative. Time an early-started run spent before the close is not counted, and the silence wait is not in
-    it: the wait is `question_end_ms`, reported separately (Rob acknowledged this with J).
+    it: the wait is `question_end_ms`, reported separately. (Rob acknowledged this definition with J; using it
+    as the gate sample, which takes the wait out of the gate, is the separate decision below.)
+  - **Last-word latency** = `question_end_ms` + part 0's `candidates_emit_ms` for the same question: the time
+    from the analyst's last word (last analyst final) to the first candidate. This is what the user perceives.
 - **Latency gate (D2, gating; a deliberate gate change by Rob, 2026-11-26, replacing the single "p95
   question-end → first candidate ≤ 2.5 s"):** scripted mode on Azure at ×1, wall clock, `search` retriever
   (pgvector is reported, not gated); mic end-to-end is reported only.
+  - **Timed from the question close: a DELIBERATE GATE DEFINITION, explicitly approved by Rob (2026-11-26).**
+    The gate leaves out the ~700 ms end-of-question wait (`question_end_ms`, p95 706–707 ms in M6 Azure re-run
+    2). This is a second loosening on top of the split: on the old wait-inclusive formula, J only, single-part
+    search p95 is 2661 ms and fails 2500. In last-word terms the budgets are about **3.2 s single-part** and
+    **4.2 s multi-part**. External materials (customer-facing or demo talk tracks, HANDS_ON_LAB, any latency
+    claim) quote last-word latency, not the gate number.
   - **Sample:** one per detected question: part 0's `candidates_emit_ms` (part 0 is always published first).
     Proposals, abstains and IR rule redirects all count; a question the session ended on before part 0 was
     published has no sample. Parts 1+ are reported per part index, not gated.
@@ -370,9 +379,17 @@ input: scripted simulation (default, deterministic) | microphone
   - **Single-part:** p95 ≤ **2500 ms**, valid only with **≥ 100 single-part samples** (7 runs of SIM-A + SIM-B
     give about 95, so the check uses 8 runs).
   - **Multi-part:** p95 ≤ **3500 ms** over every multi-part sample of the same run, one per question (about 3
-    per SIM-A + SIM-B run). It has no sample minimum; the report gives its n.
-  - **Pass** needs both buckets within budget, the single-part minimum met, and the usual run validity
-    (`MOCK_AZURE=false`). Otherwise the gate is *not valid* or *failed*, never passed. p95 is nearest rank.
+    per SIM-A + SIM-B run). An empty multi-part bucket (**n = 0**) is **not valid**, never a vacuous pass.
+    While **n < 30** the multi-part result is labelled **PROVISIONAL** (at about 24–27 samples nearest-rank p95
+    is the 2nd-largest value).
+  - **Pass** needs both buckets within budget, the single-part minimum met, multi-part n ≥ 1, and the usual run
+    validity (`MOCK_AZURE=false`). Otherwise the gate is *not valid* or *failed*, never passed. p95 is nearest
+    rank.
+  - **Report, for each bucket (n and p50 too):**
+    - **question-close p95 and max** (part 0's `candidates_emit_ms`): the gate;
+    - **last-word p95 and max** (`question_end_ms` + part 0's `candidates_emit_ms`): what the user perceives;
+    - plus `question_end_ms` on its own, the label-vs-published mismatch list, and the single-part p95 bucketed
+      by script label, so a split change that moves slow questions into the looser bucket shows as a number.
   - Until an Azure run meets the single-part minimum, the split gate is recorded as a deliberate gate change
     that has **not been passed**.
 - **Low retrieval support (D3, S7 #76):** every AskResult part — and so every `candidates.updated` part —
@@ -405,7 +422,7 @@ Admin page + CLI (`python -m app.eval --suite retrieval|grading|live|all --retri
 |---|---|---|
 | Retrieval | `eval_set.jsonl` | top-1 / top-3 (in-scope), abstain precision, redirect recall, synonym recall, follow-up accuracy, multi-part coverage (all parts matched), per-stage p50/p95 |
 | Grading | `practice_answers.jsonl` | precision/recall for `missing` and `incorrect`, false-incorrect rate on correct paraphrases, wrong-figure detection |
-| Live | `live_simulation_script.json` | question detection precision/recall, sub-question match, reminder trigger recall, p50/p95 question close → first candidate by single-/multi-part bucket (§3.7 gate), `question_end_ms` |
+| Live | `live_simulation_script.json` | question detection precision/recall, sub-question match, reminder trigger recall, p50/p95/max question close → first candidate (the gate) and analyst's last word → first candidate, by single-/multi-part bucket (§3.7), `question_end_ms` |
 | A/B | retrieval suite on both retrievers | side-by-side table and per-item diffs |
 
 Results are stored (`eval_run`, `eval_result`). Where useful, use the Foundry project (`azure-ai-projects`
@@ -1021,7 +1038,7 @@ resumable by its owner within `REHEARSAL_RESUME_GRACE_S`. Only 1008 tells the pa
 | `LIVE_VIEWERS_COALESCE_MS` | `1000` | At most one `viewers.updated` per window per session; changes within it are merged and only the merged event is stored (§7) |
 | `LIVE_MIC_COMMIT_SILENCE_MS` | `700` | Microphone mode: the app commits the transcription audio buffer at each pause of at least this long (`turn_detection: null`, no server VAD; Rob, S4) |
 | `LIVE_MIC_FORCE_COMMIT_MS` | `3000` | Microphone mode: forced commit when this long passes without one (Rob, S4) |
-| `LIVE_SPECULATIVE_PART0` | `false` | Live mode (M6 option D, Rob): `true` = while the chat model splitter runs, part 0 is answered on guesses of its text (§3.4); a guess's answer is used only if the split's part 0 has the same words, otherwise part 0 is answered on its own text as before. Off by default since the M6 Azure re-run 2: J + D missed the 2500 ms gate (search p95 3054 ms on, 3457 ms off) and D on added one confident wrong answer (E-116); see [`retrieval-m6-spec-off.md`](.squad/decisions/inbox/retrieval-m6-spec-off.md) |
+| `LIVE_SPECULATIVE_PART0` | `false` | Live mode (M6 option D, Rob): `true` = while the chat model splitter runs, part 0 is answered on guesses of its text (§3.4); a guess's answer is used only if the split's part 0 has the same words, otherwise part 0 is answered on its own text as before. Off by default since the M6 Azure re-run 2: J + D missed the old single wait-inclusive 2500 ms gate (search p95 3054 ms on, 3457 ms off) and D on added one confident wrong answer (E-116); see [`retrieval-m6-spec-off.md`](.squad/decisions/inbox/retrieval-m6-spec-off.md) |
 | `WS_MAX_FRAME_BYTES` | `1048576` | Shared WebSocket guard (S1), every app socket: per-frame cap, close 1009 `too_big`; endpoint caps below only lower it |
 | `WS_MAX_FRAMES_PER_S` / `WS_FRAME_BURST` | `50` / `100` | Guard frame-rate token bucket (rate / burst); over it closes 1013 `rate_limited` |
 | `WS_MAX_BYTES_PER_S` | `524288` | Guard byte-rate token bucket; over it closes 1013 `rate_limited` |
