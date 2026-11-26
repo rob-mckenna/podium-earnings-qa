@@ -331,20 +331,40 @@ const SEARCHING_SESSION = ["running", "stopped"];
 // #status "Waiting for the Executive" line it brings) is never queued behind a "searching" message.
 const SEARCH_ANNOUNCE_DELAY_MS = 800;
 
-function searching(p) {
+function liveSearch() {
   const s = state.session;
-  return state.connected && Boolean(s) && SEARCHING_SESSION.includes(s.status) && p.status === "pending" && !p.result;
+  return state.connected && Boolean(s) && SEARCHING_SESSION.includes(s.status);
 }
 
+function searching(p) {
+  return liveSearch() && p.status === "pending" && !p.result;
+}
+
+// §7 question.closed (IR only, timing only) starts "Searching…" at the question close, before the split:
+// the question has no parts until its question.detected. Built from question_id alone (Security, #113).
 function questionSearching(q) {
+  if (!q.parts.size) return q.closed === true && liveSearch();
   return [...q.parts.values()].some(searching);
+}
+
+// A closed question with no parts yet is shown only while it is being searched (an ended session drops it).
+function visible(q) {
+  return q.parts.size > 0 || questionSearching(q);
+}
+
+function searchingLine() {
+  const line = el("p", { className: "searching" });
+  const spinner = el("span", { className: "spinner" });
+  spinner.setAttribute("aria-hidden", "true");
+  line.append(spinner, el("span", {}, "Searching approved answers…"));
+  return line;
 }
 
 function announceSearching(qid) {
   const sessionId = state.sessionId;
   setTimeout(() => {
     const q = state.questions.get(qid);
-    if (state.sessionId !== sessionId || !q || !questionSearching(q)) return;
+    if (state.sessionId !== sessionId || !q || !questionSearching(q) || state.announced === qid) return;
     state.announced = qid;
     $("search-status").textContent = `Question ${questionNumber(qid)}: searching approved answers.`;
   }, SEARCH_ANNOUNCE_DELAY_MS);
@@ -368,13 +388,8 @@ function renderProposal(p, key) {
   const r = p.result;
   if (!r) {
     // Guardrail 2: while searching, only this line; no answer text, candidates or ranking.
-    if (searching(p)) {
-      const line = el("p", { className: "searching" });
-      const spinner = el("span", { className: "spinner" });
-      spinner.setAttribute("aria-hidden", "true");
-      line.append(spinner, el("span", {}, "Searching approved answers…"));
-      box.append(line);
-    } else box.append(el("p", { className: "hint" }, "No Podium proposal yet."));
+    if (searching(p)) box.append(searchingLine());
+    else box.append(el("p", { className: "hint" }, "No Podium proposal yet."));
     return box;
   }
   if (r.abstained || !r.match) {
@@ -470,6 +485,12 @@ function renderQuestion(q) {
   const card = el("article", { className: `question status-${q.status}` });
   card.dataset.question = q.question_id;
   const n = questionNumber(q.question_id);
+  if (!q.parts.size) {
+    // Closed, not yet detected: the question number and the searching line only.
+    card.append(el("h3", { id: `q-${q.question_id}-h` }, `Question ${n} · searching`));
+    card.append(searchingLine());
+    return card;
+  }
   const follow = q.follow_up_of ? ` · follow-up to question ${questionNumber(q.follow_up_of)}` : "";
   card.append(el("h3", { id: `q-${q.question_id}-h` }, `Question ${n}${follow} · ${q.status}`));
   if (q.text) card.append(el("p", { className: "question-text" }, q.text));
@@ -497,21 +518,21 @@ function renderCard(qid) {
   const list = $("questions");
   const old = [...list.querySelectorAll("article.question")].find((n) => n.dataset.question === qid);
   if (!q) return;
-  const card = renderQuestion(q);
-  if (old) swapCard(old, card);
+  if (old && visible(q)) swapCard(old, renderQuestion(q));
   else renderQuestions();
 }
 
 function renderQuestions() {
   const list = $("questions");
-  if (!state.questions.size) {
+  // Newest first: the question being asked now is at the top.
+  const order = [...state.questions.keys()].reverse().filter((qid) => visible(state.questions.get(qid)));
+  if (!order.length) {
     list.replaceChildren(el("p", { className: "hint" }, "No questions yet."));
     return;
   }
-  // Newest first: the question being asked now is at the top.
-  const order = [...state.questions.keys()].reverse();
+  const shown = new Set(order);
   const existing = new Map([...list.querySelectorAll("article.question")].map((n) => [n.dataset.question, n]));
-  for (const node of [...list.children]) if (!existing.has(node.dataset.question) || !state.questions.has(node.dataset.question)) node.remove();
+  for (const node of [...list.children]) if (!existing.has(node.dataset.question) || !shown.has(node.dataset.question)) node.remove();
   order.forEach((qid, i) => {
     const card = renderQuestion(state.questions.get(qid));
     const old = existing.get(qid);
@@ -524,10 +545,18 @@ function renderTracker() {
   const list = $("tracker");
   list.replaceChildren();
   for (const q of state.questions.values()) {
+    if (!q.parts.size) continue; // closed, not yet detected: not in the tracker (§7)
     const parts = [...q.parts.values()].map((p) => p.status).join(", ");
     list.append(el("li", { className: `status-${q.status}` }, `Question ${questionNumber(q.question_id)} · ${q.status} · ${parts}`));
   }
-  if (!state.questions.size) list.append(el("li", { className: "hint" }, "Nothing asked yet."));
+  if (!list.children.length) list.append(el("li", { className: "hint" }, "Nothing asked yet."));
+}
+
+// §7 question.closed: reads question_id and nothing else.
+function onQuestionClosed(data) {
+  question(data.question_id).closed = true;
+  renderQuestions();
+  announceSearching(data.question_id);
 }
 
 function onQuestionDetected(data) {
@@ -756,6 +785,9 @@ function onFrame(frame) {
       break;
     case "turn.updated":
       $("turn").textContent = `Speaking: ${data.speaker_role}${data.follow_up ? " (follow-up)" : ""}`;
+      break;
+    case "question.closed":
+      onQuestionClosed(data);
       break;
     case "question.detected":
       onQuestionDetected(data);

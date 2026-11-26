@@ -226,6 +226,7 @@ def test_gate_exec_blind_confirm_keeps_the_previous_block_under_the_banner():
         if f["type"] not in {"latency.sample", "tracker.updated"}
     ]
     assert ir_types == [
+        "question.closed",
         "question.detected",
         "candidates.updated",
         "session.state",

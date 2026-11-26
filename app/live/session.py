@@ -565,6 +565,7 @@ class LiveSession:
             self._by_id[question_id] = question
             self._floor_last = question
             self._force_follow_up = False
+            self._emit_closed(question_id, (closed_at - pending["last_final"]) * 1000)
         retriever = self.cfg.retriever
         published: set[int] = set()
 
@@ -621,6 +622,17 @@ class LiveSession:
                 if i not in published:
                     self._publish_part(question, i, part, retriever, closed_at, closed_perf)
             return [question_id]
+
+    def _emit_closed(self, question_id: str, question_end_ms: float) -> None:
+        """§7 `question.closed`: IR-only and timing-only, so the console shows "Searching…" before the split.
+        The envelope `ts` is the close time (the zero of `candidates_emit_ms`); the span holds only the
+        question ID and the end-of-question wait, never text."""
+        with _tracer.start_as_current_span(
+            "live.question_closed", record_exception=False, set_status_on_exception=False
+        ) as span:
+            span.set_attribute("podium.question_id", question_id)
+            span.set_attribute("podium.question_end_ms", max(0, round(question_end_ms)))
+            self._emit("question.closed", {"question_id": question_id})
 
     def _detect(
         self,
