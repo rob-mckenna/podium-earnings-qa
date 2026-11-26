@@ -660,14 +660,19 @@ def test_searching_runs_from_question_detected_to_candidates_and_stops_on_discon
     code = _code(JS / "live-ir.js")
     body = _function(code, "searching")
     # Pending with no candidates is exactly the window between question.detected and candidates.updated.
-    for cond in ("state.connected", 'p.status === "pending"', "!p.result", "SEARCHING_SESSION.includes(s.status)"):
+    assert "liveSearch()" in body
+    for cond in ('p.status === "pending"', "!p.result"):
         assert cond in body, cond
+    live_body = _function(code, "liveSearch")
+    for cond in ("state.connected", "SEARCHING_SESSION.includes(s.status)"):
+        assert cond in live_body, cond
     tracker = json.loads((CONTRACTS / "event.tracker.updated.json").read_text(encoding="utf-8"))
     assert "pending" in [e for enum in _enums_of(tracker, "status") for e in enum]
     live = set(re.findall(r'"(\w+)"', re.search(r"const SEARCHING_SESSION = \[([^\]]*)\]", code).group(1)))
     assert live == {"running", "stopped"}, "an ended or not yet started session never searches"
-    # Only a live question.detected announces; every way a search ends settles the live region.
-    assert re.findall(r"announceSearching\(", code).count("announceSearching(") == 2
+    # Only a live question.closed or question.detected announces; every way a search ends settles the region.
+    assert re.findall(r"announceSearching\(", code).count("announceSearching(") == 3
+    assert "announceSearching(data.question_id)" in _function(code, "onQuestionClosed")
     assert "announceSearching(data.question_id)" in _function(code, "onQuestionDetected")
     assert "settleSearchStatus()" in _function(code, "onCandidates")
     assert "settleSearchStatus()" in code.split('case "session.state":', 1)[1].split("break;", 1)[0]
@@ -685,14 +690,40 @@ def test_searching_shows_no_answer_text():
     # Guardrail 2: until candidates.updated the part shows one status line, never text, candidates or a ranking.
     body = _function(_code(JS / "live-ir.js"), "renderProposal")
     branch = _block(body, body.index("if (!r)"))
-    assert "Searching approved answers…" in branch and "No Podium proposal yet." in branch
+    assert "searchingLine()" in branch and "No Podium proposal yet." in branch
     for leak in ("approved_answer", "alternatives", "match", "confidence", "bullets"):
         assert leak not in branch, leak
+    line = _function(_code(JS / "live-ir.js"), "searchingLine")
+    assert "Searching approved answers…" in line
+    assert not re.search(r"\b(p|q|r|data)\.", line), "the searching line reads no question or result field"
+
+
+def test_question_closed_reads_only_the_question_id_and_shows_the_number_and_searching():
+    # Security #113 condition 2: the placeholder comes from question_id alone ("Question N"); the Executive
+    # view never handles this event.
+    code = _code(JS / "live-ir.js")
+    closed = _function(code, "onQuestionClosed")
+    assert re.findall(r"\bdata\.(\w+)", closed) == ["question_id", "question_id"]
+    assert re.search(r'case "question\.closed":\s*onQuestionClosed\(data\);\s*break;', code)
+    render = _function(code, "renderQuestion")
+    placeholder = _block(render, render.index("if (!q.parts.size)"))
+    assert "`Question ${n} · searching`" in placeholder and "searchingLine()" in placeholder
+    for leak in ("q.text", "follow_up_of", "speaker", "segment", "parts.values"):
+        assert leak not in placeholder, leak
+    # Shown only while searching (an ended session or a dropped socket hides it) and never in the tracker.
+    assert "q.closed === true && liveSearch()" in _function(code, "questionSearching")
+    assert "filter((qid) => visible(" in _function(code, "renderQuestions")
+    assert "if (!q.parts.size) continue;" in _function(code, "renderTracker")
+    assert "question.closed" not in _code(JS / "live-exec.js")
+    assert "question.closed" not in _read(STATIC / "live-exec.html")
 
 
 def test_searching_is_announced_once_politely_without_moving_focus():
     html = _read(STATIC / "live-ir.html")
-    assert '<p id="search-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>' in html
+    assert (
+        '<p id="search-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>'
+        in html
+    )
     code = _code(JS / "live-ir.js")
     writer = r'\$\("search-status"\)\.textContent ='
     allowed = [_function(code, f) for f in ("announceSearching", "settleSearchStatus", "join")]
@@ -701,11 +732,11 @@ def test_searching_is_announced_once_politely_without_moving_focus():
     # Delayed, and dropped if the proposal (and its #status line) already came or the session changed.
     assert "SEARCH_ANNOUNCE_DELAY_MS" in announce and "questionSearching(q)" in announce
     assert "state.sessionId !== sessionId" in announce
-    for fn in ("searching", "announceSearching", "settleSearchStatus", "renderProposal"):
+    for fn in ("searching", "announceSearching", "settleSearchStatus", "renderProposal", "onQuestionClosed"):
         assert ".focus(" not in _function(code, fn), fn
     css = _read(STATIC / "css" / "live-ir.css")
     assert re.search(r"\.sr-only \{[^}]*clip: rect\(0, 0, 0, 0\)", css)
     reduced = _block(css, css.index("@media (prefers-reduced-motion: reduce)"))
     assert ".spinner { animation: none;" in reduced
-    spinner = _function(code, "renderProposal")
+    spinner = _function(code, "searchingLine")
     assert 'spinner.setAttribute("aria-hidden", "true")' in spinner

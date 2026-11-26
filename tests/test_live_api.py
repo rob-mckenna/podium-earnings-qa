@@ -144,6 +144,12 @@ def test_exec_stream_carries_only_allowed_frames_and_nothing_before_a_human_conf
         assert frame["session_id"] == sid
         assert_exec_frame(frame)
     assert {f["type"] for f in ex_frames} <= EXEC_TYPES
+    # §7 question.closed: one per detected question on the IR socket, never on the Executive socket.
+    closed = [f["data"]["question_id"] for f in ir_frames if f["type"] == "question.closed"]
+    assert closed and closed == [
+        f["data"]["question_id"] for f in ir_frames if f["type"] == "question.detected"
+    ]
+    assert "question.closed" not in {f["type"] for f in ex_frames}
     exec_text = json.dumps(ex_frames)
     for key in IR_ONLY_KEYS:
         assert f'"{key}"' not in exec_text, key
