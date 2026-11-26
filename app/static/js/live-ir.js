@@ -43,6 +43,8 @@ const state = {
   blockedUntil: 0,
   blocks: null,
   override: null,
+  connected: false, // the ir socket is open; "Searching…" is only shown while it is
+  announced: null, // question_id named in #search-status
 };
 
 function errorText(res) {
@@ -320,6 +322,42 @@ const ABSTAIN_HINT =
   "Podium found no approved answer above the 70% threshold and did not guess. " +
   "Use Override… to choose one, or answer without the iPad.";
 
+// M6 C0 "Searching…": a part is being looked up from its question.detected (sent after the split, before
+// retrieval) until its candidates.updated, abstains included (a failed lookup is published as an abstain).
+// Derived, not stored: a disconnect or an ended session clears it, and after a reconnect the snapshot's tracker
+// (part still pending, no candidates) brings it back. A part IR already acted on is not searching.
+const SEARCHING_SESSION = ["running", "stopped"];
+// Announce once per question, and only if the lookup is still running by then, so a fast proposal (and the
+// #status "Waiting for the Executive" line it brings) is never queued behind a "searching" message.
+const SEARCH_ANNOUNCE_DELAY_MS = 800;
+
+function searching(p) {
+  const s = state.session;
+  return state.connected && Boolean(s) && SEARCHING_SESSION.includes(s.status) && p.status === "pending" && !p.result;
+}
+
+function questionSearching(q) {
+  return [...q.parts.values()].some(searching);
+}
+
+function announceSearching(qid) {
+  const sessionId = state.sessionId;
+  setTimeout(() => {
+    const q = state.questions.get(qid);
+    if (state.sessionId !== sessionId || !q || !questionSearching(q)) return;
+    state.announced = qid;
+    $("search-status").textContent = `Question ${questionNumber(qid)}: searching approved answers.`;
+  }, SEARCH_ANNOUNCE_DELAY_MS);
+}
+
+// Emptying a live region is silent: the stale "searching" line goes without a second announcement.
+function settleSearchStatus() {
+  const q = state.announced && state.questions.get(state.announced);
+  if (q && questionSearching(q)) return;
+  state.announced = null;
+  $("search-status").textContent = "";
+}
+
 function keyed(disclosureNode, key) {
   disclosureNode.querySelector("button").dataset.key = key;
   return disclosureNode;
@@ -329,7 +367,14 @@ function renderProposal(p, key) {
   const box = el("div", { className: "proposal" });
   const r = p.result;
   if (!r) {
-    box.append(el("p", { className: "hint" }, "Searching approved answers…"));
+    // Guardrail 2: while searching, only this line; no answer text, candidates or ranking.
+    if (searching(p)) {
+      const line = el("p", { className: "searching" });
+      const spinner = el("span", { className: "spinner" });
+      spinner.setAttribute("aria-hidden", "true");
+      line.append(spinner, el("span", {}, "Searching approved answers…"));
+      box.append(line);
+    } else box.append(el("p", { className: "hint" }, "No Podium proposal yet."));
     return box;
   }
   if (r.abstained || !r.match) {
@@ -387,10 +432,12 @@ function renderAlternatives(q, p, enabled) {
 }
 
 function renderPart(q, p, enabled) {
-  const section = el("section", { className: `part status-${p.status}` });
+  const busy = searching(p);
+  const section = el("section", { className: `part status-${p.status}${busy ? " is-searching" : ""}` });
   const n = p.part + 1;
   const headingId = `q-${q.question_id}-p${n}-h`;
-  section.append(el("h4", { id: headingId }, `Part ${n} · ${p.status}${p.selected_block_id ? ` · shown ${p.selected_block_id}` : ""}`));
+  const label = busy ? "searching" : p.status;
+  section.append(el("h4", { id: headingId }, `Part ${n} · ${label}${p.selected_block_id ? ` · shown ${p.selected_block_id}` : ""}`));
   if (p.text) section.append(el("p", { className: "part-text" }, p.text));
   const key = `${q.question_id}:${p.part}`;
   section.append(renderProposal(p, key));
@@ -490,6 +537,7 @@ function onQuestionDetected(data) {
   for (const p of data.parts) part(q, p.part).text = p.text;
   renderQuestions();
   renderTracker();
+  announceSearching(data.question_id);
 }
 
 function onTracker(data) {
@@ -507,11 +555,13 @@ function onTracker(data) {
   }
   renderQuestions();
   renderTracker();
+  settleSearchStatus();
 }
 
 function onCandidates(data) {
   part(question(data.question_id), data.part).result = data.result;
   renderCard(data.question_id);
+  settleSearchStatus();
 }
 
 async function select(q, p, action, blockId, report = actionMsg) {
@@ -695,6 +745,7 @@ function onFrame(frame) {
       if (data.status === "ended" || IPAD_EMPTY.includes((data.display || {}).status)) state.lastExecDisplay = null;
       setStatus();
       renderQuestions();
+      settleSearchStatus();
       syncMic();
       break;
     case "transcript.partial":
@@ -751,7 +802,15 @@ function onOpen() {
   renderReminders();
 }
 
+function setConnected(connected) {
+  state.connected = connected;
+  renderQuestions();
+  settleSearchStatus();
+}
+
 function onSocketState(kind) {
+  // Connected again only once the snapshot is in (onSnapshotEnd): until then local parts may be stale.
+  if (kind !== "open" && state.connected) setConnected(false);
   if (kind === "reconnecting") showError("Connection lost. Reconnecting…");
   else if (kind === "open") showError("");
   else if (kind === "ended") {
@@ -779,6 +838,9 @@ function join() {
   state.segments.clear();
   state.latency.clear();
   state.viewers = [];
+  state.connected = false;
+  state.announced = null;
+  $("search-status").textContent = "";
   showError("");
   actionMsg("");
   $("transcript").replaceChildren();
@@ -804,7 +866,12 @@ function join() {
     if (state.mic === micLink) onMicState(kind, waitMs);
   });
   state.mic = micLink;
-  state.socket = new LiveSocket(`/ws/live/${state.sessionId}?role=ir`, { onFrame, onOpen, onState: onSocketState });
+  state.socket = new LiveSocket(`/ws/live/${state.sessionId}?role=ir`, {
+    onFrame,
+    onOpen,
+    onState: onSocketState,
+    onSnapshotEnd: () => setConnected(true),
+  });
   state.socket.start();
 }
 

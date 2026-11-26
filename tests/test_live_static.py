@@ -407,6 +407,8 @@ LAB_STRINGS = {
         "No approved answer — IR alerted",
         "Closest approved answers (not proposed)",
         "Use Override… to choose one, or answer without",
+        "Searching approved answers…",
+        "No Podium proposal yet.",
         "Live: your microphone is being sent for transcription.",
         "The microphone could not connect. Another console may already be sending audio",
         "Turn microphone off",
@@ -649,3 +651,61 @@ def test_blocked_microphone_points_to_a_button_that_is_enabled():
     lab = " ".join(_read(ROOT / "HANDS_ON_LAB.md").split())
     assert "allow it in the site settings and press **Start** again (the session stays *created*)" in lab
     assert "site settings and press **Use microphone**." not in lab
+
+
+# ----------------------------------------------------------------------------- M6 C0 "Searching…" (PR H)
+
+
+def test_searching_runs_from_question_detected_to_candidates_and_stops_on_disconnect():
+    code = _code(JS / "live-ir.js")
+    body = _function(code, "searching")
+    # Pending with no candidates is exactly the window between question.detected and candidates.updated.
+    for cond in ("state.connected", 'p.status === "pending"', "!p.result", "SEARCHING_SESSION.includes(s.status)"):
+        assert cond in body, cond
+    tracker = json.loads((CONTRACTS / "event.tracker.updated.json").read_text(encoding="utf-8"))
+    assert "pending" in [e for enum in _enums_of(tracker, "status") for e in enum]
+    live = set(re.findall(r'"(\w+)"', re.search(r"const SEARCHING_SESSION = \[([^\]]*)\]", code).group(1)))
+    assert live == {"running", "stopped"}, "an ended or not yet started session never searches"
+    # Only a live question.detected announces; every way a search ends settles the live region.
+    assert re.findall(r"announceSearching\(", code).count("announceSearching(") == 2
+    assert "announceSearching(data.question_id)" in _function(code, "onQuestionDetected")
+    assert "settleSearchStatus()" in _function(code, "onCandidates")
+    assert "settleSearchStatus()" in code.split('case "session.state":', 1)[1].split("break;", 1)[0]
+    sock = _function(code, "onSocketState")
+    assert 'if (kind !== "open" && state.connected) setConnected(false);' in sock
+    # Back to searching only after the reconnect snapshot has redrawn the parts (tracker and candidates).
+    assert "onSnapshotEnd: () => setConnected(true)" in code
+    assert code.count("setConnected(true)") == 1
+    connected = _function(code, "setConnected")
+    assert "renderQuestions()" in connected and "settleSearchStatus()" in connected
+    assert "state.connected = false;" in _function(code, "join")
+
+
+def test_searching_shows_no_answer_text():
+    # Guardrail 2: until candidates.updated the part shows one status line, never text, candidates or a ranking.
+    body = _function(_code(JS / "live-ir.js"), "renderProposal")
+    branch = _block(body, body.index("if (!r)"))
+    assert "Searching approved answers…" in branch and "No Podium proposal yet." in branch
+    for leak in ("approved_answer", "alternatives", "match", "confidence", "bullets"):
+        assert leak not in branch, leak
+
+
+def test_searching_is_announced_once_politely_without_moving_focus():
+    html = _read(STATIC / "live-ir.html")
+    assert '<p id="search-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>' in html
+    code = _code(JS / "live-ir.js")
+    writer = r'\$\("search-status"\)\.textContent ='
+    allowed = [_function(code, f) for f in ("announceSearching", "settleSearchStatus", "join")]
+    assert len(re.findall(writer, code)) == sum(len(re.findall(writer, f)) for f in allowed) == 3
+    announce = _function(code, "announceSearching")
+    # Delayed, and dropped if the proposal (and its #status line) already came or the session changed.
+    assert "SEARCH_ANNOUNCE_DELAY_MS" in announce and "questionSearching(q)" in announce
+    assert "state.sessionId !== sessionId" in announce
+    for fn in ("searching", "announceSearching", "settleSearchStatus", "renderProposal"):
+        assert ".focus(" not in _function(code, fn), fn
+    css = _read(STATIC / "css" / "live-ir.css")
+    assert re.search(r"\.sr-only \{[^}]*clip: rect\(0, 0, 0, 0\)", css)
+    reduced = _block(css, css.index("@media (prefers-reduced-motion: reduce)"))
+    assert ".spinner { animation: none;" in reduced
+    spinner = _function(code, "renderProposal")
+    assert 'spinner.setAttribute("aria-hidden", "true")' in spinner
