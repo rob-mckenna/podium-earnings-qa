@@ -214,6 +214,18 @@ question text (+ optional context_block_id from the previous question)
   and index the same documents; this mirrors "augment an existing pgvector app" versus "move retrieval to
   Azure AI Search", and the evaluation compares them (§3.8).
 - Return per-stage timings: `rules_ms`, `split_ms`, `embed_ms`, `search_ms`, `pick_ms`, `pg_ms`, `total_ms`.
+- **Speculative part 0 (live only, M6 option D, `LIVE_SPECULATIVE_PART0`):** when the chat model splitter runs,
+  part 0 is answered in parallel on at most two guesses of its text: the question body (from the first
+  sentence ending in "?") and its first clause (up to the first ", and <question word>"-style join), each
+  without a leading "And/So/Also/Then" or "First,/Second,". A guess's answer is used only if the split's part 0
+  has exactly the same words (case, punctuation and those leading words may differ), takes no IR rule and no
+  topic carry; it is then published as the split's part 0 text. Otherwise part 0 is answered on its own text as
+  before and the guess is discarded. A guess whose picker call failed (error, timeout or throttle, not a model
+  abstain) counts as discarded too, and a guess that cannot start is skipped. Only the used answer writes a
+  `match_log` row; its `split_ms` is the split and its `total_ms` the time from the split's start to part 0
+  ready. A discarded guess is never published and writes no `match_log` row; its trace spans and DEBUG pick
+  rationale are still emitted (no internal-only text). Every marker but "And" needs a following comma, so
+  "So far" keeps "So". Guesses run under the same live call budget.
 - The `rationale` is logged, never shown as an answer.
 
 ### 3.5 Practice — Ask, Flash cards and grading
@@ -946,6 +958,7 @@ resumable by its owner within `REHEARSAL_RESUME_GRACE_S`. Only 1008 tells the pa
 | `LIVE_VIEWERS_COALESCE_MS` | `1000` | At most one `viewers.updated` per window per session; changes within it are merged and only the merged event is stored (§7) |
 | `LIVE_MIC_COMMIT_SILENCE_MS` | `700` | Microphone mode: the app commits the transcription audio buffer at each pause of at least this long (`turn_detection: null`, no server VAD; Rob, S4) |
 | `LIVE_MIC_FORCE_COMMIT_MS` | `3000` | Microphone mode: forced commit when this long passes without one (Rob, S4) |
+| `LIVE_SPECULATIVE_PART0` | `true` | Live mode (M6 option D, Rob): while the chat model splitter runs, part 0 is answered on guesses of its text (§3.4); a guess's answer is used only if the split's part 0 has the same words, otherwise part 0 is answered on its own text as before. `false` = off |
 | `WS_MAX_FRAME_BYTES` | `1048576` | Shared WebSocket guard (S1), every app socket: per-frame cap, close 1009 `too_big`; endpoint caps below only lower it |
 | `WS_MAX_FRAMES_PER_S` / `WS_FRAME_BURST` | `50` / `100` | Guard frame-rate token bucket (rate / burst); over it closes 1013 `rate_limited` |
 | `WS_MAX_BYTES_PER_S` | `524288` | Guard byte-rate token bucket; over it closes 1013 `rate_limited` |

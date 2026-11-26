@@ -19,6 +19,7 @@ from app.audio import AUDIO_EXTENSIONS, audio_base_type
 from app.config import Settings
 from app.models import Candidate, PickResult, SubQuestion
 from app.retrieval.schemas import (
+    PICK_CALL_FAILED,
     PICK_JSON_SCHEMA,
     abstain,
     parse_pick,
@@ -238,7 +239,7 @@ class AzurePicker(_OpenAIBase):
                 reasoning_effort=self._settings.pick_reasoning_effort,
             )
         except Exception:  # noqa: BLE001 - a failed model call must degrade to an abstain, never a guess
-            return abstain("picker call failed")
+            return abstain(PICK_CALL_FAILED)
         return parse_pick(raw, {c.block_id for c in candidates})
 
 
