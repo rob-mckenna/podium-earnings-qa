@@ -95,7 +95,8 @@ class Settings(BaseSettings):
     match_confidence_threshold: float = 0.70
     candidate_top_k: int = 5
     # reasoning_effort sent on the candidate pick call only (M6 PR F, Rob); empty = not sent (deployment
-    # default). The splitter never sends it. App Service and .env.example set `low` (SQUAD_BOOTSTRAP.md 8).
+    # default). The splitter never sends it. App Service and .env.example set it empty; `low` is suspended
+    # (E-114 confident wrong 4/7 with `low` in the 7-run cause check, 0/7 unset; SQUAD_BOOTSTRAP.md 8).
     pick_reasoning_effort: str = ""
     # Guard 1: an if-pressed child must beat its own parent by this retrieval score when no context block.
     # Per retriever, in each retriever's own score units. search = semantic reranker score / 4, so 0.25 is one
