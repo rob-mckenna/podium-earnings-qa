@@ -26,6 +26,10 @@
       "ir": "always",
       "exec": "never"
     },
+    "question.closed": {
+      "ir": "always",
+      "exec": "never"
+    },
     "question.detected": {
       "ir": "always",
       "exec": "never"

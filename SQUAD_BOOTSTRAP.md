@@ -215,8 +215,8 @@ question text (+ optional context_block_id from the previous question)
   Azure AI Search", and the evaluation compares them (§3.8).
 - Return per-stage timings: `rules_ms`, `split_ms`, `embed_ms`, `search_ms`, `pick_ms`, `pg_ms`, `total_ms`.
 - **Speculative part 0 (live only, M6 option D, `LIVE_SPECULATIVE_PART0`, off by default):** Rob turned it off
-  after the M6 Azure re-run 2 of J + D: search p95 was 3054 ms with D on and 3457 ms with it off (gate 2500 ms,
-  missed either way), and D on added one confident wrong answer (E-116, pgvector, run 7, part 0 → FQ-005-P2 at
+  after the M6 Azure re-run 2 of J + D: search p95 was 3054 ms with D on and 3457 ms with it off   (old single
+    wait-inclusive gate 2500 ms, missed either way; §3.7 now has the split gate), and D on added one confident wrong answer (E-116, pgvector, run 7, part 0 → FQ-005-P2 at
   0.72) never seen with D off (numbers in
   [`retrieval-m6-spec-off.md`](.squad/decisions/inbox/retrieval-m6-spec-off.md)). The code path stays; with
   `true`, when the chat model splitter runs,
@@ -310,7 +310,8 @@ input: scripted simulation (default, deterministic) | microphone
   Azure Managed Redis pub/sub for multi-instance fan-out (§14).
 - **Events** (frozen in M6 S0; envelope, payloads, examples and JSON Schemas in §7 "Live contract" and
   `tests/contracts/`): every frame is `{type, session_id, seq, ts, data}`. Types: `session.state`,
-  `transcript.partial`, `transcript.final`, `turn.updated`, `question.detected`, `candidates.updated` (per part),
+  `transcript.partial`, `transcript.final`, `turn.updated`, `question.closed` (IR only, timing only: the
+  question has ended and is being looked up), `question.detected`, `candidates.updated` (per part),
   `selection.made`, `exec.display` (`{question_id, part, block_id, display_id}` — the exec view then fetches the
   approved block from `/api/blocks/{id}` and the redacted page image), `reminder.triggered`, `reminder.shown`,
   `tracker.updated`, `latency.sample`, `viewers.updated`.
@@ -345,11 +346,52 @@ input: scripted simulation (default, deterministic) | microphone
   (§6); no audio is stored, transcript text is never logged, and live tables follow the 90-day retention. Live
   mode also writes `match_log` (`question` = the detected question text); #53 purges `match_log` on the same
   `ATTEMPT_RETENTION_DAYS` and is a prerequisite for M6 (Rob, #7).
-- **Latency stages:** `asr_final_ms` (speech end → final transcript), `question_end_ms`, retrieval stages
-  (§3.4), `candidates_emit_ms`, `ir_action_ms` (human, reported separately), `exec_render_ms` (client ack:
-  the exec view sends `{"type": "ack", "display_id": n}` after rendering; the server measures from its own
-  `exec.display` send time, never the client clock). Target (D2, gating): p95 question-end → first candidate
-  ≤ 2.5 s in scripted mode on Azure, `search` retriever, ≥ 100 samples; mic end-to-end is reported only.
+- **Latency stages:** `asr_final_ms` (speech end → final transcript), `question_end_ms` (last analyst final →
+  question close: the end-of-question silence wait), retrieval stages (§3.4), `candidates_emit_ms`,
+  `ir_action_ms` (human, reported separately), `exec_render_ms` (client ack: the exec view sends
+  `{"type": "ack", "display_id": n}` after rendering; the server measures from its own `exec.display` send
+  time, never the client clock).
+  - **The question close** is the moment the silence window ends and the question is kept (`question.closed`,
+    §7). Retrieval may start earlier, at the last analyst final (M6 option J, Rob); nothing about the question
+    is published before the close.
+  - **`candidates_emit_ms`** is measured from the question close to that part's `candidates.updated`, never
+    negative. Time an early-started run spent before the close is not counted, and the silence wait is not in
+    it: the wait is `question_end_ms`, reported separately. (Rob acknowledged this definition with J; using it
+    as the gate sample, which takes the wait out of the gate, is the separate decision below.)
+  - **Last-word latency** = `question_end_ms` + part 0's `candidates_emit_ms` for the same question: the time
+    from the analyst's last word (last analyst final) to the first candidate. This is what the user perceives.
+- **Latency gate (D2, gating; a deliberate gate change by Rob, 2026-11-26, replacing the single "p95
+  question-end → first candidate ≤ 2.5 s"):** scripted mode on Azure at ×1, wall clock, `search` retriever
+  (pgvector is reported, not gated); mic end-to-end is reported only.
+  - **Timed from the question close: a DELIBERATE GATE DEFINITION, explicitly approved by Rob (2026-11-26).**
+    The gate leaves out the ~700 ms end-of-question wait (`question_end_ms`, p95 706–707 ms in M6 Azure re-run
+    2). This is a second loosening on top of the split: on the old wait-inclusive formula, J only, single-part
+    search p95 is 2661 ms and fails 2500. In last-word terms the budgets are about **3.2 s single-part** and
+    **4.2 s multi-part**. External materials (customer-facing or demo talk tracks, HANDS_ON_LAB, any latency
+    claim) quote last-word latency, not the gate number.
+  - **Sample:** one per detected question: part 0's `candidates_emit_ms` (part 0 is always published first).
+    Proposals, abstains and IR rule redirects all count; a question the session ended on before part 0 was
+    published has no sample. Parts 1+ are reported per part index, not gated.
+  - **Single-part vs multi-part** is the number of parts the server published in that question's
+    `question.detected`, not the script label. Every question lands in exactly one bucket. The report also
+    lists each question whose published part count differs from its labelled `parts`, so a split change that
+    moves questions between buckets is visible.
+  - **Single-part:** p95 ≤ **2500 ms**, valid only with **≥ 100 single-part samples** (7 runs of SIM-A + SIM-B
+    give about 95, so the check uses 8 runs).
+  - **Multi-part:** p95 ≤ **3500 ms** over every multi-part sample of the same run, one per question (about 3
+    per SIM-A + SIM-B run). An empty multi-part bucket (**n = 0**) is **not valid**, never a vacuous pass.
+    While **n < 30** the multi-part result is labelled **PROVISIONAL** (at about 24–27 samples nearest-rank p95
+    is the 2nd-largest value).
+  - **Pass** needs both buckets within budget, the single-part minimum met, multi-part n ≥ 1, and the usual run
+    validity (`MOCK_AZURE=false`). Otherwise the gate is *not valid* or *failed*, never passed. p95 is nearest
+    rank.
+  - **Report, for each bucket (n and p50 too):**
+    - **question-close p95 and max** (part 0's `candidates_emit_ms`): the gate;
+    - **last-word p95 and max** (`question_end_ms` + part 0's `candidates_emit_ms`): what the user perceives;
+    - plus `question_end_ms` on its own, the label-vs-published mismatch list, and the single-part p95 bucketed
+      by script label, so a split change that moves slow questions into the looser bucket shows as a number.
+  - Until an Azure run meets the single-part minimum, the split gate is recorded as a deliberate gate change
+    that has **not been passed**.
 - **Low retrieval support (D3, S7 #76):** every AskResult part — and so every `candidates.updated` part —
   carries `low_retrieval_support` (real value for IR/Admin only): `true` when the answered (post-guard) block's
   retrieval score is below the retriever's floor (`LOW_RETRIEVAL_FLOOR_SEARCH` 0.50,
@@ -380,7 +422,7 @@ Admin page + CLI (`python -m app.eval --suite retrieval|grading|live|all --retri
 |---|---|---|
 | Retrieval | `eval_set.jsonl` | top-1 / top-3 (in-scope), abstain precision, redirect recall, synonym recall, follow-up accuracy, multi-part coverage (all parts matched), per-stage p50/p95 |
 | Grading | `practice_answers.jsonl` | precision/recall for `missing` and `incorrect`, false-incorrect rate on correct paraphrases, wrong-figure detection |
-| Live | `live_simulation_script.json` | question detection precision/recall, sub-question match, reminder trigger recall, p50/p95 question-end → candidate |
+| Live | `live_simulation_script.json` | question detection precision/recall, sub-question match, reminder trigger recall, p50/p95/max question close → first candidate (the gate) and analyst's last word → first candidate, by single-/multi-part bucket (§3.7), `question_end_ms` |
 | A/B | retrieval suite on both retrievers | side-by-side table and per-item diffs |
 
 Results are stored (`eval_run`, `eval_result`). Where useful, use the Foundry project (`azure-ai-projects`
@@ -688,6 +730,7 @@ Executive sees). The server filters at fan-out. ✓ = sent, — = never sent.
 | `transcript.partial` | `segment_id`, `speaker_role`, `speaker_id`, `text` (cumulative), `t_start` — stored (D8) | ✓ | — |
 | `transcript.final` | `segment_id`, `speaker_role`, `speaker_id`, `text`, `t_start`, `t_end`, `markers` (`crosstalk`/`noise`) | ✓ | — |
 | `turn.updated` | `speaker_role`, `speaker_id`, `source` (`script`/`operator_cue`/`ir_button`/`diarization`), `follow_up` | ✓ | — |
+| `question.closed` | `question_id` only; the envelope's `session_id` and `ts` (the close time) are the rest — no text, speaker or segment | ✓ | — |
 | `question.detected` | `question_id`, `text`, `parts` (`part`, `text`), `follow_up_of`, `context_block_id`, `speaker_id`, `segment_ids` | ✓ | — |
 | `candidates.updated` | `question_id`, `part`, `retriever`, `result` (AskResult part + `low_retrieval_support`) | ✓ | — |
 | `selection.made` | `question_id`, `part`, `action`, `proposed_block_id`, `proposed_confidence`, `selected_block_id`, `source` (`podium`/`ir`), `actor_role`, `actor_name`, `display_id`, `latency_ms` | ✓ | — |
@@ -703,6 +746,38 @@ Executive sees). The server filters at fan-out. ✓ = sent, — = never sent.
   `timings`, `guard_swapped`, `picked_block_id` (real values; this event never reaches an Executive) — plus
   `low_retrieval_support` (D3, §3.7, AskResult above): `false` for rule redirects and abstains. `text` is the
   part as asked: a topic carry (#66, S7 #76) changes only the retrieval query, never `text`.
+- **`question.closed`** (Rob, 2026-11-26; timing only). It tells the IR console a question has ended, so the
+  console can show "Searching…" from the close instead of from `question.detected`, which waits for the split
+  (on model-split questions 0.5–2 s later; M6 Azure re-run 2).
+  - **When:** at the question close (§3.7): the silence window has ended, the analyst speech passed the
+    question check, and the server has reserved the `question_id`. Speech that is not a question closes nothing
+    and sends nothing.
+  - **Payload:** `data` is `{question_id}` only. The session ID is the envelope's `session_id`, and the
+    timestamp is the envelope's `ts`, which is the close time and the zero of `candidates_emit_ms`. There is no
+    question text, part, speaker, segment or retrieval data.
+  - **Who gets it:** the `ir` stream only (IR, Admin). It is never sent on the `exec` stream: it is not in the
+    Executive projection, takes no Executive `seq`, and changes no Executive or iPad text, banner or state. It is
+    stored in `live_event` like every broadcast event (D8), with no `exec_seq`.
+  - **Order, per question:** the analyst's last `transcript.final` → `question.closed` → `question.detected`
+    (same `question_id`) → `candidates.updated` per part, in part order. Every `question.closed` is followed by
+    exactly one `question.detected` with the same `question_id`, unless the session ends first; then nothing more
+    is sent for it (#85), and `session.state` `ended` closes its "Searching…" state. A failed lookup still sends
+    `question.detected` and abstains. Across questions, the next question's `question.closed` may come before
+    the previous question's later parts.
+  - **Not repeated in a connect snapshot.** A console that reconnects between the close and
+    `question.detected` shows that question once `question.detected` arrives. Clients accept a
+    `question.detected` with no `question.closed` before it.
+  - It is not in `tracker.updated`, a question is not selectable on it, and `/select` on its ID still answers
+    409 `unknown_question` until `question.detected`. It adds no latency stage.
+
+An illustrative `ir` stream excerpt of a model-split question (partial, tracker and latency frames are left
+out). The console shows "Searching…" from seq 21; the split takes 1.6 s, so the parts arrive with seq 22:
+
+```jsonl ir-closed
+{"type": "transcript.final", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 20, "ts": "2027-01-29T13:01:39.300Z", "data": {"segment_id": "S-9", "speaker_role": "analyst", "speaker_id": "AN-2", "text": "Two on medical cost. First, what are you assuming for utilization in 2027, and second, how does that compare with the trend you saw this year?", "t_start": 91.2, "t_end": 98.6, "markers": []}}
+{"type": "question.closed", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 21, "ts": "2027-01-29T13:01:40.003Z", "data": {"question_id": "Q-3"}}
+{"type": "question.detected", "session_id": "q7Xb2mN4pL9sT1vW6yZ3aC", "seq": 22, "ts": "2027-01-29T13:01:41.610Z", "data": {"question_id": "Q-3", "text": "Two on medical cost. First, what are you assuming for utilization in 2027, and second, how does that compare with the trend you saw this year?", "parts": [{"part": 0, "text": "what are you assuming for utilization in 2027"}, {"part": 1, "text": "how does that compare with the trend you saw this year?"}], "follow_up_of": null, "context_block_id": null, "speaker_id": "AN-2", "segment_ids": ["S-9"]}}
+```
 - **`exec.display`** is sent only after a human `confirm` or `override`. It carries the block ID only; the
   Executive view fetches `GET /api/blocks/{block_id}` (approved bullets; Executive responses never contain
   internal notes) and `GET /api/documents/{id}/pages/{n}.png` (`redacted` for Executive) and highlights the
@@ -963,7 +1038,7 @@ resumable by its owner within `REHEARSAL_RESUME_GRACE_S`. Only 1008 tells the pa
 | `LIVE_VIEWERS_COALESCE_MS` | `1000` | At most one `viewers.updated` per window per session; changes within it are merged and only the merged event is stored (§7) |
 | `LIVE_MIC_COMMIT_SILENCE_MS` | `700` | Microphone mode: the app commits the transcription audio buffer at each pause of at least this long (`turn_detection: null`, no server VAD; Rob, S4) |
 | `LIVE_MIC_FORCE_COMMIT_MS` | `3000` | Microphone mode: forced commit when this long passes without one (Rob, S4) |
-| `LIVE_SPECULATIVE_PART0` | `false` | Live mode (M6 option D, Rob): `true` = while the chat model splitter runs, part 0 is answered on guesses of its text (§3.4); a guess's answer is used only if the split's part 0 has the same words, otherwise part 0 is answered on its own text as before. Off by default since the M6 Azure re-run 2: J + D missed the 2500 ms gate (search p95 3054 ms on, 3457 ms off) and D on added one confident wrong answer (E-116); see [`retrieval-m6-spec-off.md`](.squad/decisions/inbox/retrieval-m6-spec-off.md) |
+| `LIVE_SPECULATIVE_PART0` | `false` | Live mode (M6 option D, Rob): `true` = while the chat model splitter runs, part 0 is answered on guesses of its text (§3.4); a guess's answer is used only if the split's part 0 has the same words, otherwise part 0 is answered on its own text as before. Off by default since the M6 Azure re-run 2: J + D missed the old single wait-inclusive 2500 ms gate (search p95 3054 ms on, 3457 ms off) and D on added one confident wrong answer (E-116); see [`retrieval-m6-spec-off.md`](.squad/decisions/inbox/retrieval-m6-spec-off.md) |
 | `WS_MAX_FRAME_BYTES` | `1048576` | Shared WebSocket guard (S1), every app socket: per-frame cap, close 1009 `too_big`; endpoint caps below only lower it |
 | `WS_MAX_FRAMES_PER_S` / `WS_FRAME_BURST` | `50` / `100` | Guard frame-rate token bucket (rate / burst); over it closes 1013 `rate_limited` |
 | `WS_MAX_BYTES_PER_S` | `524288` | Guard byte-rate token bucket; over it closes 1013 `rate_limited` |
