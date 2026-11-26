@@ -971,6 +971,9 @@ class PgVectorRetriever:
         self._settings = settings
         self.db = db or Database(settings)
 
+    def ping(self) -> None:
+        self.db.ping()
+
     def search(
         self,
         query: str,
