@@ -5,12 +5,17 @@ call) | embed -> retrieve -> aggregate by block ID
 (+ children of the context block) -> top K -> picker chooses among candidate IDs -> threshold -> approved
 block text read verbatim from the store by ID. Models only split and pick IDs; answer text is never generated.
 IR rules also run on the full question: a hit that no split part carries answers the whole question.
+Live mode (M6 option D, `LIVE_SPECULATIVE_PART0`): while the model splitter runs, part 0 is answered on
+guesses of its text (`speculate.part0_guesses`); a guess's answer is used only if the split's part 0 has the
+same words (`speculate.same_part`), otherwise part 0 is answered on the real text as before.
 """
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import math
+import threading
 import time
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -30,6 +35,7 @@ from app.resilience import LIVE_BUDGET, call_budget
 from app.retrieval.normalize import normalise
 from app.retrieval.rules import IRRule, load_ir_rules, match_rule
 from app.retrieval.schemas import valid_spans
+from app.retrieval.speculate import part0_guesses, same_part
 from app.retrieval.split_rules import single_question
 from app.retrieval.topic import (
     GENERIC_TOPIC_WORDS,
@@ -61,6 +67,58 @@ def deferred_match_log(records: list[dict[str, Any]]) -> Iterator[list[dict[str,
         yield records
     finally:
         _match_log_sink.reset(token)
+
+
+def _write_match_log(store: Any, record: dict[str, Any]) -> None:
+    sink = _match_log_sink.get()
+    try:
+        if sink is not None:
+            sink.append(record)
+        else:
+            store.log_match(record)
+    except Exception as exc:  # noqa: BLE001 - the audit trail must never turn a found answer into an error
+        # Error type only: the exception may echo the question, which can carry internal text.
+        log.warning("match log write failed (%s)", type(exc).__name__)
+        span = trace.get_current_span()
+        span.set_attribute("podium.match_log_failed", True)
+        span.add_event("match_log_failed", {"error.type": type(exc).__name__})
+
+
+_tracer = trace.get_tracer("podium.retrieval")
+
+
+class _SpeculativePart0:
+    """One guess of part 0, answered on its own daemon thread while the model splitter runs (option D). The
+    thread runs in a copy of the caller's context, so the live call budget and the trace span carry over. Its
+    `match_log` row is held and written only if the answer is used; a run that is not used is never waited
+    for (an HTTP call in flight cannot be cancelled, so its tokens are spent)."""
+
+    def __init__(self, guess: SubQuestion) -> None:
+        self.guess = guess
+        self.records: list[dict[str, Any]] = []
+        self.result: PartResult | None = None
+        self.failed = False
+        self.done = threading.Event()
+
+    def start(self, answer: Callable[[SubQuestion], PartResult], kind: str) -> None:
+        context = contextvars.copy_context()
+        threading.Thread(
+            target=context.run, args=(self._run, answer, kind), name="retrieval-spec-part0", daemon=True
+        ).start()
+
+    def _run(self, answer: Callable[[SubQuestion], PartResult], kind: str) -> None:
+        with _tracer.start_as_current_span(
+            "retrieval.speculative_part0", record_exception=False, set_status_on_exception=False
+        ) as span:
+            span.set_attribute("podium.speculative_guess", kind)
+            try:
+                with deferred_match_log(self.records):
+                    self.result = answer(self.guess)
+            except Exception as exc:  # noqa: BLE001 - a failed guess is not used; part 0 reruns on the real text
+                self.failed = True
+                span.set_attribute("error.type", type(exc).__name__)
+            finally:
+                self.done.set()
 
 
 class _Clock:
@@ -204,8 +262,14 @@ class RetrievalCore:
         if name not in self._a.retrievers:
             raise UnknownRetrieverError(name)
         text = normalise(question)
+        speculative: list[_SpeculativePart0] = []
+
+        def speculate() -> None:
+            if mode == "live" and self._s.live_speculative_part0:
+                speculative.extend(self._speculate(text, question, context_block_id, name, mode, session_id))
+
         t = time.perf_counter()
-        parts = self._split(text)
+        parts = self._split(text, before_model=speculate)
         split_ms = (time.perf_counter() - t) * 1000
         parts = self._rule_on_full_question(text, parts)
         queries = self._with_topic_context(text, parts)
@@ -214,14 +278,76 @@ class RetrievalCore:
         results: list[PartResult] = []
         for i, (part, query) in enumerate(zip(parts, queries, strict=True)):
             answered = frozenset(r.match["block_id"] for r in results if r.match and not r.abstained)
+            used = self._use_speculative(speculative, part, query, t, split_ms) if i == 0 else None
             results.append(
-                self._answer(
+                used
+                or self._answer(
                     part, query, question, i, context_block_id, name, split_ms, mode, session_id, answered
                 )
             )
             if on_part is not None:
                 on_part(i, results[-1])
         return AskResult(question=question, retriever=name, parts=results)
+
+    def _speculate(
+        self,
+        text: str,
+        question: str,
+        context_id: str | None,
+        retriever_name: str,
+        mode: str,
+        session_id: str | None,
+    ) -> list[_SpeculativePart0]:
+        """Option D: start part 0 on each guess of its text (a guess an IR rule matches needs no model, so it
+        is not guessed). Part 0 is never rewritten by the topic carry, so a guess is retrieved as itself."""
+        runs = []
+        for kind, guess in zip(("clause", "body"), part0_guesses(text), strict=False):
+            if match_rule(guess.text, self._rules) is not None:
+                continue
+            run = _SpeculativePart0(guess)
+            run.start(
+                lambda g: self._answer(
+                    g, PartQuery(g.text), question, 0, context_id, retriever_name, 0.0, mode, session_id
+                ),
+                kind,
+            )
+            runs.append(run)
+        return runs
+
+    def _use_speculative(
+        self,
+        runs: list[_SpeculativePart0],
+        part: SubQuestion,
+        query: PartQuery,
+        started: float,
+        split_ms: float,
+    ) -> PartResult | None:
+        """The answer of the guess with exactly part 0's words, once it is ready; None (answer part 0 on its
+        own text) when no guess matches, the part takes an IR rule or the topic carry, or the guess failed."""
+        if not runs:
+            return None
+        span = trace.get_current_span()
+        run = next((r for r in runs if same_part(r.guess.text, part.text)), None)
+        if run is None or query != PartQuery(part.text) or match_rule(part.text, self._rules) is not None:
+            span.set_attribute("podium.speculative", "discarded")
+            return None
+        run.done.wait()  # bounded: each of its calls runs under the caller's call budget (LIVE_BUDGET)
+        if run.failed or run.result is None:
+            span.set_attribute("podium.speculative", "discarded")
+            return None
+        result = run.result
+        # Published as the split's part: the guess differs from it only in case, punctuation or a connective.
+        result.text = part.text
+        result.timings = {
+            **result.timings,
+            "split_ms": round(split_ms),
+            "total_ms": round((time.perf_counter() - started) * 1000),
+        }
+        for record in run.records:
+            record["timings"] = result.timings
+            _write_match_log(self._a.store, record)
+        span.set_attribute("podium.speculative", "used")
+        return result
 
     def _with_topic_context(self, text: str, parts: list[SubQuestion]) -> list[PartQuery]:
         """#66: retrieval text per part. A part after the first that names no collateral topic of its own
@@ -256,13 +382,15 @@ class RetrievalCore:
                 queries.append(PartQuery(p.text))
         return queries
 
-    def _split(self, text: str) -> list[SubQuestion]:
+    def _split(self, text: str, before_model: Callable[[], None] | None = None) -> list[SubQuestion]:
         whole = [SubQuestion(text, 0, len(text))]
         if not text:
             return whole
         if (single := single_question(text)) is not None:
             trace.get_current_span().set_attribute("podium.split_heuristic", True)
             return [single]
+        if before_model is not None:
+            before_model()
         try:
             parts = self._a.splitter.split(text)
         except ValueError:
@@ -527,17 +655,6 @@ class RetrievalCore:
             "candidates": entries,
             "timings": result.timings,
         }
-        sink = _match_log_sink.get()
-        try:
-            if sink is not None:
-                sink.append(record)
-            else:
-                self._a.store.log_match(record)
-        except Exception as exc:  # noqa: BLE001 - the audit trail must never turn a found answer into an error
-            # Error type only: the exception may echo the question, which can carry internal text.
-            log.warning("match log write failed (%s)", type(exc).__name__)
-            span = trace.get_current_span()
-            span.set_attribute("podium.match_log_failed", True)
-            span.add_event("match_log_failed", {"error.type": type(exc).__name__})
+        _write_match_log(self._a.store, record)
         if rationale:
             log.debug("pick rationale", extra={"sub_index": index, "rationale": rationale})

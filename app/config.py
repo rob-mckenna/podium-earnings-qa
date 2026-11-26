@@ -78,6 +78,9 @@ class Settings(BaseSettings):
     live_audio_max_frames_per_s: float = 50.0
     live_mic_commit_silence_ms: int = 700
     live_mic_force_commit_ms: int = 3000
+    # M6 option D (Rob): while the model splitter runs on a live question, answer part 0 on guesses of its
+    # text; a guess's answer is used only if the split's part 0 has the same words (app.retrieval.speculate).
+    live_speculative_part0: bool = True
     speech_diarization_enabled: bool = False
     speech_resource_id: str = ""
 
