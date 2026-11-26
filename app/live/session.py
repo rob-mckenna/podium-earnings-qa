@@ -7,6 +7,9 @@ is the fixed projection of that row (`exec_seq`), so the Executive stream never 
 
 No model output reaches a screen: candidates come from the retrieval core (`ask(..., mode="live")`), the iPad
 gets a block ID only after a human confirm or override, and the block text is read from the store by the view.
+Early start (M6 latency option J): the split and pick start at the last analyst final, during the
+end-of-question wait; their results are held and published only once the question closes, and only if no
+speech, turn or follow-up change arrived in between (otherwise the close reruns on the full text).
 Logs carry counts, stages and error type names only: never transcript or question text, session IDs or object
 IDs.
 """
@@ -16,6 +19,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import queue
 import re
 import secrets
 import threading
@@ -25,12 +29,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from opentelemetry import trace
+
 from app.live.clock import iso_ms
 from app.live.script import load_script
 from app.models import family_id
-from app.retrieval.core import PartResult
+from app.retrieval.core import PartResult, deferred_match_log
 
 log = logging.getLogger("app.live")
+_tracer = trace.get_tracer("podium.live")
 
 LIVE_ROLES = frozenset({"IR", "Admin", "Executive"})
 CONTROL_ROLES = frozenset({"IR", "Admin"})
@@ -61,6 +68,10 @@ class _Ended(Exception):
     """Raised into retrieval when the session ended mid-question: no later part is retrieved or published."""
 
 
+class _Discarded(Exception):
+    """Raised into an early run that later speech made stale: it stops at its next step."""
+
+
 @dataclass(frozen=True)
 class SessionConfig:
     source: str = "script"  # "script" | "microphone"
@@ -72,6 +83,91 @@ class SessionConfig:
 
 Subscriber = Callable[[str, dict[str, Any]], None]
 Retrieve = Callable[..., Any]
+Spawn = Callable[[Callable[[], None]], None]
+
+
+def spawn_thread(job: Callable[[], None]) -> None:
+    """The app's early-start runner: one short-lived daemon thread per early run, so a stale run still
+    finishing its current model call never delays the next one."""
+    threading.Thread(target=job, name="live-early-start", daemon=True).start()
+
+
+class _Speculation:
+    """One early run of the split and pick (option J). It runs off the session lock and holds every result in
+    a queue; at the close, if its key still matches, `replay` hands them to the publishing callbacks in order
+    (waiting for the rest), otherwise it is discarded. `match_log` rows are held too and written only by the
+    run that is used."""
+
+    def __init__(self, key: tuple[Any, ...], status: Callable[[], str]) -> None:
+        self.key = key
+        self.discarded = False
+        self.records: list[dict[str, Any]] = []
+        self._status = status
+        self._events: queue.SimpleQueue[tuple[str, Any]] = queue.SimpleQueue()
+
+    def discard(self) -> None:
+        self.discarded = True
+
+    def _check(self) -> None:
+        if self.discarded:
+            raise _Discarded
+        if self._status() == "ended":
+            raise _Ended
+
+    def _on_split(self, texts: list[str]) -> None:
+        self._check()
+        self._events.put(("split", list(texts)))
+
+    def _on_part(self, index: int, part: PartResult) -> None:
+        self._check()
+        self._events.put(("part", (index, part)))
+
+    def run(
+        self, retrieve: Retrieve, text: str, context: str | None, retriever: str, session_id: str
+    ) -> None:
+        outcome = "ready"
+        with _tracer.start_as_current_span(
+            "live.early_start", record_exception=False, set_status_on_exception=False
+        ) as span:
+            span.set_attribute("podium.speculative", True)
+            try:
+                with deferred_match_log(self.records):
+                    result = retrieve(
+                        text,
+                        context,
+                        retriever,
+                        mode="live",
+                        session_id=session_id,
+                        on_split=self._on_split,
+                        on_part=self._on_part,
+                    )
+                self._events.put(("done", result))
+            except BaseException as exc:
+                outcome = {_Discarded: "discarded", _Ended: "ended"}.get(type(exc), "failed")
+                self._events.put(("error", exc))
+                if not isinstance(exc, Exception):
+                    raise
+            finally:
+                span.set_attribute("podium.early_start", outcome)
+
+    def replay(
+        self, on_split: Callable[[list[str]], None], on_part: Callable[[int, PartResult], None]
+    ) -> Any:
+        """At the close: publish what is held, then each later result as it lands; returns the AskResult."""
+        try:
+            while True:
+                kind, value = self._events.get()
+                if kind == "split":
+                    on_split(value)
+                elif kind == "part":
+                    on_part(*value)
+                elif kind == "error":
+                    raise value
+                else:
+                    return value
+        except BaseException:
+            self.discard()
+            raise
 
 
 def is_question(text: str) -> bool:
@@ -101,6 +197,7 @@ class LiveSession:
         settings: Any,
         clock: Any,
         session_id: str,
+        speculate: Spawn | None = spawn_thread,
     ) -> None:
         self.cfg = cfg
         self.id = session_id
@@ -128,6 +225,8 @@ class LiveSession:
         # Question segmentation.
         self._pending: dict[str, Any] | None = None
         self._deadline: float | None = None
+        self._speculate = speculate
+        self._spec: _Speculation | None = None
         self._questions: list[dict[str, Any]] = []
         self._by_id: dict[str, dict[str, Any]] = {}
         # Reminders (D5).
@@ -159,6 +258,7 @@ class LiveSession:
         clock: Any,
         created_by_oid: str,
         created_by_role: str,
+        speculate: Spawn | None = spawn_thread,
     ) -> LiveSession:
         session = cls(
             cfg,
@@ -167,6 +267,7 @@ class LiveSession:
             settings=settings,
             clock=clock,
             session_id=secrets.token_urlsafe(16),
+            speculate=speculate,
         )
         session._write(
             "live_session",
@@ -230,6 +331,7 @@ class LiveSession:
             if self.status != "running":
                 return
             self._pending, self._deadline = None, None
+            self._discard_speculation()
             self.status = "stopped"
             self._update_row({"status": "stopped"})
             self._emit_state()
@@ -252,6 +354,7 @@ class LiveSession:
                 return
             self.status = "ended"
             self._pending, self._deadline = None, None
+            self._discard_speculation()
             self._cards = []
             self._update_row({"status": "ended", "ended_at": self._now(), "ended_reason": reason})
             self._emit_state()
@@ -293,9 +396,23 @@ class LiveSession:
         t_end: float,
         markers: list[str] | None = None,
     ) -> None:
+        job = self._transcript_final(segment_id, role, speaker_id, text, t_start, t_end, markers)
+        if job is not None:
+            self._spawn(job)
+
+    def _transcript_final(
+        self,
+        segment_id: str,
+        role: str,
+        speaker_id: str | None,
+        text: str,
+        t_start: float,
+        t_end: float,
+        markers: list[str] | None,
+    ) -> Callable[[], None] | None:
         with self._lock:
             if self.status != "running":
-                return
+                return None
             self._last_partial.pop(segment_id, None)
             if role != "unknown":
                 self._script_turn(role, speaker_id)
@@ -314,7 +431,7 @@ class LiveSession:
             if role == "operator":
                 self._operator_cue(text)
             if self._effective_role(role) != "analyst":
-                return
+                return None
             speaker = speaker_id if speaker_id is not None else self._turn["speaker_id"]
             self._reminders_for(text, speaker)
             now = self._clock.monotonic()
@@ -324,6 +441,63 @@ class LiveSession:
             self._pending["segment_ids"].append(segment_id)
             self._pending["last_final"] = now
             self._deadline = now + self._silence_s
+            return self._start_speculation()
+
+    # ------------------------------------------------------------------ early start (option J)
+
+    @staticmethod
+    def _pending_text(pending: dict[str, Any]) -> str:
+        return " ".join(t for t in pending["texts"] if t)
+
+    def _question_key(self, pending: dict[str, Any], text: str) -> tuple[Any, ...]:
+        """Everything a question's retrieval depends on (under the lock): an early run is used only if this
+        is unchanged at the close."""
+        follow_up_of = self._follow_up_parent(pending["speaker_id"])
+        context = self._context_block(follow_up_of)
+        return (text, pending["speaker_id"], follow_up_of, context, self.cfg.retriever)
+
+    def _start_speculation(self) -> Callable[[], None] | None:
+        """At an analyst final (under the lock): drop any earlier run, and start one on the text so far."""
+        self._discard_speculation()
+        if self._speculate is None:
+            return None
+        text = self._pending_text(self._pending)
+        if not is_question(text):
+            return None
+        key = self._question_key(self._pending, text)
+        spec = self._spec = _Speculation(key, lambda: self.status)
+        context, retriever = key[3], key[4]
+        return lambda: spec.run(self._retrieve, text, context, retriever, self.id)
+
+    def _spawn(self, job: Callable[[], None]) -> None:
+        try:
+            self._speculate(job)
+        except Exception as exc:  # noqa: BLE001 - no early start: the close runs retrieval as before
+            log.warning("live early start failed: error=%s", type(exc).__name__)
+            with self._lock:
+                self._discard_speculation()
+
+    def _discard_speculation(self) -> None:
+        if self._spec is not None:
+            self._spec.discard()
+            self._spec = None
+
+    def _take_speculation(self, key: tuple[Any, ...]) -> _Speculation | None:
+        """At the close (under the lock): the early run if it was started on exactly this question."""
+        spec, self._spec = self._spec, None
+        if spec is None:
+            return None
+        if spec.discarded or spec.key != key:
+            spec.discard()
+            return None
+        return spec
+
+    def _write_match_log(self, records: list[dict[str, Any]]) -> None:
+        for record in records:
+            try:
+                self.store.log_match(record)
+            except Exception as exc:  # noqa: BLE001 - the audit trail never stops the call
+                log.warning("match log write failed (%s)", type(exc).__name__)
 
     def next_deadline(self) -> float | None:
         with self._lock:
@@ -367,12 +541,14 @@ class LiveSession:
             ):
                 return []
             pending, self._pending, self._deadline = self._pending, None, None
-            closed_at = self._clock.monotonic()
-            text = " ".join(t for t in pending["texts"] if t)
+            closed_at, closed_perf = self._clock.monotonic(), time.perf_counter()
+            text = self._pending_text(pending)
             if not is_question(text):
+                self._discard_speculation()
                 return []
-            follow_up_of = self._follow_up_parent(pending["speaker_id"])
-            context = self._context_block(follow_up_of)
+            key = self._question_key(pending, text)
+            spec = self._take_speculation(key)
+            follow_up_of, context = key[2], key[3]
             question_id = f"Q-{len(self._questions) + 1}"
             question = {
                 "question_id": question_id,
@@ -389,7 +565,6 @@ class LiveSession:
             self._by_id[question_id] = question
             self._floor_last = question
             self._force_follow_up = False
-        started = time.perf_counter()
         retriever = self.cfg.retriever
         published: set[int] = set()
 
@@ -404,29 +579,32 @@ class LiveSession:
                 if self.status == "ended":
                     raise _Ended
                 if index < len(question["parts"]):
-                    elapsed_s = time.perf_counter() - started
                     # Marked first: a publish that fails after its candidates.updated never resends the part.
                     published.add(index)
-                    self._publish_part(question, index, part, retriever, closed_at, elapsed_s)
+                    self._publish_part(question, index, part, retriever, closed_at, closed_perf)
 
         failed = False
         try:
-            result = self._retrieve(
-                text,
-                context,
-                self.cfg.retriever,
-                mode="live",
-                session_id=self.id,
-                on_split=on_split,
-                on_part=on_part,
-            )
+            if spec is not None:
+                result = spec.replay(on_split, on_part)
+            else:
+                result = self._retrieve(
+                    text,
+                    context,
+                    self.cfg.retriever,
+                    mode="live",
+                    session_id=self.id,
+                    on_split=on_split,
+                    on_part=on_part,
+                )
             result_parts, retriever = list(result.parts) or [PartResult(text=text)], result.retriever
         except _Ended:
             result_parts = []
         except Exception as exc:  # noqa: BLE001 - a failed lookup abstains; the call goes on.
             log.warning("live retrieval failed: error=%s", type(exc).__name__)
             result_parts, failed = [], True
-        elapsed_s = time.perf_counter() - started
+        if spec is not None:
+            self._write_match_log(spec.records)
         with self._lock:
             detected = bool(question["parts"])
             if self.status == "ended":
@@ -441,7 +619,7 @@ class LiveSession:
                 self._detect(question, texts, retriever, closed_at, pending["last_final"])
             for i, part in enumerate(result_parts[: len(question["parts"])]):
                 if i not in published:
-                    self._publish_part(question, i, part, retriever, closed_at, elapsed_s)
+                    self._publish_part(question, i, part, retriever, closed_at, closed_perf)
             return [question_id]
 
     def _detect(
@@ -490,7 +668,7 @@ class LiveSession:
         part: PartResult,
         retriever: str,
         closed_at: float,
-        elapsed_s: float,
+        closed_perf: float,
     ) -> None:
         state = question["parts"][index]
         result = part.to_dict()
@@ -508,8 +686,9 @@ class LiveSession:
             "candidates.updated",
             {"question_id": question["question_id"], "part": index, "retriever": retriever, "result": result},
         )
-        # Virtual clocks do not move during retrieval, so the wall time it took is the floor of the sample.
-        emit_s = max(self._clock.monotonic() - closed_at, elapsed_s)
+        # From the question close (option J: an early run's time before the close is not counted). Virtual
+        # clocks do not move during retrieval, so the wall time since the close is the floor of the sample.
+        emit_s = max(self._clock.monotonic() - closed_at, time.perf_counter() - closed_perf, 0.0)
         self._emit_latency("candidates_emit_ms", emit_s * 1000, question["question_id"], index)
         self._emit_state_if_changed()
         self._emit_tracker()

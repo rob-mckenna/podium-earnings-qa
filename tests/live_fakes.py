@@ -134,7 +134,10 @@ def new_session(
     script_id: str | None = "SIM-A",
     speed: int = 1,
     clock: VirtualClock | None = None,
+    speculate: Callable[[Callable[[], None]], None] | None = None,
 ) -> tuple[LiveSession, Collector, VirtualClock, Any]:
+    """`speculate` is the early-start spawner (option J); None (the default here) closes questions as
+    before, so the unit cases stay single-threaded. The app and the eval harness use the threaded default."""
     clock = clock or VirtualClock()
     store = store if store is not None else InMemoryStore()
     session = LiveSession.create(
@@ -145,6 +148,7 @@ def new_session(
         clock=clock,
         created_by_oid=IR_OID,
         created_by_role="IR",
+        speculate=speculate,
     )
     collector = Collector()
     session.subscribe(collector)

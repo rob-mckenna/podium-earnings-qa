@@ -18,6 +18,7 @@ data only: never transcript or question text, session IDs or object IDs (guardra
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import math
 from collections.abc import Iterable, Sequence
@@ -30,6 +31,7 @@ from app.live.clock import RealClock, VirtualClock
 from app.live.script import load_script
 from app.live.session import LiveError, LiveSession, SessionConfig
 from app.live.transport import LiveHandle
+from app.live.warmup import warm_up
 from app.retrieval.core import RetrievalCore
 
 SCRIPTS = ("SIM-A", "SIM-B")
@@ -206,7 +208,11 @@ async def replay(
     )
     session.subscribe(collect)
     handle = LiveHandle(
-        session, settings=settings, clock=clock, script=load_script(settings.data_path, script_id)
+        session,
+        settings=settings,
+        clock=clock,
+        script=load_script(settings.data_path, script_id),
+        warm_up=functools.partial(warm_up, adapters, retriever),
     )
     try:
         await handle.start()

@@ -12,6 +12,7 @@ Nothing here generates text: the Executive gets block IDs only after a human con
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 from typing import Any, Literal
@@ -28,6 +29,7 @@ from app.live.mic import make_diarizer, make_transcriber, pump
 from app.live.script import load_script, script_ids
 from app.live.session import CONTROL_ROLES, LIVE_ROLES, LiveError, LiveSession, SessionConfig
 from app.live.transport import Connection, LiveHandle
+from app.live.warmup import warm_up
 from app.retrieval.core import RetrievalCore
 
 router = APIRouter()
@@ -158,7 +160,13 @@ async def create_session(
         created_by_oid=principal.oid,
         created_by_role=role,
     )
-    _handles(app)[session.id] = LiveHandle(session, settings=settings, clock=clock, script=script)
+    _handles(app)[session.id] = LiveHandle(
+        session,
+        settings=settings,
+        clock=clock,
+        script=script,
+        warm_up=functools.partial(warm_up, app.state.adapters, cfg.retriever),
+    )
     return {
         "session_id": session.id,
         "status": session.status,

@@ -208,6 +208,17 @@ class AzureSearchRetriever:
             )
         return sorted(out, key=lambda c: (-c.score, c.block_id))[:k]
 
+    def ping(self) -> None:
+        """A cheap read on the query client (GET docs/$count), so the live warm-up warms the connection pool
+        and token that `search` uses."""
+        client = self._get_client()
+        call(
+            "search.ping",
+            lambda t: client.get_document_count(
+                timeout=t, connection_timeout=min(CONNECT_TIMEOUT_S, t), read_timeout=t
+            ),
+        )
+
 
 class SearchIndexWriter:
     """Creates/updates the synonym map and index and replaces the indexed documents (idempotent)."""

@@ -10,6 +10,8 @@ the script runner and the open `/ws/live/{id}` connections.
 * The role filter is here, at fan-out (#61): a connection receives only its own stream, and an `exec`
   connection additionally only the Executive event types.
 * `viewers.updated` is merged per `LIVE_VIEWERS_COALESCE_MS` (§7, Security B1).
+* At start the live adapters are warmed (`app.live.warmup`) before the input begins, for at most
+  `WARM_UP_WAIT_S`; the warm-up finishes in the background if it takes longer.
 
 Logs carry stage and error type names only: never transcript or question text, session IDs or object IDs.
 """
@@ -38,6 +40,7 @@ EXEC_TYPES = frozenset({"session.state", "exec.display", "reminder.triggered", "
 QUEUE_MAX = 256  # frames waiting for one socket; a client this far behind is closed 1013 and reconnects
 CONTROL_WORKERS = 2
 MAX_DURATION_POLL_S = 1.0
+WARM_UP_WAIT_S = 1.0  # the most a session start waits for the warm-up
 
 
 @dataclass
@@ -97,8 +100,10 @@ class LiveHandle:
         settings: Any,
         clock: Any,
         script: dict[str, Any] | None,
+        warm_up: Callable[[], Any] | None = None,
     ) -> None:
         self.session = session
+        self._warm_up = warm_up
         self.settings = settings
         self.clock = clock
         self.script = script
@@ -195,11 +200,20 @@ class LiveHandle:
 
     async def start(self) -> None:
         await self.call(self.session.start)
+        await self._warm()
         if self.script is not None:
             self.runner = self._spawn(self._run_script())
         elif self.session.cfg.source == "microphone":
             self.runner = self._spawn(self._close_questions())
         self._timer = self._spawn(self._max_duration())
+
+    async def _warm(self) -> None:
+        """Run the warm-up off the loop; wait for it at most `WARM_UP_WAIT_S`, never fail the start."""
+        if self._warm_up is None:
+            return
+        task = asyncio.ensure_future(asyncio.to_thread(self._warm_up))
+        task.add_done_callback(_warm_up_done)
+        await asyncio.wait({task}, timeout=WARM_UP_WAIT_S)
 
     def wake(self) -> None:
         """A microphone transcript arrived: the question closer re-reads the silence deadline."""
@@ -331,6 +345,11 @@ class LiveHandle:
                 return
             self._last_viewers = current
             await self.call(self.session.viewers_changed, current)
+
+
+def _warm_up_done(task: asyncio.Future) -> None:
+    if not task.cancelled() and (exc := task.exception()) is not None:
+        log.warning("live warm-up failed: error=%s", type(exc).__name__)
 
 
 async def close_all(handles: dict[str, LiveHandle]) -> None:

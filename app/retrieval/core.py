@@ -13,7 +13,9 @@ import logging
 import math
 import time
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -45,6 +47,20 @@ FETCH_FACTOR = 3  # retrievers return several docs per block; ask for more than 
 
 class UnknownRetrieverError(ValueError):
     pass
+
+
+_match_log_sink: ContextVar[list[dict[str, Any]] | None] = ContextVar("podium_match_log_sink", default=None)
+
+
+@contextmanager
+def deferred_match_log(records: list[dict[str, Any]]) -> Iterator[list[dict[str, Any]]]:
+    """Collect the block's `match_log` records in `records` instead of writing them. Live early start (M6
+    option J): a speculative run's rows are written only if its result is used."""
+    token = _match_log_sink.set(records)
+    try:
+        yield records
+    finally:
+        _match_log_sink.reset(token)
 
 
 class _Clock:
@@ -511,8 +527,12 @@ class RetrievalCore:
             "candidates": entries,
             "timings": result.timings,
         }
+        sink = _match_log_sink.get()
         try:
-            self._a.store.log_match(record)
+            if sink is not None:
+                sink.append(record)
+            else:
+                self._a.store.log_match(record)
         except Exception as exc:  # noqa: BLE001 - the audit trail must never turn a found answer into an error
             # Error type only: the exception may echo the question, which can carry internal text.
             log.warning("match log write failed (%s)", type(exc).__name__)
