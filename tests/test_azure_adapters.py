@@ -886,6 +886,109 @@ def test_postgres_attempts_are_bounded_by_pool_and_statement_timeout():
     assert any("statement_timeout" in s for s, _ in stmts)
 
 
+# ---------------------------------------------------------------- PostgreSQL pool recovery (nightly stop)
+
+
+@pytest.fixture
+def fake_pg_pool(monkeypatch):
+    """Stand-in for psycopg_pool.ConnectionPool with the library's closed-pool semantics: a failed
+    `open(wait=True)` closes the pool, and a closed pool raises PoolClosed and cannot be re-opened."""
+    import time
+
+    import psycopg_pool
+
+    state = SimpleNamespace(instances=[], fail_opens=0, init_delay_s=0.0)
+
+    class Pool:
+        def __init__(self, **kwargs):
+            time.sleep(state.init_delay_s)
+            self.kwargs, self.closed, self.conn = kwargs, False, _FakeConn()
+            state.instances.append(self)
+
+        def open(self, wait=False, timeout=30.0):
+            if self.closed:
+                raise psycopg_pool.PoolClosed("closed")
+            if state.fail_opens:
+                state.fail_opens -= 1
+                self.closed = True
+                raise psycopg_pool.PoolTimeout(f"pool initialization incomplete after {timeout} sec")
+
+        def close(self, timeout=5.0):
+            self.closed = True
+
+        @contextmanager
+        def connection(self, timeout=None):
+            if self.closed:
+                raise psycopg_pool.PoolClosed("the pool is closed")
+            yield self.conn
+
+    monkeypatch.setattr(psycopg_pool, "ConnectionPool", Pool)
+    return state
+
+
+def _pg_db() -> Database:
+    return Database(az_settings(pghost="pg.example"))
+
+
+def test_postgres_pool_that_failed_to_open_is_rebuilt_once_the_server_is_back(fake_pg_pool):
+    db = _pg_db()
+    fake_pg_pool.fail_opens = 3  # the server is stopped: every attempt of the first call times out
+    with pytest.raises(Exception, match="initialization incomplete"):
+        db.ping()
+
+    db.ping()  # server back: no restart needed
+
+    *failed, live = fake_pg_pool.instances
+    assert len(failed) == 3 and all(p.closed for p in failed)
+    assert not live.closed and any("SELECT 1" in s for s, _ in live.conn.statements)
+
+
+def test_postgres_pool_closed_by_the_library_is_replaced_on_the_next_attempt(fake_pg_pool):
+    db = _pg_db()
+    db.ping()
+    first = fake_pg_pool.instances[0]
+    first.close()  # e.g. psycopg_pool closed it; it raises PoolClosed from now on
+
+    db.ping()
+
+    assert len(fake_pg_pool.instances) == 2 and not fake_pg_pool.instances[1].closed
+
+
+def test_postgres_pool_that_gave_up_reconnecting_is_replaced(fake_pg_pool):
+    db = _pg_db()
+    db.ping()
+    first = fake_pg_pool.instances[0]
+    first.kwargs["reconnect_failed"](first)  # the pool's worker gave up after reconnect_timeout
+
+    db.ping()
+
+    assert first.closed and len(fake_pg_pool.instances) == 2
+
+
+def test_postgres_concurrent_callers_build_only_one_pool(fake_pg_pool):
+    import threading
+
+    db = _pg_db()
+    fake_pg_pool.init_delay_s = 0.05  # widen the check-then-build window
+    barrier = threading.Barrier(8)
+    errors: list[BaseException] = []
+
+    def worker():
+        barrier.wait()
+        try:
+            db.ping()
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+
+    assert not errors and len(fake_pg_pool.instances) == 1
+
+
 class _CommittedThenDropped(_FakePool):
     """Commit succeeds, then the connection drops before the client sees the result."""
 

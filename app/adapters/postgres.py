@@ -8,6 +8,7 @@ only and is returned solely by `list_internal_spans` / `get_block(include_intern
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import re
@@ -30,6 +31,7 @@ from app.models import Candidate, KeyPoint, SearchContext
 RRF_K = 60
 CONTEXT_BOOST = 0.15
 POOL_MAX = 5
+POOL_OPEN_TIMEOUT_S = 30.0
 STATEMENT_TIMEOUT_MS = 30_000
 SAVE_DOCUMENT_TIMEOUT_S = 120.0
 PURGE_TIMEOUT_S = 60.0
@@ -109,39 +111,86 @@ def rrf_scores(*rankings: Sequence[str]) -> dict[str, float]:
 
 
 class Database:
-    """Lazy connection pool whose every new connection authenticates with a fresh Entra access token."""
+    """Lazy connection pool whose every new connection authenticates with a fresh Entra access token.
+
+    psycopg_pool cannot re-open a closed pool: `open(wait=True)` closes the pool when it times out, and a
+    closed pool raises `PoolClosed` forever. So a pool that failed to open, is closed, raised `PoolClosed` or
+    gave up reconnecting (`reconnect_failed`) is discarded, and the next call builds a new one under a lock,
+    so the app recovers once PostgreSQL is back (e.g. after the nightly stop) without a restart.
+    """
 
     def __init__(self, settings: Settings, pool: Any | None = None) -> None:
         self._settings = settings
         self._pool = pool
+        self._pool_lock = threading.Lock()
+        self._stale_pool: Any | None = None
+
+    def _mark_stale(self, pool: Any) -> None:
+        # reconnect_failed runs on a pool worker thread; closing the pool there would wait on that thread,
+        # so only flag it and let the next caller replace it.
+        self._stale_pool = pool
+
+    def _usable(self, pool: Any | None) -> bool:
+        return pool is not None and not getattr(pool, "closed", False) and pool is not self._stale_pool
+
+    @staticmethod
+    def _close_quietly(pool: Any) -> None:
+        with contextlib.suppress(Exception):  # a broken pool is being thrown away anyway
+            pool.close()
+
+    def _discard(self, pool: Any) -> None:
+        with self._pool_lock:
+            if self._pool is pool:
+                self._pool = None
+        self._close_quietly(pool)
+
+    def _new_pool(self) -> Any:
+        import psycopg
+        from psycopg_pool import ConnectionPool
+
+        s = self._settings
+        if not s.pghost:
+            raise RuntimeError("PGHOST is not set")
+
+        class EntraConnection(psycopg.Connection):
+            @classmethod
+            def connect(cls, conninfo: str = "", **kwargs: Any) -> Any:
+                kwargs["password"] = credential().get_token(SCOPE_POSTGRES).token
+                return super().connect(conninfo, **kwargs)
+
+        return ConnectionPool(
+            conninfo=f"host={s.pghost} port={s.pgport} dbname={s.pgdatabase} user={s.pguser} "
+            f"sslmode={s.pgsslmode} connect_timeout=10",
+            connection_class=EntraConnection,
+            kwargs={"options": f"-c statement_timeout={STATEMENT_TIMEOUT_MS}"},
+            min_size=1,
+            max_size=POOL_MAX,
+            max_lifetime=2700,
+            reconnect_failed=self._mark_stale,
+            open=False,
+        )
 
     def _get_pool(self) -> Any:
-        if self._pool is None:
-            import psycopg
-            from psycopg_pool import ConnectionPool
-
-            s = self._settings
-            if not s.pghost:
-                raise RuntimeError("PGHOST is not set")
-
-            class EntraConnection(psycopg.Connection):
-                @classmethod
-                def connect(cls, conninfo: str = "", **kwargs: Any) -> Any:
-                    kwargs["password"] = credential().get_token(SCOPE_POSTGRES).token
-                    return super().connect(conninfo, **kwargs)
-
-            self._pool = ConnectionPool(
-                conninfo=f"host={s.pghost} port={s.pgport} dbname={s.pgdatabase} user={s.pguser} "
-                f"sslmode={s.pgsslmode} connect_timeout=10",
-                connection_class=EntraConnection,
-                kwargs={"options": f"-c statement_timeout={STATEMENT_TIMEOUT_MS}"},
-                min_size=1,
-                max_size=POOL_MAX,
-                max_lifetime=2700,
-                open=False,
-            )
-            self._pool.open(wait=True, timeout=30)
-        return self._pool
+        pool = self._pool
+        if self._usable(pool):
+            return pool
+        with self._pool_lock:
+            pool = self._pool
+            if self._usable(pool):
+                return pool
+            if pool is not None:
+                self._pool = None
+                if self._stale_pool is pool:
+                    self._stale_pool = None
+                self._close_quietly(pool)
+            pool = self._new_pool()
+            try:
+                pool.open(wait=True, timeout=POOL_OPEN_TIMEOUT_S)
+            except BaseException:
+                self._close_quietly(pool)
+                raise
+            self._pool = pool
+            return pool
 
     def run[T](self, name: str, fn: Callable[[Any], T], timeout_s: float = CALL_TIMEOUT_S) -> T:
         """Run `fn(connection)` in one transaction; retried as a whole, so `fn` must be idempotent.
@@ -151,13 +200,20 @@ class Database:
 
         def op(attempt_timeout_s: float) -> T:
             from psycopg.rows import dict_row
+            from psycopg_pool import PoolClosed
 
-            with self._get_pool().connection(timeout=attempt_timeout_s) as conn:
-                conn.row_factory = dict_row
-                conn.execute(
-                    "SELECT set_config('statement_timeout', %s, true)", [str(int(attempt_timeout_s * 1000))]
-                )
-                return fn(conn)
+            pool = self._get_pool()
+            try:
+                with pool.connection(timeout=attempt_timeout_s) as conn:
+                    conn.row_factory = dict_row
+                    conn.execute(
+                        "SELECT set_config('statement_timeout', %s, true)",
+                        [str(int(attempt_timeout_s * 1000))],
+                    )
+                    return fn(conn)
+            except PoolClosed:
+                self._discard(pool)  # the retry (or the next call) builds a fresh pool
+                raise
 
         return call(f"postgres.{name}", op, timeout_s=timeout_s)
 
