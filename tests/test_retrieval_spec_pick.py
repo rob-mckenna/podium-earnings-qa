@@ -1,8 +1,8 @@
 """M6 latency option D: a speculative part-0 answer while the model splitter runs (live mode only).
 
 The guess runs in parallel with the split; its answer is used only when the split's part 0 has the same words;
-otherwise part 0 reruns on the real text and the guess's answer is never published or logged. Abstain, the
-IR rules and the live call budget (#106) still apply.
+otherwise part 0 reruns on the real text and the guess's answer is never published and writes no match_log
+row. Abstain, the IR rules and the live call budget (#106) still apply.
 """
 
 from __future__ import annotations
@@ -16,8 +16,10 @@ import pytest
 from app.adapters.mock_llm import MockPicker
 from app.models import PickResult, SubQuestion
 from app.resilience import LIVE_BUDGET, current_budget
+from app.retrieval import core as core_module
 from app.retrieval.core import RetrievalCore, deferred_match_log
 from app.retrieval.normalize import normalise
+from app.retrieval.schemas import PICK_CALL_FAILED
 from app.retrieval.speculate import canonical, part0_guesses, same_part
 from tests.conftest import make_settings
 from tests.live_fakes import Speaker, new_session
@@ -30,6 +32,7 @@ S11 = (
 )
 S11_P0 = "the 88.9 MBR in the quarter - is that the same outpatient and behavioral pressure you flagged in Q3"
 S11_P1 = "how much of the excess trend was outpatient versus behavioral"
+SO_FAR = "So far this year, how has utilization trended, and is acuity stabilizing?"
 S16 = (
     "Great, thanks. Two quick ones. Priya, how did the selling season shake out on retention and net new "
     "lives, and separately, how do the manufacturer restrictions on 340B contract pharmacy affect you?"
@@ -128,6 +131,7 @@ def test_guesses_leave_out_pleasantries_preambles_and_leading_ordinals():
         "Where did you land on stars, and how much is in the guide?",
     ]
     assert guess("Talk about the dividend raise") == ["Talk about the dividend raise"]
+    assert guess(SO_FAR)[0].startswith("So far this year, how has utilization trended")
 
 
 @pytest.mark.parametrize(
@@ -140,6 +144,12 @@ def test_guesses_leave_out_pleasantries_preambles_and_leading_ordinals():
         ("Priya, how did the selling season go", "how did the selling season go", False),  # a dropped name
         ("Where did you land on stars", "Where did you land on stars, and how much is in the guide", False),
         ("First quarter MBR, how did it trend?", "quarter MBR, how did it trend", False),  # no comma: content
+        (
+            "So far this year, how has utilization trended?",
+            "far this year, how has utilization trended",
+            False,
+        ),
+        ("So, how has utilization trended?", "how has utilization trended", True),
         ("?", "", False),
     ],
 )
@@ -236,6 +246,7 @@ def test_a_used_guess_row_goes_to_the_early_start_sink_and_carries_the_live_timi
     with deferred_match_log(held):
         result, _ = live(adapters, S11, session_id="sink")
     assert rows(adapters, "sink") == []
+    assert S11_P0 not in adapters.picker.questions  # the guess was used
     assert [r["sub_index"] for r in held] == [0, 1]
     assert held[0]["timings"] == result.parts[0].timings
     assert held[0]["timings"]["total_ms"] >= held[0]["timings"]["split_ms"]
@@ -260,6 +271,32 @@ def test_a_failed_guess_falls_back_to_part0_on_the_real_text(adapters):
     assert published[0][1] == S11_P0
     assert sorted(r["sub_index"] for r in rows(adapters, "failed")) == [0, 1]
     assert result.parts[0].text == S11_P0
+
+
+def test_a_guess_whose_picker_call_failed_reruns_part0_on_the_real_text(adapters):
+    # AzurePicker turns a 429, timeout or error into abstain(PICK_CALL_FAILED); that is no answer for a guess.
+    adapters.splitter = Splitter(S11_P0, S11_P1)
+    for g in guess(S11):
+        adapters.picker.override[g] = PickResult(None, 0.0, PICK_CALL_FAILED)
+    adapters.picker.confident = {S11_P0}
+    result, published = live(adapters, S11, session_id="throttled")
+    assert S11_P0 in adapters.picker.questions
+    assert published[0][:2] == (0, S11_P0) and published[0][2] is not None and not published[0][3]
+    logged = rows(adapters, "throttled")
+    assert sorted(r["sub_index"] for r in logged) == [0, 1]
+    assert logged[0]["result_block_id"] == result.parts[0].match["block_id"]
+
+
+def test_a_guess_that_cannot_start_is_skipped_and_the_question_is_answered(adapters, monkeypatch):
+    def no_thread(self, answer, kind):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(core_module._SpeculativePart0, "start", no_thread)
+    adapters.splitter = Splitter(S11_P0, S11_P1)
+    result, published = live(adapters, S11, session_id="no-thread")
+    assert adapters.picker.questions == [S11_P0, S11_P1]
+    assert [p[1] for p in published] == [S11_P0, S11_P1]
+    assert sorted(r["sub_index"] for r in rows(adapters, "no-thread")) == [0, 1]
 
 
 def test_every_guess_call_runs_under_the_live_call_budget(adapters):

@@ -4,7 +4,7 @@ splitter runs, and the conservative rule that decides whether a guess's answer m
 A guess is a span of the normalised question: the question body (from the first sentence that ends with "?",
 so pleasantry and preamble sentences such as "Two on medical cost." are left out) and its first clause (up to
 the first join `split_rules.QUESTION_JOIN` knows, such as ", and separately, how"). A leading connective or
-ordinal ("And", "So", "First,", "Secondly,") is left out too.
+ordinal ("And", "So,", "First,", "Secondly,") is left out too; every marker but "And" needs a comma.
 
 `same_part` accepts a guess only when it has exactly the real part 0's words, in order. Case, spacing,
 punctuation and a leading connective or ordinal may differ; nothing else may. So the picker never sees words
@@ -18,9 +18,10 @@ import re
 from app.models import SubQuestion
 from app.retrieval.split_rules import QUESTION_JOIN, SENTENCE
 
-# A comma is required after an ordinal: "First quarter MBR?" keeps "First".
+# Only a bare "And" may drop without a comma (as in `split_rules`). Every other marker needs one, so content
+# words stay: "First quarter MBR?" keeps "First" and "So far this year, ..." keeps "So" (Rai, PR I).
 _LEAD_MARKER = re.compile(
-    r"^(?:\s*(?:(?:and|so|also|then)\b,?\s+|(?:first|second|firstly|secondly|finally|lastly)\s*,\s*))+",
+    r"^(?:\s*(?:and\b,?\s+|(?:so|also|then|first|second|firstly|secondly|finally|lastly)\s*,\s*))+",
     re.IGNORECASE,
 )
 

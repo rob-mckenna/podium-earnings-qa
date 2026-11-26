@@ -34,7 +34,7 @@ from app.models import Candidate, PickResult, SearchContext, SubQuestion, family
 from app.resilience import LIVE_BUDGET, call_budget
 from app.retrieval.normalize import normalise
 from app.retrieval.rules import IRRule, load_ir_rules, match_rule
-from app.retrieval.schemas import valid_spans
+from app.retrieval.schemas import PICK_CALL_FAILED, valid_spans
 from app.retrieval.speculate import part0_guesses, same_part
 from app.retrieval.split_rules import single_question
 from app.retrieval.topic import (
@@ -86,12 +86,22 @@ def _write_match_log(store: Any, record: dict[str, Any]) -> None:
 
 _tracer = trace.get_tracer("podium.retrieval")
 
+# Set on a guess's thread: a pick whose call failed (error, timeout, 429) then fails the guess instead of
+# becoming its abstain, so part 0 reruns on the real text. A model abstain is still the guess's answer.
+_in_guess: ContextVar[bool] = ContextVar("podium_in_speculative_guess", default=False)
+
+
+class _GuessPickFailed(Exception):
+    pass
+
 
 class _SpeculativePart0:
     """One guess of part 0, answered on its own daemon thread while the model splitter runs (option D). The
     thread runs in a copy of the caller's context, so the live call budget and the trace span carry over. Its
     `match_log` row is held and written only if the answer is used; a run that is not used is never waited
-    for (an HTTP call in flight cannot be cancelled, so its tokens are spent)."""
+    for (an HTTP call in flight cannot be cancelled, so its tokens are spent). A discarded run is never
+    published and writes no `match_log` row, but its trace spans and DEBUG pick rationale are still emitted
+    (spoken question text and redacted candidates only, never internal-only text)."""
 
     def __init__(self, guess: SubQuestion) -> None:
         self.guess = guess
@@ -111,6 +121,7 @@ class _SpeculativePart0:
             "retrieval.speculative_part0", record_exception=False, set_status_on_exception=False
         ) as span:
             span.set_attribute("podium.speculative_guess", kind)
+            _in_guess.set(True)  # this thread's own context copy only
             try:
                 with deferred_match_log(self.records):
                     self.result = answer(self.guess)
@@ -305,12 +316,18 @@ class RetrievalCore:
             if match_rule(guess.text, self._rules) is not None:
                 continue
             run = _SpeculativePart0(guess)
-            run.start(
-                lambda g: self._answer(
-                    g, PartQuery(g.text), question, 0, context_id, retriever_name, 0.0, mode, session_id
-                ),
-                kind,
-            )
+            try:
+                run.start(
+                    lambda g: self._answer(
+                        g, PartQuery(g.text), question, 0, context_id, retriever_name, 0.0, mode, session_id
+                    ),
+                    kind,
+                )
+            except Exception as exc:  # noqa: BLE001 - a guess that cannot start is skipped; part 0 runs as before
+                trace.get_current_span().add_event(
+                    "speculative_part0_not_started", {"error.type": type(exc).__name__}
+                )
+                break
             runs.append(run)
         return runs
 
@@ -579,6 +596,8 @@ class RetrievalCore:
 
     def _pick(self, text: str, candidates: list[Candidate], context: str | None = None) -> PickResult:
         pick = self._a.picker.pick(text, candidates, context=context)
+        if pick.block_id is None and pick.rationale == PICK_CALL_FAILED and _in_guess.get():
+            raise _GuessPickFailed
         if pick.block_id is not None and pick.block_id not in {c.block_id for c in candidates}:
             return PickResult(None, 0.0, "picker chose an id outside the candidate set")
         return pick

@@ -220,9 +220,12 @@ question text (+ optional context_block_id from the previous question)
   without a leading "And/So/Also/Then" or "First,/Second,". A guess's answer is used only if the split's part 0
   has exactly the same words (case, punctuation and those leading words may differ), takes no IR rule and no
   topic carry; it is then published as the split's part 0 text. Otherwise part 0 is answered on its own text as
-  before and the guess is discarded. Only the used answer writes a `match_log` row; its `split_ms` is the
-  split and its `total_ms` the time from the split's start to part 0 ready. Guesses run under the same live
-  call budget.
+  before and the guess is discarded. A guess whose picker call failed (error, timeout or throttle, not a model
+  abstain) counts as discarded too, and a guess that cannot start is skipped. Only the used answer writes a
+  `match_log` row; its `split_ms` is the split and its `total_ms` the time from the split's start to part 0
+  ready. A discarded guess is never published and writes no `match_log` row; its trace spans and DEBUG pick
+  rationale are still emitted (no internal-only text). Every marker but "And" needs a following comma, so
+  "So far" keeps "So". Guesses run under the same live call budget.
 - The `rationale` is logged, never shown as an answer.
 
 ### 3.5 Practice — Ask, Flash cards and grading

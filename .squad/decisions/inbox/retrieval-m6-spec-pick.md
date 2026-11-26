@@ -4,7 +4,8 @@
 - In live mode only, when `_split` falls through to the chat model splitter, part 0 is answered on daemon
   threads in parallel with the split. There are at most two guesses of its text: the question body (from the
   first sentence ending in "?") and the body's first clause (up to the first `QUESTION_JOIN`). Each guess has
-  any leading "And/So/Also/Then" or "First,/Second,/Firstly,/Secondly,/Finally,/Lastly," removed. A guess that
+  any leading "And", "So,/Also,/Then," or "First,/Second,/Firstly,/Secondly,/Finally,/Lastly," removed (every
+  marker but a bare "And" needs a following comma, so "So far this year, …" keeps "So"; Rai). A guess that
   hits an IR rule is not run.
 - **Match rule (conservative; a deviation from Lead's D2, logged here before the PR).** A guess's answer is used
   only if the split's part 0 has *exactly the same words*: equal after lowercasing, keeping letters and digits
@@ -13,8 +14,15 @@
   rule does not: a preamble, a greeting the normaliser left in, or an addressed name ("Priya,") must be in both
   texts or the guess is discarded. The picker input on a used guess therefore differs from the real part only
   in case, punctuation, spacing and those leading words.
-- Otherwise part 0 is answered on its own text as before. A discarded guess is never waited for, never
-  published and never logged (its rows sit in a private sink). A used guess writes its one `match_log` row with
+- Otherwise part 0 is answered on its own text as before. A discarded guess is never waited for and never
+  published, and it writes no `match_log` row (its rows sit in a private sink). It does still emit its trace
+  spans (embed, search, pick under `retrieval.speculative_part0`) and the DEBUG "pick rationale" line; neither
+  contains internal-only text (spoken question text and redacted candidates only). To leave discarded picks out
+  of trace analysis, filter on the part span's `podium.speculative=discarded`. A guess whose picker call
+  failed (AzurePicker's `abstain(PICK_CALL_FAILED)` after a 429, timeout or error) counts as a failed guess,
+  so part 0 reruns on the real text; a genuine model abstain is still the guess's answer. A guess whose
+  thread cannot start is skipped (span event `speculative_part0_not_started`) and the question goes on as
+  before (Lead, Security, Rai review). A used guess writes its one `match_log` row with
   the live timings (`split_ms` = the split; `total_ms` = split start to part 0 ready), into J's deferred sink
   when one is active. Nothing is published before close (J holds the events). Span
   `retrieval.speculative_part0` has `podium.speculative_guess` = clause|body; `podium.speculative` =
