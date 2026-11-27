@@ -1583,3 +1583,18 @@ split gate, J alone is the configuration under test.
 - All meaningful changes require team consensus
 - Document architectural decisions here
 - Keep history focused on work, decisions focused on direction
+
+### 2026-11-27: M6 latency gate PASSED; E-116 option 1 accepted with a waived search accuracy drop (decided by Rob McKenna)
+- **Latency gate (§3.7), Azure, `search`, D off, timed from the question close:** PASS. Reruns 3 + 4 combined:
+  single-part n=204, p95 1634 ms, max 3430 (last-word p95 2406, max 4135); multi-part n=51, p95 3059 ms, max 3207
+  (last-word p95 3761, max 3910). Multi-part n >= 30, so the PROVISIONAL label is cleared. Counts as the M6 gate pass.
+- **E-116 option 1 (`TOPIC_CARRY_PART0=true` + #120 guard fix) ACCEPTED.** Rerun 4 against Rob's criteria:
+  (a) 0 confident-wrong answers on every arm: PASS; (b) SIM-A-19 part 0 FQ-019-P1 restored (7/7 on `search`): PASS;
+  (c) no accuracy drop: `pgvector` +3.00 (136.71 vs 133.71) PASS; `search` -0.43 (140.86 vs 141.29) FAIL on the letter.
+- **Waiver of the -0.43 on `search`:** the loss is 3 strict abstains over 7 runs (E-116 part 0 no-pick 2/7 vs 1/7,
+  one E-046 abstain), 0 wrong answers, and it lies inside rerun 2's own run-to-run range (139-143). E-118/E-120/E-122
+  split changes net to 0 and none used the carry. Waived by Rob; E-116 part 0 still abstains 2/7 on `search`.
+- **Azure AI Search stays the demo default retriever** (tie on wrong answers, higher accuracy).
+- **Follow-ups:** SIM-B S-10 `pgvector` abstain regression (Retrieval to investigate); SIM-A S-11 part 1 `search`
+  abstain 1/7 (monitor); #120 test for a failed bare search (Lead's nit).
+- Evidence: Tester reruns 3 and 4 (`.squad/decisions/inbox/tester-m6-azure-rerun3.md`, `tester-m6-azure-rerun4.md`).
