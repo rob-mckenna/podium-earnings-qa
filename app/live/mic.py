@@ -17,6 +17,12 @@ and dropped: never stored, never logged.
   a healthy upstream (e.g. the 60-minute expiry) a reconnect waits a jittered floor (`RECONNECT_FLOOR_S`).
   The input state goes `reconnecting`, then `unavailable`, then `ok`, and audio is dropped while the upstream
   is down.
+  Planned renewal (#79): the service ends a session after at most 60 minutes (`expires_at`), so a new one is
+  opened `RENEW_MARGIN_S` ahead while audio still flows to the old one (make before break). Audio moves to it
+  at the start of the next commit window; the old one is closed once its outstanding results arrive, and the
+  new one's finals are held until then, so no audio is lost or repeated and finals stay in commit order. The
+  input stays `ok`. If renewal keeps failing the transcriber is `degraded` (logged) and the expiry takes the
+  reconnect path above.
 * `MockTranscriber` (`MOCK_AZURE=true`): deterministic. Each commit returns the next SIM-A line, as one
   partial then a final.
 * Diarization is an interface plus a mock only (D6). `NullDiarizer` labels every segment `unknown`, so IR's
@@ -42,15 +48,17 @@ import sys
 from array import array
 from collections import OrderedDict, deque
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK
 
+from app.adapters.azure_common import CONNECT_TIMEOUT_S
 from app.live.script import load_script
 from app.models import VoiceConfig, VoiceEvent
 from app.rehearsal.upstream import RECONNECT_ATTEMPTS, UpstreamVoiceSession, ws_base
 from app.rehearsal.voice_realtime import PCM_FORMAT
+from app.resilience import aretry_call
 
 log = logging.getLogger("app.live")
 
@@ -64,6 +72,19 @@ RECONNECT_MAX_S = 30.0
 RECONNECT_HEALTHY_S = 10.0
 # Every reconnect waits at least this, jittered in [f, 2f), even after a healthy upstream (PR #97 B1).
 RECONNECT_FLOOR_S = 0.25
+# Planned renewal (#79). A realtime session lasts at most 60 minutes (`session.created` `expires_at`); a new
+# one opens `RENEW_MARGIN_S` before that, and audio moves to it at the next commit window. A failed attempt
+# (the shared `aretry_call`: timeout, 2 jittered retries, span) is tried again every `RENEW_RETRY_S`,
+# `RENEW_ATTEMPTS` times in all, which fits in the margin; after that the transcriber is `degraded` and the
+# expiry takes the reconnect path. `RENEW_MIN_AGE_S` stops a bogus `expires_at` from renewing in a loop.
+SESSION_LIMIT_S = 3600.0
+RENEW_MARGIN_S = 300.0
+RENEW_RETRY_S = 30.0
+RENEW_ATTEMPTS = 3
+RENEW_MIN_AGE_S = 60.0
+RENEW_POLL_S = 1.0
+# How long a replaced session may take to return the results of commits sent on it before it is closed.
+DRAIN_TIMEOUT_S = 15.0
 TRACKED_ITEMS = 32  # commits awaiting their transcript; older ones are forgotten (their timing only)
 MOCK_SCRIPT = "SIM-A"
 _EPSILON_MS = 1e-6
@@ -107,6 +128,11 @@ class SilenceCommitter:
         self._silence_ms = 0.0
         self._speech_start: float | None = None
         self._speech_end: float | None = None
+
+    @property
+    def empty(self) -> bool:
+        """No audio since the last commit or clear: the start of a commit window."""
+        return self._buffered_ms == 0.0
 
     def feed(self, pcm: bytes, now: float) -> Commit | None:
         ms = (len(pcm) // SAMPLE_BYTES) * 1000 / SAMPLE_RATE
@@ -166,6 +192,30 @@ def _committer(settings: Any) -> SilenceCommitter:
     return SilenceCommitter(settings.live_mic_commit_silence_ms, settings.live_mic_force_commit_ms)
 
 
+@dataclass(eq=False)
+class _Upstream:
+    """One upstream transcription session: its socket, its reader, and the commits sent on it."""
+
+    sock: Any
+    opened_at: float
+    renew_at: float
+    reader: asyncio.Task[Any] | None = None
+    commits: deque[Commit] = field(default_factory=lambda: deque(maxlen=TRACKED_ITEMS))
+    pending: set[str] = field(default_factory=set)  # committed items awaiting their result
+    answered: deque[str] = field(default_factory=lambda: deque(maxlen=TRACKED_ITEMS))
+    proven: bool = False
+    renew_failures: int = 0
+    idle: asyncio.Event = field(default_factory=asyncio.Event)
+
+    @property
+    def outstanding(self) -> int:
+        return len(self.commits) + len(self.pending)
+
+    def settle(self) -> None:
+        if not self.outstanding:
+            self.idle.set()
+
+
 class RealtimeTranscriber(UpstreamVoiceSession):
     provider = "live-transcribe"
 
@@ -174,13 +224,16 @@ class RealtimeTranscriber(UpstreamVoiceSession):
         super().__init__(settings, config, max_session_s=float(settings.live_max_session_s), **kw)
         self._clock = clock
         self._committer = _committer(settings)
-        self._commits: deque[Commit] = deque(maxlen=TRACKED_ITEMS)
         self._items: OrderedDict[str, Commit] = OrderedDict()
         self._partials: OrderedDict[str, str] = OrderedDict()
         self._input: str | None = None
         self._cycle = 0
-        self._opened_at: float | None = None
-        self._proven = False
+        self._up: _Upstream | None = None  # the session audio goes to
+        self._next: _Upstream | None = None  # a renewed session, waiting for the next commit window
+        self._draining: _Upstream | None = None  # a replaced session returning its last results
+        self._held: list[tuple[str, dict[str, Any]]] = []  # newer sessions' transcripts while it drains
+        self._others: set[_Upstream] = set()
+        self.degraded = False  # renewal gave up: the session's expiry will reconnect, with a gap
 
     def _url(self) -> str:
         return f"{ws_base(self._settings)}/realtime?intent=transcription"
@@ -200,17 +253,50 @@ class RealtimeTranscriber(UpstreamVoiceSession):
             },
         }
 
-    async def _after_open(self) -> None:
-        # A new upstream session has an empty buffer: what was buffered before the drop is lost.
-        self._committer.reset()
-        self._commits.clear()
-        self._items.clear()
-        self._partials.clear()
+    async def _open_upstream(self, *, retries: int, purpose: str) -> _Upstream:
+        """Connect (`aretry_call`: timeout, at most 2 retries with jitter, span) and configure a session."""
+
+        async def attempt() -> Any:
+            token = await asyncio.to_thread(self._token)
+            return await self._connect_fn(self._url(), {"Authorization": f"Bearer {token}"})
+
+        sock = await aretry_call(
+            attempt,
+            name=f"voice.{self.provider}.{purpose}",
+            timeout_s=CONNECT_TIMEOUT_S + 5,
+            retries=retries,
+            sleep=self._sleep,
+            rng=self._rng,
+        )
+        try:
+            await sock.send(json.dumps(self._open_message()))
+        except Exception:
+            with contextlib.suppress(Exception):
+                await sock.close()
+            raise
+        now = self._clock.monotonic()
+        up = _Upstream(sock=sock, opened_at=now, renew_at=now + SESSION_LIMIT_S - RENEW_MARGIN_S)
+        up.idle.set()
+        up.reader = asyncio.create_task(self._read(up))
+        self._track(up.reader)
+        return up
+
+    def _track(self, task: asyncio.Task[Any]) -> None:
+        self._tasks = [t for t in self._tasks if not t.done()]
+        self._tasks.append(task)
 
     def _set_input(self, state: str) -> None:
         if state != self._input:
             self._input = state
             self._emit("input", {"state": state})
+
+    def _emit_transcript(self, up: _Upstream, type_: str, data: dict[str, Any]) -> None:
+        """Results of a newer session wait while a replaced one still returns its last results, so the finals
+        stay in commit order across a renewal."""
+        if self._draining is not None and up is not self._draining:
+            self._held.append((type_, data))
+        else:
+            self._emit(type_, data)
 
     def _backoff(self, cycle: int) -> float:
         """The wait before a reconnect: [d, 2d) with d = 1 s doubling to 30 s per unhealthy cycle, and the
@@ -223,19 +309,19 @@ class RealtimeTranscriber(UpstreamVoiceSession):
 
     def _healthy(self) -> bool:
         """Whether the upstream that just closed earned a fresh backoff: it answered a commit sent on that
-        upstream (`_proven`, see `_handle`), or it stayed open `RECONNECT_HEALTHY_S`. Session events and
+        upstream (`proven`, see `_handle`), or it stayed open `RECONNECT_HEALTHY_S`. Session events and
         unsolicited transcription events do not count: an upstream could send them and close at once
         (PR #97 B1), so the connect rate must not depend on what the upstream sends."""
-        if self._proven:
-            return True
-        opened = self._opened_at
-        return opened is not None and self._clock.monotonic() - opened >= RECONNECT_HEALTHY_S
+        up = self._up
+        if up is None:
+            return False
+        return up.proven or self._clock.monotonic() - up.opened_at >= RECONNECT_HEALTHY_S
 
     async def start(self, persona_id: str | None = None) -> None:
         """Never raises: the first connect runs in the background like a reconnect, so the audio socket stays
         up (input `unavailable`) while transcription is down."""
-        # No `_deadline` task: the live session's own maximum duration ends the call, and an upstream session
-        # that expires (60 min) closes cleanly and is reopened by `_run`.
+        # No `_deadline` task: the live session's own maximum duration ends the call. Each upstream session is
+        # renewed before it expires (`_renew`); one that closes anyway is reopened by `_connect`.
         self._tasks.append(asyncio.create_task(self._run()))
 
     async def _connect(self, *, first: bool) -> bool:
@@ -246,10 +332,9 @@ class RealtimeTranscriber(UpstreamVoiceSession):
         if not first:
             self._cycle = 0 if self._healthy() else self._cycle + 1
             self._set_input("reconnecting")
-        old, self._sock = self._sock, None
+        old, self._up, self._sock = self._up, None, None
         if old is not None:
-            with contextlib.suppress(Exception):
-                await old.close()
+            await self._discard(old)
         wait = not first
         try:
             while not self._closing:
@@ -259,57 +344,156 @@ class RealtimeTranscriber(UpstreamVoiceSession):
                         return False
                 wait = True
                 try:
-                    await self._open(retries=RECONNECT_ATTEMPTS)
+                    up = await self._open_upstream(retries=RECONNECT_ATTEMPTS, purpose="connect")
                 except Exception as exc:  # noqa: BLE001
                     log.warning("live transcription connect failed (%s)", type(exc).__name__)
-                    self._sock = None
                     self._set_input("unavailable")
                     self._cycle += 1
                     continue
-                self._opened_at = self._clock.monotonic()
-                self._proven = False
+                # A new upstream session has an empty buffer: what was buffered before the drop is lost.
+                self._committer.reset()
+                self._up, self._sock = up, up.sock
+                self.degraded = False
                 self._set_input("ok")
                 return True
             return False
         finally:
             self._reconnecting = False
 
+    async def _discard(self, up: _Upstream) -> None:
+        """Forget a session that dropped: its uncommitted audio and unanswered commits are lost."""
+        for item in up.pending:
+            self._items.pop(item, None)
+            self._partials.pop(item, None)
+        up.commits.clear()
+        up.pending.clear()
+        up.settle()
+        with contextlib.suppress(Exception):
+            await up.sock.close()
+
     async def _run(self) -> None:
+        """Supervises the current upstream: reconnects when it drops, and renews it before it expires."""
         if not await self._connect(first=True):
             return
-        while not self._done:
-            try:
-                raw = await self._sock.recv()
-            except (ConnectionClosedOK, ConnectionClosedError):
-                # A live call outlasts any one upstream session: a clean close (expiry) reconnects too.
-                if self._closing or not await self._connect(first=False):
+        while not self._closing:
+            up = self._up
+            nxt = self._next
+            if nxt is not None and nxt.reader is not None and nxt.reader.done():
+                self._next = None  # the renewed session dropped before taking over: renew again
+                await self._discard(nxt)
+                up.renew_failures += 1
+                self._renewal_failed(up)
+            if up.reader is not None and up.reader.done():
+                if self._next is not None:
+                    await self._discard(up)
+                    self._switch()  # the old session ended (expiry) with a new one ready: no gap
+                    continue
+                if not await self._connect(first=False):
                     return
                 continue
-            try:
-                event = json.loads(raw)
-            except (TypeError, ValueError):
+            if self._next is None and not self.degraded and self._clock.monotonic() >= up.renew_at:
+                await self._renew(up)
                 continue
-            if isinstance(event, dict):
+            await asyncio.wait({up.reader}, timeout=RENEW_POLL_S)
+
+    async def _renew(self, up: _Upstream) -> None:
+        """Make before break: open the next session while audio still flows to the current one."""
+        try:
+            nxt = await self._open_upstream(retries=RECONNECT_ATTEMPTS, purpose="renew")
+        except Exception as exc:  # noqa: BLE001
+            log.warning("live transcription renewal failed (%s)", type(exc).__name__)
+            up.renew_failures += 1
+            self._renewal_failed(up)
+            return
+        if self._closing or up is not self._up:
+            await self._discard(nxt)
+            return
+        self._next = nxt
+        self._others.add(nxt)
+
+    def _renewal_failed(self, up: _Upstream) -> None:
+        if up.renew_failures >= RENEW_ATTEMPTS:
+            self.degraded = True
+            log.warning("live transcription renewal gave up after %d attempts", up.renew_failures)
+        else:
+            up.renew_at = self._clock.monotonic() + RENEW_RETRY_S
+
+    def _switch(self) -> None:
+        """At a commit-window boundary: audio goes to the renewed session; the old one drains, then closes."""
+        old, nxt = self._up, self._next
+        self._next = None
+        self._others.discard(nxt)
+        self._up, self._sock = nxt, nxt.sock
+        self._committer.reset()
+        if old is not None:
+            self._others.add(old)
+            self._draining = old
+            self._track(asyncio.create_task(self._drain(old)))
+        log.info("live transcription session renewed")
+
+    async def _drain(self, old: _Upstream) -> None:
+        try:
+            if old.outstanding and old.reader is not None and not old.reader.done():
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(old.idle.wait(), DRAIN_TIMEOUT_S)
+            if old.outstanding:
+                log.warning("live transcription renewal: %d results not received", old.outstanding)
+            with contextlib.suppress(Exception):
+                await old.sock.close()
+        finally:
+            self._others.discard(old)
+            if self._draining is old:
+                self._draining = None
+                held, self._held = self._held, []
+                for type_, data in held:
+                    self._emit(type_, data)
+
+    async def _read(self, up: _Upstream) -> None:
+        try:
+            while not self._done:
                 try:
-                    await self._handle(event)
-                except Exception as exc:  # noqa: BLE001 - one bad event must not end the input
-                    log.warning("live transcription event failed (%s)", type(exc).__name__)
+                    raw = await up.sock.recv()
+                except (ConnectionClosedOK, ConnectionClosedError):
+                    # A live call outlasts any one upstream session: `_run` reconnects or hands over.
+                    return
+                try:
+                    event = json.loads(raw)
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(event, dict):
+                    try:
+                        await self._handle(event, up)
+                    except Exception as exc:  # noqa: BLE001 - one bad event must not end the input
+                        log.warning("live transcription event failed (%s)", type(exc).__name__)
+        finally:
+            up.idle.set()
+
+    async def _shutdown(self) -> None:
+        self._closing = True
+        for up in list(self._others):
+            with contextlib.suppress(Exception):
+                await up.sock.close()
+        await super()._shutdown()
 
     async def send_audio(self, pcm: bytes) -> None:
-        if self._done or self._closing or self._reconnecting or self._sock is None:
+        if self._done or self._closing or self._reconnecting or self._up is None:
             return
+        if self._next is not None and self._committer.empty:
+            self._switch()
+        up = self._up
         commit = self._committer.feed(pcm, self._clock.monotonic())
         try:
             await self._send({"type": "input_audio_buffer.append", "audio": base64.b64encode(pcm).decode()})
             if commit is None:
                 return
             if commit.kind == "commit":
-                self._commits.append(commit)
+                up.commits.append(commit)
+                up.idle.clear()
                 await self._send({"type": "input_audio_buffer.commit"})
             else:
                 await self._send({"type": "input_audio_buffer.clear"})
         except (ConnectionClosedOK, ConnectionClosedError):
-            return  # the read loop sees the drop and reconnects; this audio is lost
+            return  # the supervisor sees the drop and reconnects; this audio is lost
 
     @staticmethod
     def _bounded(store: OrderedDict[str, Any], key: str, value: Any) -> None:
@@ -318,14 +502,32 @@ class RealtimeTranscriber(UpstreamVoiceSession):
         while len(store) > TRACKED_ITEMS:
             store.popitem(last=False)
 
-    async def _handle(self, ev: dict[str, Any]) -> None:
+    def _expires(self, up: _Upstream, session: Any) -> None:
+        """`session.expires_at` (Unix seconds) moves the renewal earlier, never later than the 60-minute limit
+        and never sooner than `RENEW_MIN_AGE_S` after the open."""
+        expires_at = session.get("expires_at") if isinstance(session, dict) else None
+        if isinstance(expires_at, bool) or not isinstance(expires_at, (int, float)):
+            return
+        now = self._clock.monotonic()
+        remaining = float(expires_at) - self._clock.now().timestamp()
+        renew_at = min(now + remaining, up.opened_at + SESSION_LIMIT_S) - RENEW_MARGIN_S
+        up.renew_at = max(renew_at, up.opened_at + RENEW_MIN_AGE_S)
+
+    async def _handle(self, ev: dict[str, Any], up: _Upstream | None = None) -> None:
+        up = up or self._up
         kind = ev.get("type")
         item = ev.get("item_id")
-        if kind == "input_audio_buffer.committed":
-            if self._commits and isinstance(item, str):
-                # Answers a commit sent on this upstream (`_commits` is cleared on every open): it works.
-                self._bounded(self._items, item, self._commits.popleft())
-                self._proven = True
+        if kind in {"session.created", "session.updated"}:
+            self._expires(up, ev.get("session"))
+        elif kind == "input_audio_buffer.committed":
+            if up.commits and isinstance(item, str):
+                # Answers a commit sent on this upstream (each upstream has its own commits): it works.
+                commit = up.commits.popleft()
+                if item not in up.answered:
+                    self._bounded(self._items, item, commit)
+                    up.pending.add(item)
+                up.proven = True
+                up.settle()
         elif kind == "conversation.item.input_audio_transcription.delta":
             if not isinstance(item, str):
                 return
@@ -333,21 +535,25 @@ class RealtimeTranscriber(UpstreamVoiceSession):
             self._bounded(self._partials, item, text)
             commit = self._items.get(item)
             start = commit.speech_start if commit else self._clock.monotonic()
-            self._emit("transcript.partial", {"item": item, "text": text, "speech_start": start})
+            self._emit_transcript(
+                up, "transcript.partial", {"item": item, "text": text, "speech_start": start}
+            )
         elif kind == "conversation.item.input_audio_transcription.completed":
             if not isinstance(item, str):
                 return
             self._partials.pop(item, None)
             commit = self._items.pop(item, None)
+            self._answer(up, item)
             if commit is not None:
-                self._proven = True
+                up.proven = True
             text = str(ev.get("transcript") or "")
             if not text.strip():
                 return
             now = self._clock.monotonic()
             end = commit.speech_end if commit and commit.speech_end is not None else now
             start = commit.speech_start if commit and commit.speech_start is not None else end
-            self._emit(
+            self._emit_transcript(
+                up,
                 "transcript.final",
                 {
                     "item": item,
@@ -361,9 +567,19 @@ class RealtimeTranscriber(UpstreamVoiceSession):
             if isinstance(item, str):
                 self._partials.pop(item, None)
                 self._items.pop(item, None)
+                self._answer(up, item)
             log.warning("live transcription failed (%s)", _code((ev.get("error") or {}).get("code")))
         elif kind == "error":
             log.warning("live transcription upstream error (%s)", _code((ev.get("error") or {}).get("code")))
+
+    @staticmethod
+    def _answer(up: _Upstream, item: str) -> None:
+        """A result (or failure) for an item; one that beats its `committed` is remembered in `answered`."""
+        if item in up.pending:
+            up.pending.discard(item)
+        else:
+            up.answered.append(item)
+        up.settle()
 
 
 class MockTranscriber:
