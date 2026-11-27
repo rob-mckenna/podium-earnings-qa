@@ -1001,3 +1001,71 @@ def test_e116_candidate_selection_keeps_fq003_once_retrieval_sees_the_topic(adap
     res = RetrievalCore(adapters, settings).ask(question, retriever="pgvector")
     assert picker.seen[0][0] == "FQ-003" and len(picker.seen[0]) == settings.candidate_top_k
     assert ids(res)[0] == "FQ-003"
+
+
+# --- M6 Azure re-run 3: SIM-A S-19 part 0 and guard 1 under TOPIC_CARRY_PART0 (Rob option 1) --------------
+# The live splitter drops "On Medicaid - " from S-19 part 0, so part 0 is searched as "Medicaid: ...". The
+# carry brings the parent FQ-019 into the candidates next to the picked FQ-019-P1, and guard 1 swapped to the
+# parent in 16/16 live runs. Candidate IDs are as observed (re-run 2 bare, re-run 3 carried); the scores are
+# illustrative (the live frames record no scores), chosen inside both retrievers' child-over-parent margins.
+
+S19_CARRIED = f"Medicaid: {Q6_PARTS[0]}"
+S19_PART1 = f"Medicaid: {Q6_PARTS[1]}"
+S19_RECORDED = {
+    Q6_PARTS[0]: [("FQ-019-P1", 0.95), ("FQ-004-P1", 0.88), ("FQ-004", 0.86), ("FQ-005-P2", 0.85),
+                  ("FQ-003", 0.84)],
+    S19_CARRIED: [("FQ-019-P1", 0.96), ("FQ-019", 0.94), ("FQ-003", 0.90), ("FQ-003-P2", 0.88),
+                  ("FQ-007-P1", 0.86)],
+    S19_PART1: [("FQ-019", 0.97), ("FQ-019-P1", 0.90), ("FQ-012", 0.85)],
+}  # fmt: skip
+
+
+class S19Recorded:
+    def __init__(self, name, recorded):
+        self.name, self.recorded, self.queries = name, recorded, []
+
+    def search(self, query, k, context=None, query_vector=None):
+        self.queries.append(query)
+        return [Candidate(b, s, "t", "variant") for b, s in self.recorded[query]][:k]
+
+
+class PickByQuestion:
+    def __init__(self, picks):
+        self.picks = picks
+
+    def pick(self, question, candidates, *, context=None):
+        return PickResult(self.picks[question], 0.95, "fixed")
+
+
+def _s19(adapters, name, recorded=S19_RECORDED):
+    adapters.splitter = keep_only(*Q6_PARTS)
+    retriever = adapters.retrievers[name] = S19Recorded(name, recorded)
+    adapters.picker = PickByQuestion({Q6_PARTS[0]: "FQ-019-P1", Q6_PARTS[1]: "FQ-019"})
+    return retriever
+
+
+@pytest.mark.parametrize("name", ["search", "pgvector"])
+def test_s19_part0_keeps_the_child_when_the_parent_entered_only_through_the_carry(adapters, settings, name):
+    retriever = _s19(adapters, name)
+    res = RetrievalCore(adapters, settings).ask(Q6_DROPPED_PREAMBLE, retriever=name)
+    assert ids(res) == ["FQ-019-P1", "FQ-019"]
+    assert res.parts[0].guard_swapped is False
+    # The carried search stays; the bare part is searched once, only to check where the parent came from.
+    assert retriever.queries == [S19_CARRIED, Q6_PARTS[0], S19_PART1]
+
+
+@pytest.mark.parametrize("name", ["search", "pgvector"])
+def test_carried_part0_still_swaps_to_a_parent_the_bare_part_retrieves_too(adapters, settings, name):
+    bare = [("FQ-019-P1", 0.95), ("FQ-019", 0.93), ("FQ-004", 0.86)]
+    _s19(adapters, name, {**S19_RECORDED, Q6_PARTS[0]: bare})
+    res = RetrievalCore(adapters, settings).ask(Q6_DROPPED_PREAMBLE, retriever=name)
+    assert ids(res)[0] == "FQ-019"
+    assert res.parts[0].guard_swapped is True and res.parts[0].picked_block_id == "FQ-019-P1"
+
+
+def test_carried_part0_is_not_searched_bare_when_guard_1_does_not_swap(adapters, settings):
+    carried = [("FQ-019-P1", 0.96), ("FQ-019", 0.60), ("FQ-003", 0.55)]  # the child clears the margin
+    retriever = _s19(adapters, "search", {**S19_RECORDED, S19_CARRIED: carried})
+    res = RetrievalCore(adapters, settings).ask(Q6_DROPPED_PREAMBLE, retriever="search")
+    assert ids(res)[0] == "FQ-019-P1"
+    assert retriever.queries == [S19_CARRIED, S19_PART1]

@@ -275,7 +275,8 @@ words from a greeting ("congrats on the quarter", "thanks for the results") are 
 topic preamble from the first part ("On medical cost, was the 88.9 in line with plan?" becomes "was the 88.9 in line
 with plan"), and that part names no topic of its own, the first part is searched with that topic too
 (`TOPIC_CARRY_PART0=true`, the default). The model still sees the first part exactly as asked, with no added topic
-context. With `TOPIC_CARRY_PART0=false` the first part is never changed. After an answer, the **Follow-up to …**
+context, and an if-pressed follow-up it picks is not swapped to its parent block when only the added topic
+brought the parent in. With `TOPIC_CARRY_PART0=false` the first part is never changed. After an answer, the **Follow-up to …**
 checkbox sends that block as context (4.9). Before the seed has run, Ask shows a "not seeded" message (HTTP 503).
 
 Expand **Timings** for 4.2 (`rules_ms`, `embed_ms`, `search_ms`, `pick_ms`, `pg_ms`, `total_ms`). Voice input

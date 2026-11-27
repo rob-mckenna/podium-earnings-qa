@@ -224,6 +224,9 @@ class PartQuery:
 
     retrieval: str
     context: str | None = None
+    # TOPIC_CARRY_PART0: a first part searched with a dropped preamble's topic (guard 1 checks its bare
+    # search).
+    part0_carry: bool = False
 
 
 class RetrievalCore:
@@ -378,7 +381,8 @@ class RetrievalCore:
         The first part is never rewritten (R2b), except under TOPIC_CARRY_PART0 (E-116, Rob option A): when
         it names no topic of its own and the splitter dropped a preamble that does ("On medical cost, was the
         88.9 in line with plan?"), it is SEARCHED with those words. Search only: its text, the picker
-        question and context, guards and IR rules are unchanged.
+        question and context, guards and IR rules are unchanged, except that guard 1 does not swap to a parent
+        only the carry brought into the candidates (Rob option 1, Azure re-run 3).
         """
         if len(parts) < 2:
             return [PartQuery(p.text) for p in parts]
@@ -401,7 +405,7 @@ class RetrievalCore:
             if earlier:
                 trace.get_current_span().set_attribute("podium.topic_context", True)
                 words = " ".join(earlier)
-                queries.append(PartQuery(f"{words}: {p.text}", None if is_first else words))
+                queries.append(PartQuery(f"{words}: {p.text}", None if is_first else words, is_first))
             else:
                 queries.append(PartQuery(p.text))
         return queries
@@ -471,8 +475,15 @@ class RetrievalCore:
                     pick = self._pick(part.text, candidates, query.context)
                 rationale, confidence = pick.rationale, _safe_confidence(pick.confidence)
                 picked_id, picker_confidence = pick.block_id, confidence
+                bare_ids = None
+                if query.part0_carry:
+
+                    def bare_ids() -> set[str]:
+                        bare, _ = self._candidates(part.text, context_id, retriever_name, clock)
+                        return {c.block_id for c in bare}
+
                 final_id = self._guarded(
-                    picked_id, candidates, blocks, context_id, part.text, retriever_name, answered
+                    picked_id, candidates, blocks, context_id, part.text, retriever_name, answered, bare_ids
                 )
                 if final_id is not None and confidence >= self._s.match_confidence_threshold:
                     with clock.stage("pg_ms"):
@@ -515,9 +526,14 @@ class RetrievalCore:
         text: str,
         retriever_name: str,
         answered: frozenset[str] = frozenset(),
+        bare_ids: Callable[[], set[str]] | None = None,
     ) -> str | None:
         """Guard 1 leaves a child alone when the question is asked in its parent's context: a follow-up of the
-        parent (`context_id`) or a parent answered by an earlier part of the same question (`answered`)."""
+        parent (`context_id`) or a parent answered by an earlier part of the same question (`answered`).
+
+        For a first part searched with a carried topic (TOPIC_CARRY_PART0), `bare_ids` returns the candidates
+        of the uncarried part; it is called only when guard 1 would swap, and guard 1 does not swap to a
+        parent that only the carry brought in (SIM-A S-19, Azure re-run 3)."""
         if picked_id is None:
             return None
         scores = {c.block_id: c.score for c in candidates}
@@ -531,6 +547,7 @@ class RetrievalCore:
             and parent_id not in answered
             and parent_id in scores
             and scores[picked_id] - scores[parent_id] < child_margin
+            and not self._carry_only(parent_id, bare_ids)
         ):
             picked_id = parent_id
         if self._s.min_retrieval_score > 0 and scores[picked_id] < self._s.min_retrieval_score:
@@ -546,6 +563,17 @@ class RetrievalCore:
             if others and own - max(others) < margin:
                 return None
         return picked_id
+
+    def _carry_only(self, parent_id: str, bare_ids: Callable[[], set[str]] | None) -> bool:
+        if bare_ids is None:
+            return False
+        try:
+            only = parent_id not in bare_ids()
+        except Exception as exc:  # noqa: BLE001 - the check failed: guard 1 swaps as without it
+            trace.get_current_span().add_event("carry_guard_check_failed", {"error.type": type(exc).__name__})
+            return False
+        trace.get_current_span().set_attribute("podium.carry_only_parent", only)
+        return only
 
     def _topic_tiebreak(
         self, picked_id: str, scores: dict[str, float], blocks: dict[str, dict[str, Any]], text: str

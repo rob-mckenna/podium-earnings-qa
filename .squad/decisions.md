@@ -1015,7 +1015,7 @@ awaiting confirm; clear/offline affect the iPad only for the part on display; a 
   0 confident-wrong against 116 / 22 / 0 in R2 OFF. Waived as picker variance; #76 approved on R2b.
 
 ### 2026-11-26: E-116 — exception to #76 R2b: a topic-less first part is searched with the dropped preamble's topic (`TOPIC_CARRY_PART0`)
-**By:** Retrieval (Rob chose option A on PR #116) · **Status:** implemented on #116; the new §8 setting is **pending Rob's approval**
+**By:** Retrieval (Rob chose option A on PR #116) · **Status:** implemented on #116; the §8 setting is **approved by Rob**
 - **Exception to:** "#76 topic carry targets parts 2+ only" (above; Lead decision #76 issuecomment-7135613205). That
   rule still holds when the flag is off, and when the first part names a topic of its own.
 - **Rule (Rob's conditions):** with `TOPIC_CARRY_PART0=true` (proposed default), the first part (part 0 in code) of a multi-part question
@@ -1032,6 +1032,11 @@ awaiting confirm; clear/offline affect the iPad only for the part on display; a 
 - **Why it is safe to narrow R2b here:** R2b was about C3, where the carry rewrote what the picker saw. This exception
   changes only the search query, and only when the first part has no topic word of its own, so a first part that names its own
   topic is unaffected. Option D (now off) discards its guess whenever part 0 is carried.
+- **Guard 1 amendment (Azure re-run 3, Rob option 1):** the carry brought parent FQ-019 into SIM-A S-19 part 0's
+  candidates and guard 1 swapped the picked FQ-019-P1 to it (16/16). Guard 1 no longer swaps to a parent that only the
+  carry brought in: when it would swap on a carried first part, it searches the bare part once (no extra call
+  otherwise) and swaps only if the parent is among the bare candidates. No carry, carried later parts (#66) and a
+  parent present without the carry are unchanged.
 - **Gate:** an Azure eval re-run after merge (search and pgvector) with no new wrong answers and no accuracy drop.
 - **Follow-up (not in this fix):** Option B, the splitter prompt keeps a lead-in topic phrase ("On X, …") with the
   part it introduces. This is for Rai's review.
