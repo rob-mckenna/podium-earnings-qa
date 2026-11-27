@@ -391,8 +391,10 @@ input: scripted simulation (default, deterministic) | microphone
     - **last-word p95 and max** (`question_end_ms` + part 0's `candidates_emit_ms`): what the user perceives;
     - plus `question_end_ms` on its own, the label-vs-published mismatch list, and the single-part p95 bucketed
       by script label, so a split change that moves slow questions into the looser bucket shows as a number.
-  - Until an Azure run meets the single-part minimum, the split gate is recorded as a deliberate gate change
-    that has **not been passed**.
+  - The split gate was **passed on 2026-11-27** (Azure, `search`, D off, reruns 3 + 4 combined): single-part
+    n 204, p95 1634 ms (max 3430); multi-part n 51, p95 3059 ms (max 3207), no longer PROVISIONAL. Last-word
+    p95 2406 / 3761 ms. Recorded in `.squad/decisions.md` (2026-11-27). It remains a deliberate gate change:
+    the original single 2.5 s wait-inclusive gate was not passed.
 - **Low retrieval support (D3, S7 #76):** every AskResult part — and so every `candidates.updated` part —
   carries `low_retrieval_support` (real value for IR/Admin only): `true` when the answered (post-guard) block's
   retrieval score is below the retriever's floor (`LOW_RETRIEVAL_FLOOR_SEARCH` 0.50,

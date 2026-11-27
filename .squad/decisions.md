@@ -1038,6 +1038,8 @@ awaiting confirm; clear/offline affect the iPad only for the part on display; a 
   otherwise) and swaps only if the parent is among the bare candidates. No carry, carried later parts (#66) and a
   parent present without the carry are unchanged.
 - **Gate:** an Azure eval re-run after merge (search and pgvector) with no new wrong answers and no accuracy drop.
+  **Result:** rerun 4 (2026-11-27): 0 wrong answers, pgvector +3.00, search −0.43 waived by Rob; accepted. See the
+  2026-11-27 entry "M6 latency gate PASSED; E-116 option 1 accepted".
 - **Follow-up (not in this fix):** Option B, the splitter prompt keeps a lead-in topic phrase ("On X, …") with the
   part it introduces. This is for Rai's review.
 
@@ -1351,9 +1353,9 @@ Copy for Rai review: "Podium proposal", "No approved answer — IR alerted", the
 **Why:** Rob's call; the live-region markup is already verified automatically.
 
 ### 2026-11-26: M6 latency gate split — a DELIBERATE GATE CHANGE, not a pass (decided by Rob McKenna)
-**By:** Rob McKenna (recorded by Lead; revised by Retrieval after Tester's review) · **Status:** accepted by Rob, including the from-close gate definition (explicit OK, 2026-11-26); wording pending his approval of this PR; **not yet passed** · **Refs:** #62, #7 (D2), #117,
-Tester `m6-azure-rerun2.md`, Lead `m6-latency-gate-options.md` (options A + E) · **PR:** this contract PR into
-`squad/m6-live`
+**By:** Rob McKenna (recorded by Lead; revised by Retrieval after Tester's review) · **Status:** accepted by Rob, including the from-close gate definition (explicit OK, 2026-11-26); wording approved with #113; **passed on Azure 2026-11-27** (reruns 3 + 4; see the 2026-11-27 entry below) · **Refs:** #62, #7 (D2), #117,
+Tester `.squad/decisions/inbox/tester-m6-azure-rerun2.md`, Lead `m6-latency-gate-options.md` (options A + E) · **PR:** #113 (contract PR into
+`squad/m6-live`)
 **Supersedes:** the single D2 gate "p95 question-end → first candidate ≤ 2.5 s, ≥ 100 samples" (SQUAD_BOOTSTRAP
 §3.7, the lab's Module 7/8 rows, #62) and the S6 #2 formula `question_end_ms` + `candidates_emit_ms`.
 **What:**
@@ -1382,8 +1384,9 @@ Tester `m6-azure-rerun2.md`, Lead `m6-latency-gate-options.md` (options A + E) �
   last-word latency, not the gate number** (or both, clearly labelled).
 - Scripted mode, Azure, ×1, wall clock, `search` gated (pgvector reported). Nearest-rank p95.
 - **Pass needs** both buckets within budget, the single-part minimum and multi-part n ≥ 1. Re-run 2 had too few
-  single-part samples (by published count: A 96, B 95), so **the split gate is not passed**. The next check is an
-  8-run Azure run with D off (about 108 single-part samples), and it needs Rob's go.
+  single-part samples (by published count: A 96, B 95), so **the split gate was not passed on re-run 2**. The next check is an
+  8-run Azure run with D off (about 108 single-part samples), and it needs Rob's go. (Passed on reruns 3 + 4,
+  2026-11-27; `python -m app.eval --suite live` computes this gate.)
 - **For reference only, not a pass:** re-run 2 recomputed on this metric (search, part 0 from the close): J + D
   single 1342 / multi 3005 ms; J only single 1960 (max 2580) / multi 3246 ms (max 5040) (n 95 / 24; multi
   PROVISIONAL). Last-word (old formula, published buckets): J + D 2045 / 3708 ms; J only 2661 / 3948 ms.
@@ -1405,8 +1408,8 @@ definition only; taking the end-of-question wait out of the gate is his separate
 gate entry above.
 
 ### 2026-11-26: `question.closed` live event (IR only, timing only) — §7 contract change (decided by Rob McKenna)
-**By:** Rob McKenna (contract by Lead) · **Status:** accepted by Rob; contract wording pending his approval of this PR · **Refs:** Frontend
-`frontend-m6-searching.md` "Gap", Tester re-run 2 §6
+**By:** Rob McKenna (contract by Lead) · **Status:** accepted by Rob; contract wording approved with #113 (implemented in #119) · **Refs:** Frontend
+`frontend-m6-searching.md` "Gap", Tester re-run 2 §6 (`.squad/decisions/inbox/tester-m6-azure-rerun2.md`)
 **What:**
 - New `ir` stream event `question.closed`, sent at the question close, after the question check and the
   `question_id` reservation and before the split. `data` = `{question_id}` only; the session ID and timestamp
@@ -1437,6 +1440,22 @@ paragraph (a separate PR); Infra sets the app setting through Terraform (no manu
 anyway. D caused re-run 2's only behaviour failure (S-19 part 0 → FQ-019), and the run's only confident wrong
 answer (E-116 pgvector → FQ-005-P2 at 0.72) appeared only with D on (0/7 with D off). The bar is 0. With the
 split gate, J alone is the configuration under test.
+
+### 2026-11-27: M6 latency gate PASSED; E-116 option 1 accepted with a waived search accuracy drop (decided by Rob McKenna)
+- **Latency gate (§3.7), Azure, `search`, D off, timed from the question close:** PASS. Reruns 3 + 4 combined:
+  single-part n=204, p95 1634 ms, max 3430 (last-word p95 2406, max 4135); multi-part n=51, p95 3059 ms, max 3207
+  (last-word p95 3761, max 3910). Multi-part n >= 30, so the PROVISIONAL label is cleared. Counts as the M6 gate pass.
+- **E-116 option 1 (`TOPIC_CARRY_PART0=true` + #120 guard fix) ACCEPTED.** Rerun 4 against Rob's criteria:
+  (a) 0 confident-wrong answers on every arm: PASS; (b) SIM-A-19 part 0 FQ-019-P1 restored (7/7 on `search`): PASS;
+  (c) no accuracy drop: `pgvector` +3.00 (136.71 vs 133.71) PASS; `search` -0.43 (140.86 vs 141.29) FAIL on the letter.
+- **Waiver of the -0.43 on `search`:** the loss is 3 strict abstains over 7 runs (E-116 part 0 no-pick 2/7 vs 1/7,
+  one E-046 abstain), 0 wrong answers, and it lies inside rerun 2's own run-to-run range (139-143). E-118/E-120/E-122
+  split changes net to 0 and none used the carry. Waived by Rob; E-116 part 0 still abstains 2/7 on `search`.
+- **Azure AI Search stays the demo default retriever** (tie on wrong answers, higher accuracy).
+- **Follow-ups:** SIM-B S-10 `pgvector` abstain regression (Retrieval to investigate); SIM-A S-11 part 1 `search`
+  abstain 1/7 (monitor); #120 test for a failed bare search (Lead's nit).
+- Evidence: Tester reruns 3 and 4 (`.squad/decisions/inbox/tester-m6-azure-rerun3.md`,
+  `.squad/decisions/inbox/tester-m6-azure-rerun4.md`); `python -m app.eval --suite live` computes the same split gate.
 
 ## Open Questions
 
@@ -1583,18 +1602,3 @@ split gate, J alone is the configuration under test.
 - All meaningful changes require team consensus
 - Document architectural decisions here
 - Keep history focused on work, decisions focused on direction
-
-### 2026-11-27: M6 latency gate PASSED; E-116 option 1 accepted with a waived search accuracy drop (decided by Rob McKenna)
-- **Latency gate (§3.7), Azure, `search`, D off, timed from the question close:** PASS. Reruns 3 + 4 combined:
-  single-part n=204, p95 1634 ms, max 3430 (last-word p95 2406, max 4135); multi-part n=51, p95 3059 ms, max 3207
-  (last-word p95 3761, max 3910). Multi-part n >= 30, so the PROVISIONAL label is cleared. Counts as the M6 gate pass.
-- **E-116 option 1 (`TOPIC_CARRY_PART0=true` + #120 guard fix) ACCEPTED.** Rerun 4 against Rob's criteria:
-  (a) 0 confident-wrong answers on every arm: PASS; (b) SIM-A-19 part 0 FQ-019-P1 restored (7/7 on `search`): PASS;
-  (c) no accuracy drop: `pgvector` +3.00 (136.71 vs 133.71) PASS; `search` -0.43 (140.86 vs 141.29) FAIL on the letter.
-- **Waiver of the -0.43 on `search`:** the loss is 3 strict abstains over 7 runs (E-116 part 0 no-pick 2/7 vs 1/7,
-  one E-046 abstain), 0 wrong answers, and it lies inside rerun 2's own run-to-run range (139-143). E-118/E-120/E-122
-  split changes net to 0 and none used the carry. Waived by Rob; E-116 part 0 still abstains 2/7 on `search`.
-- **Azure AI Search stays the demo default retriever** (tie on wrong answers, higher accuracy).
-- **Follow-ups:** SIM-B S-10 `pgvector` abstain regression (Retrieval to investigate); SIM-A S-11 part 1 `search`
-  abstain 1/7 (monitor); #120 test for a failed bare search (Lead's nit).
-- Evidence: Tester reruns 3 and 4 (`.squad/decisions/inbox/tester-m6-azure-rerun3.md`, `tester-m6-azure-rerun4.md`).

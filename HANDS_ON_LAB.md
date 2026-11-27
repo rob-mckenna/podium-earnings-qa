@@ -426,7 +426,7 @@ latest one. Reload either page mid-call: it redraws the display, the open candid
 
 | Moment in SIM-A | Expected |
 |---|---|
-| Operator intro, then Avery Chen asks about the EPS range | Transcript streams; about 0.7 s after she stops, the console shows the question as searching, and candidates follow her last word within the single-part budget of about 3.2 s (p95; a budget, not a measurement: M6 Azure re-run 2 measured last-word p95 of 2661 ms single-part and 3948 ms multi-part against the 3.2 / 4.2 s budgets); **FQ-001** proposed. Click **Confirm** → iPad shows FQ-001 within ~300 ms |
+| Operator intro, then Avery Chen asks about the EPS range | Transcript streams; about 0.7 s after she stops, the console shows the question as searching, and candidates follow her last word within the single-part budget of about 3.2 s (p95; M6 Azure reruns 3 + 4 measured last-word p95 of 2406 ms single-part and 3761 ms multi-part against the 3.2 / 4.2 s budgets); **FQ-001** proposed. Click **Confirm** → iPad shows FQ-001 within ~300 ms |
 | "What gets you to the top end versus the bottom end?" then "how much of that lands in the first half?" | Follow-up → **FQ-001-P1**; nested follow-up → **FQ-001-P2** |
 | Taylor Brooks' two-part medical cost question, then crosstalk | Two parts: **FQ-003** and **FQ-003-P1**; the "Sorry - go ahead" crosstalk is not treated as a question; reminder **Medical cost ratio** |
 | Riley Park: selling season + 340B contract pharmacy | **FQ-007** and **FQ-025-P1**; reminder card **340B** on the console; tap **Show to executive** and it appears on the iPad |
@@ -473,10 +473,20 @@ and the Audit rows (`selection_audit`) are deleted after the same window; transc
 
 The question closes about 0.7 s after the analyst's last word (the end-of-question wait, reported separately
 as `question_end_ms`). The gate is timed from the close, so it leaves that wait out; the last-word rows add it
-back and are the numbers to quote when you demo or describe Podium. The eval report shows p95 and max for both.
-Single-part and multi-part go by how many parts Podium published for the question. This split target is a
-deliberate change from the original single 2.5 s target (Rob, M6), not a result: it counts as met only after an
-Azure run with at least 100 single-part samples.
+back and are the numbers to quote when you demo or describe Podium. `python -m app.eval --suite live` reports,
+for each bucket, n, p50, and p95 with the max beside it for both, plus the end-of-question wait and any question
+whose published part count differs from the script label. Single-part and multi-part go by how many parts
+Podium published for the question. This split target is a deliberate change from the original single 2.5 s
+target (Rob, M6). It was **met** on Azure on 2026-11-27 (`search`, reruns 3 + 4 combined, timed from the close):
+
+| Bucket | n | Gate p95 (max) | Last-word p95 (max) |
+|---|---|---|---|
+| Single-part | 204 | 1634 ms (3430) | 2406 ms (4135) |
+| Multi-part | 51 | 3059 ms (3207) | 3761 ms (3910) |
+
+Multi-part n ≥ 30, so the result is no longer provisional. The same reruns accepted the E-116 topic carry with a
+waiver: `search` accuracy came in 0.43 below re-run 2 (140.86 vs 141.29; 0 wrong answers, inside re-run 2's
+own 139–143 range), and E-116 part 0 still abstains in 2 of 7 runs on `search`.
 
 ✅ **Checkpoint:** 17 questions (20 sub-questions) handled, reminders shown, override reflected, audit complete.
 
