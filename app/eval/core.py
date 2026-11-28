@@ -19,6 +19,7 @@ import contextvars
 import copy
 import hashlib
 import json
+import logging
 import math
 import re
 import threading
@@ -51,6 +52,7 @@ DATA_FILES = {
     "live_script_sha256": ("live_simulation_script.json", "json"),
 }
 _tracer = trace.get_tracer("podium.eval")
+_log = logging.getLogger("app.eval")
 
 
 # ---------------------------------------------------------------- pacer
@@ -569,6 +571,7 @@ class EvalRunner:
         self.pacer = ChatPacer(settings.eval_max_chat_per_min, clock=clock, sleep=sleep)
         self._stop = threading.Event()
         self._executor: concurrent.futures.ThreadPoolExecutor | None = None
+        self.final_error: str | None = None  # error class when the terminal status could not be recorded
 
     def request_stop(self) -> None:
         """Shutdown: the run stops before its next item and becomes `interrupted`."""
@@ -640,9 +643,13 @@ class EvalRunner:
             span.set_attribute("eval.status", status)
             span.set_attribute("eval.pacer_waits", self.pacer.waits)
             span.set_attribute("eval.chat_calls", self.pacer.calls)
-            self.store.transition(
+            if not self.store.transition(
                 run_id, status, ended_at=self.now(), metrics=metrics, error_class=error_class
-            )
+            ):
+                # Another process (startup recovery) already finished this run; never overwrite its status.
+                self.final_error = "EvalTransitionRejected"
+                _set_error(span, self.final_error)
+                _log.error("eval run final transition rejected (%s)", self.final_error)
         return self.detail(run_id)
 
     def _metrics(self, options: RunOptions, rows_by_suite: Mapping[str, list[dict[str, Any]]]) -> Any:

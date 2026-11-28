@@ -4,6 +4,11 @@ Runs through the M7 eval core (app/eval/core.py): an `eval_run` with one `eval_r
 repeat and a JSON + Markdown report; with `--store` the run is kept in the app store (PostgreSQL when
 MOCK_AZURE is off). Until S4 registers the live suite in the core, `--suite live` runs the M6 harness
 (app/eval/live.py) with its `--runs/--scripts/--speed/--clock` options.
+
+`--store` refuses to start (`eval_busy`) while any stored run is `queued` or `running`. `python -m app.eval
+--recover` is the explicit startup recovery (every `queued`/`running` run becomes `interrupted`).
+Exit codes: 0 succeeded without a failing verdict, 1 otherwise, 2 bad request or `eval_busy`, 3 the run's
+final status could not be recorded (another process already finished it; error class on stderr).
 """
 
 from __future__ import annotations
@@ -35,7 +40,13 @@ def _items(value: str) -> tuple[str, ...]:
 
 def parse(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="python -m app.eval", description=__doc__)
-    p.add_argument("--suite", choices=[*ROW_SUITES, "all"], required=True)
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--suite", choices=[*ROW_SUITES, "all"])
+    mode.add_argument(
+        "--recover",
+        action="store_true",
+        help="startup recovery: mark every queued/running run in the app store interrupted, then exit",
+    )
     p.add_argument("--retriever", choices=RETRIEVER_CHOICES, default="both")
     p.add_argument("--repeats", type=_repeats, help="repeats per item, 1-10 (default EVAL_DEFAULT_REPEATS)")
     p.add_argument("--items", type=_items, help="comma-separated item IDs (default: the full pinned set)")
@@ -77,6 +88,22 @@ def eval_store(settings: Any, adapters: Any, persist: bool) -> Any:
     return InMemoryEvalStore()
 
 
+def recover() -> int:
+    """Startup recovery: a run left `queued`/`running` by a crash is not running any more.
+
+    Only safe when no eval can be running elsewhere. M7 S5 calls the same store method from the app
+    lifespan (single instance); until then it is this explicit CLI action, never an implicit side effect.
+    """
+    from app.adapters.factory import build_adapters
+    from app.config import Settings
+    from app.eval.store import utc_now
+
+    settings = Settings()
+    store = eval_store(settings, build_adapters(settings), True)
+    print(f"eval recovery: {store.interrupt_unfinished(utc_now())} run(s) marked interrupted")
+    return 0
+
+
 def run_core(args: argparse.Namespace) -> int:
     from app.adapters.factory import build_adapters
     from app.config import Settings
@@ -100,7 +127,9 @@ def run_core(args: argparse.Namespace) -> int:
         print(f"{exc} (the retrieval, grading and core live suites arrive in M7 S2-S4)", file=sys.stderr)
         return 2
     store = eval_store(settings, adapters, args.store)
-    store.interrupt_unfinished(utc_now())  # a run left `queued`/`running` by a crash is not running any more
+    if args.store and store.has_unfinished():  # §7 one run at a time; never touch the other run
+        print("eval_busy", file=sys.stderr)
+        return 2
     runner = EvalRunner(settings, adapters, store, suites, git_sha=git_sha())
     detail = runner.run(options)
     stamp = utc_now().strftime("%Y%m%dT%H%M%SZ")
@@ -113,11 +142,16 @@ def run_core(args: argparse.Namespace) -> int:
         f" chat_calls={runner.pacer.calls} pacer_waits={runner.pacer.waits}"
     )
     print(f"report: {json_path} and {md_path}")
+    if runner.final_error:
+        print(runner.final_error, file=sys.stderr)
+        return 3
     return 0 if detail["status"] == "succeeded" and detail["verdict"] != "fail" else 1
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse(argv)
+    if args.recover:
+        return recover()
     from app.eval.core import SUITE_FACTORIES
 
     if args.suite == "live" and "live" not in SUITE_FACTORIES:

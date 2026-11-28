@@ -419,6 +419,18 @@ def test_postgres_startup_recovery_interrupts_unfinished_runs_without_creating_t
     ]
 
 
+def test_postgres_busy_check_reads_unfinished_runs_without_creating_tables():
+    absent = RecoveryConn(present=False)
+    assert PostgresEvalStore(FakeDb(absent)).has_unfinished() is False
+    assert not any(s.startswith(("CREATE", "UPDATE")) for s, _ in absent.statements)
+    present = RecoveryConn(present=True)
+    assert PostgresEvalStore(FakeDb(present)).has_unfinished() is True
+    sql, params = present.statements[-1]
+    assert sql.startswith("SELECT id FROM eval_run WHERE status = ANY(%s)") and params == [
+        ["queued", "running"]
+    ]
+
+
 def test_postgres_transitions_are_conditional_on_the_allowed_source_states():
     conn = RecoveryConn(present=True)
     store = PostgresEvalStore(FakeDb(conn))
@@ -901,13 +913,79 @@ def test_cli_runs_a_registered_suite_and_writes_the_report(cli_env, monkeypatch)
     assert detail["items"]["total"] == 4 and detail["baseline"] is None
     assert errors(detail, "eval.run.detail.json") == []
     assert "| retrieval | search | top1 |" in out.with_suffix(".md").read_text("utf-8")
-    assert store.get_run("crashed")["status"] == "interrupted"  # startup recovery before the new run
+    assert store.get_run("crashed")["status"] == "running"  # recovery only runs behind --recover
+
+
+@pytest.mark.parametrize("path", [[], ["running"]])
+def test_a_second_store_run_is_refused_while_another_is_unfinished(cli_env, monkeypatch, capsys, path):
+    store = InMemoryEvalStore()
+    store.create_run(run_record("first"))
+    for to in path:
+        assert store.transition("first", to)
+    before = store.get_run("first")
+    monkeypatch.setattr(cli, "eval_store", lambda settings, adapters, persist: store)
+    code = cli.main(["--suite", "retrieval", "--store", "--out", str(cli_env / "r")])
+    assert code == 2 and capsys.readouterr().err.strip() == "eval_busy"
+    assert store.get_run("first") == before and len(store.list_runs()) == 1
+    assert not cli_env.joinpath("r.json").exists()
+    assert store.transition("first", "running" if not path else "succeeded")  # the first run carries on
+
+
+def test_recover_moves_queued_and_running_runs_to_interrupted(cli_env, monkeypatch, capsys):
+    store = InMemoryEvalStore()
+    for run_id, path in (("q", []), ("r", ["running"]), ("s", ["running", "succeeded"])):
+        store.create_run(run_record(run_id))
+        for to in path:
+            assert store.transition(run_id, to)
+    persisted = []
+
+    def fake_store(settings, adapters, persist):
+        persisted.append(persist)
+        return store
+
+    monkeypatch.setattr(cli, "eval_store", fake_store)
+    assert cli.main(["--recover"]) == 0
+    assert persisted == [True]  # recovery acts on the app store, never a throwaway one
+    assert {r["id"]: r["status"] for r in store.list_runs()} == {
+        "q": "interrupted",
+        "r": "interrupted",
+        "s": "succeeded",
+    }
+    assert "2" in capsys.readouterr().out
+
+
+class InterruptedElsewhereStore(InMemoryEvalStore):
+    """Another process's recovery marks the run `interrupted` while it is still executing."""
+
+    def add_results(self, run_id, rows):
+        self.interrupt_unfinished(utc_now())
+        super().add_results(run_id, rows)
+
+
+def test_a_rejected_final_transition_is_reported_by_class(cli_env, monkeypatch, capsys, caplog):
+    exporter = _spans(monkeypatch)
+    store = InterruptedElsewhereStore()
+    monkeypatch.setattr(cli, "eval_store", lambda settings, adapters, persist: store)
+    out = cli_env / "r"
+    with caplog.at_level("ERROR", logger="app.eval"):
+        code = cli.main(
+            ["--suite", "retrieval", "--retriever", "search", "--items", "E-001", "--out", str(out)]
+        )
+    assert code == 3 and capsys.readouterr().err.strip() == "EvalTransitionRejected"
+    assert [r.getMessage() for r in caplog.records] == [
+        "eval run final transition rejected (EvalTransitionRejected)"
+    ]
+    assert json.loads(out.with_suffix(".json").read_text("utf-8"))["status"] == "interrupted"
+    (span,) = [s for s in exporter.get_finished_spans() if s.name == "eval.run"]
+    assert span.attributes["error.type"] == "EvalTransitionRejected"
+    assert span.status.status_code.name == "ERROR" and not span.status.description
 
 
 def test_cli_rejects_unavailable_suites_and_bad_arguments(cli_env, capsys):
     assert cli.main(["--suite", "grading"]) == 2
     assert "not available" in capsys.readouterr().err
     for argv in (
+        [],
         ["--suite", "retrieval", "--items", "E-1"],
         ["--suite", "retrieval", "--repeats", "11"],
         ["--suite", "retrieval", "--items", f"E-001,{QUESTION}"],

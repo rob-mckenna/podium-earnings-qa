@@ -70,6 +70,10 @@ class EvalStore(Protocol):
         self, run_id: str, offset: int = 0, limit: int = 100
     ) -> tuple[list[dict[str, Any]], int]: ...
 
+    def has_unfinished(self) -> bool:
+        """True while any run is `queued` or `running` (one run at a time: `eval_busy`)."""
+        ...
+
     def interrupt_unfinished(self, now: datetime) -> int:
         """Startup recovery: every `queued` or `running` run becomes `interrupted`."""
         ...
@@ -142,6 +146,10 @@ class InMemoryEvalStore:
         with self._lock:
             rows = self._results.get(run_id, [])
             return copy.deepcopy(rows[offset : offset + limit]), len(rows)
+
+    def has_unfinished(self) -> bool:
+        with self._lock:
+            return any(r["status"] in UNFINISHED for r in self._runs.values())
 
     def interrupt_unfinished(self, now: datetime) -> int:
         with self._lock:
@@ -306,6 +314,20 @@ class PostgresEvalStore:
             return [{**dict(r), "run_id": str(r["run_id"])} for r in rows], int(total)
 
         return self.db.run("list_eval_results", work)
+
+    def has_unfinished(self) -> bool:
+        """No DDL: when the table does not exist yet nothing is running."""
+
+        def work(conn: Any) -> bool:
+            present = conn.execute("SELECT to_regclass('eval_run') IS NOT NULL AS present").fetchone()
+            if not present or not present["present"]:
+                return False
+            row = conn.execute(
+                "SELECT id FROM eval_run WHERE status = ANY(%s) LIMIT 1", [list(UNFINISHED)]
+            ).fetchone()
+            return row is not None
+
+        return self.db.run("eval_runs_unfinished", work)
 
     def interrupt_unfinished(self, now: datetime) -> int:
         """No DDL at startup: when the table does not exist yet there is nothing to recover."""
