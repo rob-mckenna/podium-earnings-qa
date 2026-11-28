@@ -2346,7 +2346,7 @@ Both are abstains, not wrong answers, and neither is on the carry path.
 No repo commits. My scripts on the app were deleted.
 
 _Sanitized copy committed for PR #125 review (Lead item 6): resource names and local paths removed; figures unchanged._
-
+
 ### 2026-11-28: Guardrail 8 revised — one network-isolated state-only storage account (#145) (decided by Rob McKenna)
 **Supersedes in part:** HR-07 ("no blob backend for state").
 - **Why:** guardrail 8 was overstated. Its basis is "no public network access on storage", and a network-isolated
