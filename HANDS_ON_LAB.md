@@ -465,6 +465,9 @@ failing, the app logs a warning and the expiry falls back to *reconnecting*. Eac
 detected question is logged to `match_log` with mode `live` and deleted after `ATTEMPT_RETENTION_DAYS`
 (Module 4). The session itself (`live_session`), its event log including partial transcripts (`live_event`)
 and the Audit rows (`selection_audit`) are deleted after the same window; transcripts never appear in the logs.
+**Transcript retention:** transcripts are stored in PostgreSQL only and are kept for `ATTEMPT_RETENTION_DAYS`
+(default 90) days from the session's `created_at`, open or ended, then removed by the same startup-then-daily
+purge as practice attempts.
 
 | Measure | Target |
 |---|---|
