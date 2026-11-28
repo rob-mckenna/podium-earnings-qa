@@ -7,7 +7,7 @@ import pytest
 
 from app.adapters.factory import build_adapters
 from app.ingest.pipeline import ingest_collateral
-from app.ingest.redact import detect_internal, has_marker, is_grey, strip_marker
+from app.ingest.redact import contains_internal, detect_internal, has_marker, is_grey, strip_marker
 from tests.conftest import make_settings
 from tests.imagecheck import assert_region_redacted, dark_pixels
 
@@ -51,6 +51,57 @@ def test_marker_variants_are_detected(text):
 def test_ordinary_use_of_the_word_internal_is_not_a_marker(text):
     assert not has_marker(text)
     assert strip_marker(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[Internal] Hold the vote.",
+        "Hold the vote. [internal]",
+        "Hold [INTERNAL] the vote.",
+        "[ Internal ] Hold the vote.",
+        "[\tinternal only\t] Hold the vote.",
+        "[Internal/IR only] Hold the vote.",
+        # #128: a marker split across lines, fullwidth and other lookalike brackets, zero-width characters
+        "[Internal\n] Hold the vote.",
+        "[\nInternal]\nHold the vote.",
+        "[Internal\r\nonly] Hold the vote.",
+        "\uff3bInternal\uff3d Hold the vote.",
+        "\u3010Internal\u3011 Hold the vote.",
+        "\u27e6Internal\u27e7 Hold the vote.",
+        "\u3014Internal\u3015 Hold the vote.",
+        "\ufe5dInternal\ufe5e Hold the vote.",
+        "[\u200bInternal\u200d] Hold the vote.",
+        "\uff3b\uff29\uff4e\uff54\uff45\uff52\uff4e\uff41\uff4c\uff3d Hold the vote.",
+        # fails closed on an opener that never closes (or closes beyond the detector's 80 characters)
+        "[Internal - hold the vote",
+        "[Internal " + "x" * 120 + "] Hold the vote.",
+    ],
+)
+def test_internal_text_is_found_in_free_text_near_misses(text):
+    assert contains_internal(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Our internal controls improved.",
+        "Internal audit found no issues.",
+        "Internally, we track the internal rate of return.",
+        "See note [1] for internal revenue detail.",
+        "[International] guidance is unchanged.",
+        "[Reviewed] Approved language.",
+        "(Internal) estimates are not shared.",
+    ],
+)
+def test_ordinary_use_of_the_word_internal_is_not_internal_text(text):
+    assert not contains_internal(text)
+
+
+def test_internal_text_is_found_anywhere_in_a_nested_record():
+    assert not contains_internal({"id": "REM-1", "keywords": ["mbr"], "n": 3, "flag": True, "x": None})
+    assert contains_internal({"id": "REM-1", "keywords": ["mbr", "[Internal] floor"], "n": 3})
+    assert contains_internal({"id": "REM-1", "meta": {"notes": ("ok", "\uff3binternal\uff3d")}})
 
 
 def test_strip_marker_handles_two_markers():

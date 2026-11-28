@@ -16,6 +16,7 @@ import pytest
 
 from app.live.runner import run_script
 from app.live.script import load_script, script_inputs
+from app.live.session import load_reminders
 from app.retrieval.core import RetrievalCore
 from tests.conftest import DATA_DIR, make_settings
 from tests.live_fakes import (
@@ -329,6 +330,66 @@ def test_reminder_cooldown_is_per_reminder_and_analyst():
     speaker.ask("Back to the MBR - any update?", "AN-1")
     fired = [f["data"]["reminder_id"] for f in collector.stream("ir") if f["type"] == "reminder.triggered"]
     assert fired == ["REM-10", "REM-10", "REM-10"]
+
+
+SECRET = "hold the floor price at 41"
+
+
+def _write_reminders(tmp_path, edits: dict[str, dict[str, Any]]):
+    rows = json.loads((DATA_DIR / "reminders.json").read_text(encoding="utf-8"))
+    for r in rows:
+        r.update(edits.get(r["id"], {}))
+    (tmp_path / "reminders.json").write_text(json.dumps(rows), encoding="utf-8")
+    return [r["id"] for r in rows]
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        {"approved_text": f"Approved line. [Internal] {SECRET}"},
+        {"approved_text": f"Approved line. [ internal ] {SECRET}"},
+        {"approved_text": f"Approved line. [Internal\n] {SECRET}"},
+        {"approved_text": f"Approved line. \uff3bInternal\uff3d {SECRET}"},
+        {"title": f"MBR [INTERNAL] {SECRET}"},
+        {"keywords": ["mbr", f"[Internal] {SECRET}"]},
+    ],
+)
+def test_reminders_with_internal_text_are_dropped_at_load_and_logged_by_id_only(tmp_path, caplog, edit):
+    ids = _write_reminders(tmp_path, {"REM-10": edit})
+    with caplog.at_level(logging.WARNING, logger="app.live"):
+        loaded = load_reminders(tmp_path)
+    assert [r["id"] for r in loaded] == [i for i in ids if i != "REM-10"]
+    assert "REM-10" in caplog.text
+    assert SECRET not in caplog.text and "nternal]" not in caplog.text
+
+
+def test_benign_internal_prose_in_a_reminder_is_kept(tmp_path):
+    ids = _write_reminders(tmp_path, {"REM-10": {"approved_text": "Our internal controls are unchanged."}})
+    assert [r["id"] for r in load_reminders(tmp_path)] == ids
+
+
+def test_a_reminder_tainted_after_load_never_triggers(caplog):
+    session, collector, clock, _ = new_session(retrieve=FakeRetrieve())
+    rem = next(r for r in session._reminders if r["id"] == "REM-10")
+    rem["approved_text"] += f" [Internal] {SECRET}"
+    session.start()
+    with caplog.at_level(logging.WARNING, logger="app.live"):
+        Speaker(session, clock).ask("What about the MBR this year?", "AN-1")
+    assert not [f for f in collector.frames if f[1]["type"] == "reminder.triggered"]
+    assert "REM-10" in caplog.text and SECRET not in caplog.text
+
+
+def test_a_shown_reminder_with_internal_text_never_reaches_the_executive(caplog):
+    session, collector, clock, _ = new_session(retrieve=FakeRetrieve())
+    session.start()
+    Speaker(session, clock).ask("What about the MBR this year?", "AN-1")
+    (event,) = [f["data"] for f in collector.stream("ir") if f["type"] == "reminder.triggered"]
+    session._triggered[0]["approved_text"] = f"\uff3binternal\uff3d {SECRET}"
+    with caplog.at_level(logging.WARNING, logger="app.live"):
+        session.show_reminder(event["reminder_event_id"], "IR", "IR User")
+    assert not [f for f in collector.stream("exec") if f["type"] == "reminder.triggered"]
+    assert not [f for f in session.snapshot("exec") if f["type"] == "reminder.triggered"]
+    assert SECRET not in caplog.text
 
 
 def test_session_lifecycle_is_stored_on_live_session(sim_a):

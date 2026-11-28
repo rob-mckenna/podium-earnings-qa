@@ -11,6 +11,7 @@ Executive page images. They are never reported with text.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -148,6 +149,36 @@ def orphan_regions(layout: Mapping[str, Any], spans: Sequence[tuple[int, int]]) 
 
 def has_marker(content: str) -> bool:
     return _MARKER_RE.search(content) is not None
+
+
+# Free-text guard (#128) for approved strings outside the PDF (e.g. data/reminders.json). Before `has_marker`
+# runs: NFKC folds fullwidth brackets and letters, format characters (zero-width) are removed, lookalike
+# brackets become ASCII and any whitespace run (newlines included) becomes one space. An opening
+# `[internal` that never closes within the detector's window also counts, so the check fails closed.
+_OPENERS = "\u2045\u27e6\u27ec\u2983\u298b\u298d\u298f\u3010\u3014\u3016\u3018\u301a\ufe5d\ufe47"
+_CLOSERS = "\u2046\u27e7\u27ed\u2984\u298c\u298e\u2990\u3011\u3015\u3017\u3019\u301b\ufe5e\ufe48"
+_LOOKALIKE_BRACKETS = str.maketrans({**dict.fromkeys(_OPENERS, "["), **dict.fromkeys(_CLOSERS, "]")})
+_WHITESPACE_RE = re.compile(r"\s+")
+_OPEN_MARKER_RE = re.compile(r"\[\s*internal\b", re.IGNORECASE)
+
+
+def _normalise_free_text(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text)
+    text = "".join(c for c in text if unicodedata.category(c) != "Cf")
+    return _WHITESPACE_RE.sub(" ", text.translate(_LOOKALIKE_BRACKETS))
+
+
+def contains_internal(value: Any) -> bool:
+    """True when any string in `value` (a str, or nested dicts/lists/tuples of them) carries an internal-only
+    marker. Ordinary prose such as "internal controls" or "[International]" is not a marker."""
+    if isinstance(value, str):
+        text = _normalise_free_text(value)
+        return has_marker(text) or _OPEN_MARKER_RE.search(text) is not None
+    if isinstance(value, Mapping):
+        return any(contains_internal(v) for v in value.values())
+    if isinstance(value, list | tuple):
+        return any(contains_internal(v) for v in value)
+    return False
 
 
 def strip_marker(content: str) -> str:
