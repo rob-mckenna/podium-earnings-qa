@@ -246,8 +246,9 @@ variable "realtime_transcribe_model" {
 
 # Not in SQUAD_BOOTSTRAP.md 9.3 (#78): a second realtime transcription deployment to compare against
 # realtime_transcribe_model. Additive only; REALTIME_TRANSCRIBE_DEPLOYMENT is unchanged. null = not deployed.
+# Defaults to null (#126): the app does not read REALTIME_TRANSCRIBE_DEPLOYMENT_ALT until #78 is decided.
 variable "realtime_transcribe_alt_model" {
-  description = "Optional comparison realtime transcription deployment (REALTIME_TRANSCRIBE_DEPLOYMENT_ALT), for example gpt-live-transcribe. Set to null where the region does not offer it."
+  description = "Optional comparison realtime transcription deployment (REALTIME_TRANSCRIBE_DEPLOYMENT_ALT), for example gpt-live-transcribe. null (default) = not deployed."
   type = object({
     name     = string
     version  = string
@@ -255,12 +256,7 @@ variable "realtime_transcribe_alt_model" {
     capacity = number
   })
   nullable = true
-  default = {
-    name     = "gpt-live-transcribe"
-    version  = "2026-07-28"
-    sku      = "GlobalStandard"
-    capacity = 1
-  }
+  default  = null
 }
 
 variable "enable_gpt_live" {

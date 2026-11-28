@@ -33,7 +33,8 @@ transcribe_model = {
 # (for example gpt-transcribe), not gpt-realtime-whisper.
 # realtime_transcribe_model = { name = "gpt-realtime-whisper", version = "2026-05-06", sku = "GlobalStandard", capacity = 1 }
 
-# Optional comparison realtime transcription (#78); this is the default. Set to null where the region lacks it.
+# Optional comparison realtime transcription (#78). Off by default (null) until #78 is decided; the app does not
+# read it yet. Uncomment to deploy it where the region offers the model.
 # realtime_transcribe_alt_model = { name = "gpt-live-transcribe", version = "2026-07-28", sku = "GlobalStandard", capacity = 1 }
 
 # Required. Approved Python index for the build-time pip install (sets PIP_INDEX_URL; guardrail 12).
