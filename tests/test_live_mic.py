@@ -31,6 +31,7 @@ from app.live.mic import (
     RECONNECT_MAX_S,
     RENEW_ATTEMPTS,
     RENEW_MARGIN_S,
+    RENEW_MIN_AGE_S,
     RENEW_RETRY_S,
     SESSION_LIMIT_S,
     MockTranscriber,
@@ -732,6 +733,130 @@ def test_a_renewal_that_keeps_failing_retries_then_degrades_to_the_reconnect_at_
     logged = "\n".join(r.getMessage() for r in caplog.records)
     assert "live transcription renewal failed (OSError)" in logged
     assert "TOKEN" not in logged
+
+
+class CountingClock(VirtualClock):
+    """Counts `monotonic()` reads: the supervisor reads it on every renewal poll, so a test can wait for it
+    to look again before asserting that it did not renew."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reads = 0
+
+    def monotonic(self) -> float:
+        self.reads += 1
+        return super().monotonic()
+
+
+async def polled(clock: CountingClock, times: int = 3) -> None:
+    start = clock.reads
+    await until(lambda: clock.reads >= start + times)
+
+
+def test_a_bogus_expires_at_renews_no_sooner_than_the_minimum_age_and_never_loops(fast_renewal_poll):
+    """An `expires_at` already past (or inside the margin) would otherwise put every new session's renewal in
+    the past: a connect storm. Each session renews no sooner than `RENEW_MIN_AGE_S` after it opened."""
+
+    async def go():
+        clock = CountingClock()
+        s1, s2, s3 = FakeSocket(), FakeSocket(), FakeSocket()
+        transcriber, connector = realtime(s1, s2, s3, clock=clock)
+        await transcriber.start()
+        await take(transcriber, 1)
+        first = transcriber._up
+        s1.push(session_event(clock, -10))
+        await until(lambda: first.renew_at < SESSION_LIMIT_S - RENEW_MARGIN_S)
+        await polled(clock)
+        assert len(connector.calls) == 1 and transcriber._next is None
+        clock.advance(RENEW_MIN_AGE_S - 1)
+        await polled(clock)
+        assert len(connector.calls) == 1
+        clock.advance(1)
+        await until(lambda: transcriber._next is not None)
+        second = transcriber._next
+        s2.push(session_event(clock, 0))  # the new session reports a bogus expiry too
+        await until(lambda: second.renew_at < clock.monotonic() + SESSION_LIMIT_S - RENEW_MARGIN_S)
+        await _commit_one_utterance(transcriber, clock)
+        assert transcriber._up is second and len(s2.of_type("input_audio_buffer.commit")) == 1
+        await polled(clock)
+        clock.advance(RENEW_MIN_AGE_S - 2)  # the utterance took 1.3 s: just under a minute since s2 opened
+        await polled(clock)
+        assert len(connector.calls) == 2 and transcriber._next is None
+        await transcriber.close()
+
+    asyncio.run(go())
+
+
+def test_a_drain_that_never_finishes_times_out_and_releases_the_held_finals(
+    fast_renewal_poll, monkeypatch, caplog
+):
+    """The old session never answers its last commit: after `DRAIN_TIMEOUT_S` it is closed anyway and the new
+    session's held finals are emitted in commit order, so the live transcript does not stall."""
+    monkeypatch.setattr(mic, "DRAIN_TIMEOUT_S", 0.1)
+    caplog.set_level(logging.DEBUG)
+
+    async def go():
+        clock = VirtualClock()
+        s1, s2 = FakeSocket(), FakeSocket()
+        transcriber, connector = realtime(s1, s2, clock=clock)
+        await transcriber.start()
+        await take(transcriber, 1)
+        for chunk in utterance()[:12]:  # up to its commit, on s1; never answered
+            clock.advance(FRAME_MS / 1000)
+            await transcriber.send_audio(chunk)
+        clock.advance(SESSION_LIMIT_S - RENEW_MARGIN_S)
+        await until(lambda: transcriber._next is not None)
+        await _commit_one_utterance(transcriber, clock)
+        await _commit_one_utterance(transcriber, clock)
+        assert len(s1.of_type("input_audio_buffer.commit")) == 1
+        assert len(s2.of_type("input_audio_buffer.commit")) == 2
+        for item, text in [("b1", "three"), ("b2", "four")]:
+            s2.push(committed(item))
+            s2.push(completed(item, text))
+        finals = await take(transcriber, 2)
+        assert [(e.type, e.data["item"], e.data["text"]) for e in finals] == [
+            ("transcript.final", "b1", "three"),
+            ("transcript.final", "b2", "four"),
+        ]
+        assert s1.closed and transcriber._draining is None and len(connector.calls) == 2
+        assert inputs(await rest(transcriber)) == []
+
+    asyncio.run(go())
+    logged = "\n".join(r.getMessage() for r in caplog.records)
+    assert "live transcription renewal: 1 results not received" in logged
+    assert "three" not in logged and "four" not in logged
+
+
+def test_a_renewed_session_that_closes_before_the_switch_is_a_failed_attempt_and_is_renewed_again(
+    fast_renewal_poll,
+):
+    """The new session drops while waiting for the next commit window: audio never moves to it, the attempt
+    counts as failed, and renewal is tried again `RENEW_RETRY_S` later on a fresh session: no reconnect."""
+
+    async def go():
+        clock = CountingClock()
+        s1, s2, s3 = FakeSocket(), FakeSocket(), FakeSocket()
+        transcriber, connector = realtime(s1, s2, s3, clock=clock)
+        await transcriber.start()
+        await take(transcriber, 1)
+        first = transcriber._up
+        clock.advance(SESSION_LIMIT_S - RENEW_MARGIN_S)
+        await until(lambda: transcriber._next is not None)
+        s2.drop()
+        await until(lambda: transcriber._next is None)
+        assert s2.closed and transcriber._up is first and first.renew_failures == 1
+        assert not transcriber.degraded
+        await polled(clock)
+        assert len(connector.calls) == 2  # the retry waits `RENEW_RETRY_S`
+        clock.advance(RENEW_RETRY_S)
+        await until(lambda: transcriber._next is not None)
+        assert len(connector.calls) == 3
+        await _commit_one_utterance(transcriber, clock)
+        assert appended(s2) == [] and len(s3.of_type("input_audio_buffer.commit")) == 1
+        await until(lambda: s1.closed)
+        assert inputs(await rest(transcriber)) == []  # never `reconnecting`
+
+    asyncio.run(go())
 
 
 class TranscribingSocket(FakeSocket):
