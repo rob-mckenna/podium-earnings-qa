@@ -82,6 +82,12 @@ class Settings(BaseSettings):
     # text; a guess's answer is used only if the split's part 0 has the same words (app.retrieval.speculate).
     # Off by default since the M6 Azure re-run 2 (J + D missed the gate and D added a confident wrong answer).
     live_speculative_part0: bool = False
+    # M7 eval (D2, app.eval.core): chat calls per minute an eval run may make (retrieval and grading suites
+    # only, paced outside the timed region; the live suite is never paced), the run timeout (then
+    # `interrupted`) and the repeats POST /api/eval/run uses when it omits them (1-10).
+    eval_max_chat_per_min: int = 40
+    eval_run_timeout_s: int = 14400
+    eval_default_repeats: int = 1
     speech_diarization_enabled: bool = False
     speech_resource_id: str = ""
 
@@ -210,6 +216,11 @@ class Settings(BaseSettings):
             raise ValueError("LIVE_IR_RESERVED_VIEWERS must be >= 0 and below LIVE_MAX_VIEWERS")
         if self.live_viewers_coalesce_ms < 0:
             raise ValueError("LIVE_VIEWERS_COALESCE_MS must be >= 0")
+        for name in ("eval_max_chat_per_min", "eval_run_timeout_s"):
+            if getattr(self, name) < 1:
+                raise ValueError(f"{name.upper()} must be >= 1")
+        if not 1 <= self.eval_default_repeats <= 10:
+            raise ValueError("EVAL_DEFAULT_REPEATS must be between 1 and 10")
         return self
 
     @property

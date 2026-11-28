@@ -1,34 +1,130 @@
-"""`python -m app.eval --suite live ...` (SQUAD_BOOTSTRAP.md §3.8). Only the live suite exists so far; the
-retrieval, grading and A/B suites are M7."""
+"""`python -m app.eval --suite retrieval|grading|live|all ...` (SQUAD_BOOTSTRAP.md §3.8, §7 Eval contract).
+
+Runs through the M7 eval core (app/eval/core.py): an `eval_run` with one `eval_result` row per part per
+repeat and a JSON + Markdown report; with `--store` the run is kept in the app store (PostgreSQL when
+MOCK_AZURE is off). Until S4 registers the live suite in the core, `--suite live` runs the M6 harness
+(app/eval/live.py) with its `--runs/--scripts/--speed/--clock` options.
+"""
 
 from __future__ import annotations
 
 import argparse
+import subprocess
 import sys
+from pathlib import Path
+from typing import Any
+
+from app.eval.core import REQUEST_ITEM_ID, RETRIEVER_CHOICES, ROW_SUITES
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _repeats(value: str) -> int:
+    n = int(value)
+    if not 1 <= n <= 10:
+        raise argparse.ArgumentTypeError("--repeats must be between 1 and 10")
+    return n
+
+
+def _items(value: str) -> tuple[str, ...]:
+    ids = tuple(v.strip() for v in value.split(",") if v.strip())
+    if not ids or len(set(ids)) != len(ids) or not all(REQUEST_ITEM_ID.match(i) for i in ids):
+        raise argparse.ArgumentTypeError("--items takes distinct comma-separated IDs such as E-018,PA-002")
+    return ids
 
 
 def parse(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="python -m app.eval", description=__doc__)
-    p.add_argument("--suite", choices=["live"], required=True)
-    p.add_argument("--retriever", choices=["search", "pgvector", "both"], default="both")
+    p.add_argument("--suite", choices=[*ROW_SUITES, "all"], required=True)
+    p.add_argument("--retriever", choices=RETRIEVER_CHOICES, default="both")
+    p.add_argument("--repeats", type=_repeats, help="repeats per item, 1-10 (default EVAL_DEFAULT_REPEATS)")
+    p.add_argument("--items", type=_items, help="comma-separated item IDs (default: the full pinned set)")
+    p.add_argument("--store", action="store_true", help="keep the run in the app store (PostgreSQL on Azure)")
     p.add_argument(
         "--runs",
         type=int,
         default=6,
-        help="replays of each script per retriever (6 x 17 = 102; use 7 on Azure for gate headroom)",
+        help="live: replays of each script per retriever (6 x 17 = 102; use 7 on Azure for gate headroom)",
     )
     p.add_argument("--scripts", default="SIM-A,SIM-B")
     p.add_argument("--speed", type=int, choices=[1, 2, 4], default=1)
     p.add_argument("--clock", choices=["real", "virtual"], default="real")
-    p.add_argument("--out", help="report path without suffix (default eval-results/live-<UTC stamp>)")
+    p.add_argument("--out", help="report path without suffix (default eval-results/<suite>-<UTC stamp>)")
     return p.parse_args(argv)
+
+
+def git_sha() -> str | None:
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "--short=12", "HEAD"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out if out and all(c in "0123456789abcdef" for c in out) else None
+
+
+def eval_store(settings: Any, adapters: Any, persist: bool) -> Any:
+    from app.eval.store import InMemoryEvalStore, PostgresEvalStore
+
+    db = getattr(adapters.store, "db", None)
+    if persist and not settings.mock_azure and db is not None:
+        return PostgresEvalStore(db)
+    return InMemoryEvalStore()
+
+
+def run_core(args: argparse.Namespace) -> int:
+    from app.adapters.factory import build_adapters
+    from app.config import Settings
+    from app.eval.core import EvalRunner, RunOptions, build_suites, write_report
+    from app.eval.store import utc_now
+
+    settings = Settings()
+    live = args.suite in ("live", "all")
+    options = RunOptions(
+        suite=args.suite,
+        retriever=args.retriever,
+        repeats=args.repeats or settings.eval_default_repeats,
+        item_ids=args.items,
+        live_speed=args.speed if live else None,
+        live_clock=args.clock if live else None,
+    )
+    adapters = build_adapters(settings)
+    try:
+        suites = build_suites(options.suites, settings, adapters)
+    except LookupError as exc:
+        print(f"{exc} (the retrieval, grading and core live suites arrive in M7 S2-S4)", file=sys.stderr)
+        return 2
+    store = eval_store(settings, adapters, args.store)
+    store.interrupt_unfinished(utc_now())  # a run left `queued`/`running` by a crash is not running any more
+    runner = EvalRunner(settings, adapters, store, suites, git_sha=git_sha())
+    detail = runner.run(options)
+    stamp = utc_now().strftime("%Y%m%dT%H%M%SZ")
+    out = Path(args.out) if args.out else REPO_ROOT / "eval-results" / f"{args.suite}-{stamp}"
+    json_path, md_path = write_report(detail, out)
+    progress = detail["progress"]
+    print(
+        f"eval {detail['suite']}: run {detail['run_id']} {detail['status']}"
+        f" verdict={detail['verdict'] or 'n/a'} progress={progress['done']}/{progress['total']}"
+        f" chat_calls={runner.pacer.calls} pacer_waits={runner.pacer.waits}"
+    )
+    print(f"report: {json_path} and {md_path}")
+    return 0 if detail["status"] == "succeeded" and detail["verdict"] != "fail" else 1
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse(argv)
-    from app.eval.live import run_cli
+    from app.eval.core import SUITE_FACTORIES
 
-    return run_cli(args)
+    if args.suite == "live" and "live" not in SUITE_FACTORIES:
+        from app.eval.live import run_cli
+
+        return run_cli(args)
+    return run_core(args)
 
 
 if __name__ == "__main__":
