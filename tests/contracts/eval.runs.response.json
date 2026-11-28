@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "eval.runs.response.json",
+  "title": "GET /api/eval/runs: newest first, at most 50",
+  "type": "object",
+  "required": [
+    "runs"
+  ],
+  "properties": {
+    "runs": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "$ref": "eval.common.json#/$defs/run_summary"
+      }
+    }
+  },
+  "additionalProperties": false
+}

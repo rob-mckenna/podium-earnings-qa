@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "eval.run.response.json",
+  "title": "202 body of POST /api/eval/run",
+  "type": "object",
+  "required": [
+    "run_id",
+    "status"
+  ],
+  "properties": {
+    "run_id": {
+      "$ref": "eval.common.json#/$defs/run_id"
+    },
+    "status": {
+      "const": "queued"
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "eval.run.request.json",
+  "title": "POST /api/eval/run body (D1): committed IDs only, never free text (#82)",
+  "type": "object",
+  "required": [
+    "retriever",
+    "suite"
+  ],
+  "properties": {
+    "suite": {
+      "$ref": "eval.common.json#/$defs/suite"
+    },
+    "retriever": {
+      "$ref": "eval.common.json#/$defs/retriever_choice"
+    },
+    "repeats": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10
+    },
+    "item_ids": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 183,
+      "uniqueItems": true,
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "eval.common.json#/$defs/eval_item_id"
+          },
+          {
+            "$ref": "eval.common.json#/$defs/practice_item_id"
+          }
+        ]
+      }
+    }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "suite": {
+            "const": "retrieval"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "item_ids": {
+            "items": {
+              "$ref": "eval.common.json#/$defs/eval_item_id"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "suite": {
+            "const": "grading"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "item_ids": {
+            "items": {
+              "$ref": "eval.common.json#/$defs/practice_item_id"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "suite": {
+            "const": "live"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "item_ids"
+          ]
+        }
+      }
+    }
+  ]
+}
