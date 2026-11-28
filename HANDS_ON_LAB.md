@@ -284,7 +284,7 @@ is not in the Ask page yet (`POST /api/practice/transcribe` exists; the micropho
 
 Each asked question is logged to `match_log` (question text, candidate IDs, scores, timings) for audit and
 evaluation. **Retention:** `match_log` rows from Ask and Rehearsal (and, from M6, Live) are deleted after
-`ATTEMPT_RETENTION_DAYS` (default 90) days, by the same startup-then-daily purge as practice attempts. Rows the
+`ATTEMPT_RETENTION_DAYS` (default 30) days, by the same startup-then-daily purge as practice attempts. Rows the
 evaluation suite writes (`mode` = `eval`, synthetic questions from `data/` only) are kept for Module 8.
 
 ✅ **Checkpoint:** 9/9 outcomes; no answer text differs from the approved text; Executive never sees internal text.
@@ -323,7 +323,8 @@ counts these (`coaching.wrong_metric_suspects`) and lists each kept figure tip p
 ✅ **Checkpoint:** wrong figure caught, omission caught, paraphrase accepted.
 
 Each graded answer is stored as a `practice_attempt` row and deleted after `ATTEMPT_RETENTION_DAYS` (default
-90) days; the app purges at startup and then daily.
+30) days; the app purges at startup and then daily. 30 days is the demo default; in production the customer's
+IR/Legal sets the retention period.
 
 **IR key-point review (IR or Admin):** the grader scores against each card's stored key points. On the Practice page, switch the mock role to IR on Home, open a card and use **Key-point review** → **Load key points for this card**. Edit the text or **Required** and press **Save changes**, or press **Approve as is**; the reviewer and time are shown. The next grade uses the reviewed text. Executives do not see the section and the API returns 403. (API: `GET /api/flashcards/FQ-003/key-points`; `PATCH .../key-points/FQ-003-KP1` with `{"text": "...", "required": true}`, an empty body approves as is.)
 
@@ -374,8 +375,8 @@ does not get a fresh burst. After 1009/1013 the page reconnects and resumes like
 1 s of the close, or while the closed socket is still being torn down, is closed `1013` again and the page retries.
 
 Each turn is stored as it happens (`rehearsal_session`, `rehearsal_turn`). **Retention:** sessions
-and their turns are deleted `ATTEMPT_RETENTION_DAYS` (90) days after they started, open or ended; there is no
-per-user delete feature. The realtime model receives only block IDs, topics and follow-up triggers, never figures or answer
+and their turns are deleted `ATTEMPT_RETENTION_DAYS` (default 30) days after they started, open or ended;
+there is no per-user delete feature. The realtime model receives only block IDs, topics and follow-up triggers, never figures or answer
 text. In mock mode the analyst is driven by typed text:
 it picks questions from the question bank and the real grader scores each answer. The `gpt-live` provider is built
 and tested offline against a fake server only; it is not deployed.
@@ -466,7 +467,7 @@ detected question is logged to `match_log` with mode `live` and deleted after `A
 (Module 4). The session itself (`live_session`), its event log including partial transcripts (`live_event`)
 and the Audit rows (`selection_audit`) are deleted after the same window; transcripts never appear in the logs.
 **Transcript retention:** transcripts are stored in PostgreSQL only and are kept for `ATTEMPT_RETENTION_DAYS`
-(default 90) days from the session's `created_at`, open or ended, then removed by the same startup-then-daily
+(default 30) days from the session's `created_at`, open or ended, then removed by the same startup-then-daily
 purge as practice attempts.
 
 | Measure | Target |
