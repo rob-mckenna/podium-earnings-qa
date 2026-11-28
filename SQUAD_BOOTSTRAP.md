@@ -344,7 +344,7 @@ input: scripted simulation (default, deterministic) | microphone
   speaking (**Analyst** / **Executive** / **Operator**) and **Follow-up** (`POST …/turn`); with no analyst turn open
   nothing is matched (fail closed).
 - **Persistence (D8):** every broadcast event, **including `transcript.partial`**, is stored in `live_event`
-  (§6); no audio is stored, transcript text is never logged, and live tables follow the 90-day retention. Live
+  (§6); no audio is stored, transcript text is never logged, and live tables follow the 30-day retention. Live
   mode also writes `match_log` (`question` = the detected question text); #53 purges `match_log` on the same
   `ATTEMPT_RETENTION_DAYS` and is a prerequisite for M6 (Rob, #7).
 - **Latency stages:** `asr_final_ms` (speech end → final transcript), `question_end_ms` (last analyst final →
@@ -546,9 +546,10 @@ analyst names, section names, synonym terms.
 | `eval_run` / `eval_result` | suite, retriever, config snapshot, metrics (jsonb); per-item results |
 
 **Retention:** the app deletes `practice_attempt`, `rehearsal_session` and `rehearsal_turn` rows older than
-`ATTEMPT_RETENTION_DAYS` (default 90) at startup and then daily, from an in-app background task (single
-instance). Each purge is one transaction with a timeout and a span; it logs counts only, and a failure logs a
-warning and waits for the next run. From M6 the same task and the same `ATTEMPT_RETENTION_DAYS` (D9) purge
+`ATTEMPT_RETENTION_DAYS` (default 30) at startup and then daily, from an in-app background task (single
+instance). 30 days is the demo default (#34 L3, Rob); production retention is set by the customer's IR/Legal.
+Each purge is one transaction with a timeout and a span; it logs counts only, and a failure logs a warning and
+waits for the next run. From M6 the same task and the same `ATTEMPT_RETENTION_DAYS` (D9) purge
 `live_session` rows by `created_at` (open or ended) together with their `live_event` and `selection_audit` rows,
 deleted explicitly as children in the same transaction (#59). With #53 — a prerequisite for M6 (Rob, #7) —
 the same task also deletes `match_log` rows older than `ATTEMPT_RETENTION_DAYS` by `ts`, except `mode = 'eval'`
@@ -1030,7 +1031,7 @@ resumable by its owner within `REHEARSAL_RESUME_GRACE_S`. Only 1008 tells the pa
 | `VOICE_PROVIDER` | `realtime` | `realtime` \| `gpt-live` |
 | `REHEARSAL_MAX_SESSION_S` | `1800` | Rehearsal session cap in seconds (30 minutes) |
 | `REHEARSAL_RESUME_GRACE_S` | `60` | Owner-only resume grace after a dropped browser socket |
-| `ATTEMPT_RETENTION_DAYS` | `90` | Days to keep practice attempts, rehearsal sessions/turns and (M6, D9) live sessions with their events — partial transcripts included (D8) — and selection audit (§6); with #53 (an M6 prerequisite) also `match_log` rows except `eval` (reason: §6 **Retention**); a whole number ≥ 1, else startup fails |
+| `ATTEMPT_RETENTION_DAYS` | `30` | Days to keep practice attempts, rehearsal sessions/turns and (M6, D9) live sessions with their events — partial transcripts included (D8) — and selection audit (§6); with #53 (an M6 prerequisite) also `match_log` rows except `eval` (reason: §6 **Retention**); a whole number ≥ 1, else startup fails; 30 is the demo default, production retention is set by the customer's IR/Legal |
 | `LIVE_QUESTION_END_SILENCE_MS` | `700` | Silence that, with interrogative cues, closes an analyst question (§3.7); script time, so a ×N replay waits window / N (Lead, #85 Q9) |
 | `LIVE_PARTIAL_MIN_INTERVAL_MS` | `250` | At most one `transcript.partial` per segment per interval; the same events are emitted and stored (D8) |
 | `LIVE_MAX_SESSION_S` | `7200` | Live session cap in seconds; then `ended` and close 1000 |

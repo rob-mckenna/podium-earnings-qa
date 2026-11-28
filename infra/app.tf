@@ -19,7 +19,7 @@ locals {
 
     REHEARSAL_MAX_SESSION_S  = "1800"
     REHEARSAL_RESUME_GRACE_S = "60"
-    ATTEMPT_RETENTION_DAYS   = "90"
+    ATTEMPT_RETENTION_DAYS   = "30"
 
     # Live call assist (M6), SQUAD_BOOTSTRAP.md section 8 values.
     LIVE_QUESTION_END_SILENCE_MS = "700"

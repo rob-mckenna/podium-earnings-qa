@@ -1,4 +1,5 @@
-"""#34 L3 and #53: practice, rehearsal and match_log rows are purged after ATTEMPT_RETENTION_DAYS (90)."""
+"""#34 L3 and #53: practice, rehearsal and match_log rows are purged after ATTEMPT_RETENTION_DAYS (default 30
+days for the demo; production retention is set by the customer's IR/Legal)."""
 
 from __future__ import annotations
 
@@ -91,13 +92,36 @@ def log_match(store: InMemoryStore, days_ago: float, mode: str, question: str = 
 # ---------------------------------------------------------------- setting validation
 
 
-def test_retention_defaults_to_90_days():
-    assert make_settings().attempt_retention_days == 90
+def test_retention_defaults_to_30_days():
+    assert make_settings().attempt_retention_days == 30
+
+
+def test_retention_default_agrees_across_config_env_example_infra_and_settings_table():
+    """#34 L3 (Rob): config default, .env.example, infra app setting and the §8 table all say 30."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    default = Settings.model_fields["attempt_retention_days"].default
+    env = re.search(
+        r"^ATTEMPT_RETENTION_DAYS=(\d+)$", (root / ".env.example").read_text(encoding="utf-8"), re.M
+    )
+    tf = re.search(
+        r'^\s*ATTEMPT_RETENTION_DAYS\s*=\s*"(\d+)"',
+        (root / "infra" / "app.tf").read_text(encoding="utf-8"),
+        re.M,
+    )
+    table = re.search(
+        r"^\| `ATTEMPT_RETENTION_DAYS` \| `(\d+)` \|",
+        (root / "SQUAD_BOOTSTRAP.md").read_text(encoding="utf-8"),
+        re.M,
+    )
+    assert (default, int(env[1]), int(tf[1]), int(table[1])) == (30, 30, 30, 30)
 
 
 def test_retention_is_read_from_the_environment(monkeypatch):
-    monkeypatch.setenv("ATTEMPT_RETENTION_DAYS", "30")
-    assert Settings(_env_file=None).attempt_retention_days == 30
+    monkeypatch.setenv("ATTEMPT_RETENTION_DAYS", "45")
+    assert Settings(_env_file=None).attempt_retention_days == 45
 
 
 @pytest.mark.parametrize("bad", ["0", "-1", "1.5", "90.0", "abc", "", "true", 0, -5, 2.5, True])
