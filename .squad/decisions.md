@@ -1028,7 +1028,7 @@ awaiting confirm; clear/offline affect the iPad only for the part on display; a 
   FQ-011 .896, FQ-001-P1 .896, FQ-016 .883, FQ-013 .871 (no FQ-003 family; re-run 2 run 7 was confident wrong
   FQ-005-P2 at 0.72, 20/21 abstain). Searched as `medical: was the 88.9 in line with plan`: FQ-003 .984,
   FQ-003-P2 .940, FQ-006 .939, FQ-005-P2 .896, FQ-005 .878. k, aggregation, HNSW, embeddings and the 0.005
-  family margin were ruled out (`.squad/decisions/inbox/retrieval-m6-e116.md`).
+  family margin were ruled out (`retrieval-m6-e116.md`).
 - **Why it is safe to narrow R2b here:** R2b was about C3, where the carry rewrote what the picker saw. This exception
   changes only the search query, and only when the first part has no topic word of its own, so a first part that names its own
   topic is unaffected. Option D (now off) discards its guess whenever part 0 is carried.
@@ -1352,9 +1352,830 @@ Copy for Rai review: "Podium proposal", "No approved answer — IR alerted", the
 **What:** The manual VoiceOver check of the #95 Executive banner (Rai F5) is deferred to a later state and tracked in an issue. It does not block merging #95.
 **Why:** Rob's call; the live-region markup is already verified automatically.
 
+### 2026-11-25: M6 live early start (J) + session warm-up (Backend)
+**Source:** inbox note `backend-m6-early-start.md` (merged by Scribe); the note has no date; dated by Rob's J/warm-up approval (2026-11-25).
+**By:** Backend · **Requested by:** Rob McKenna · **Branch:** `squad/m6-live-early-start` → `squad/m6-live`
+
+#### Decision
+1. **J, early start.**
+   - `LiveSession` starts `retrieve` (split + pick) on a background thread when an analyst final makes the pending speech a question. That is during the ~700 ms end-of-question wait.
+   - Events (split/part) are queued and nothing is published.
+   - At close, `answer_due` reuses the early run only if its key matches. The key is pending text, speaker, follow_up_of, context and retriever, and the run must not have been discarded. Otherwise it calls `retrieve` on the full text as before.
+   - Any later analyst final, `input_finished`, the session ending, or non-question speech discards the early run.
+   - A discarded run stops at its next callback. An in-flight HTTP call can't be interrupted, so at most one extra model call is wasted.
+2. **match_log stays one row per answered question.**
+   - `core.deferred_match_log` (a ContextVar sink) holds the speculative rows.
+   - The rows are written only when the run is adopted at close. Discarded runs write nothing.
+   - The `retrieve` signature is unchanged.
+3. **candidates_emit_ms is measured from the question close.** Rob acknowledged this, and it clarifies §3.7. It is not a §7/§8/§10 contract change.
+4. **Warm-up (`app/live/warmup.py`).**
+   - At live start (api and eval harness), one `ping()` each goes to the embedder, the selected retriever and the picker. The chat ping is `ping_chat`.
+   - The pings run in parallel under `LIVE_BUDGET`, inside the span `live.warm_up`, on the shared keep-alive clients from #106.
+   - Start waits at most `WARM_UP_WAIT_S = 1.0` s. Failures are logged by adapter name and error type only.
+   - There are no DB writes and no answer text. Adapters without `ping` are skipped.
+   - New pings: `AzureSearchRetriever.ping()` (`SearchClient.get_document_count`, Learn) and `PgVectorRetriever.ping()` (`db.ping()`).
+5. Guardrails 1–3 are unchanged: approved text by ID, abstain below 0.70, a human confirms before anything is shown.
+
+#### Evidence
+- `tests/test_live_early_start.py` (10 tests) and `tests/test_live_warmup.py` (7 tests), written first.
+- Full mock suite: 1301 passed, 6 xfailed.
+- Mock live eval (virtual clock, search, 6 runs), base → J:
+  - candidates_emit_ms p50/p95 went from 5/9 ms to 1/1 ms.
+  - question_end_to_first_candidate_ms p95 went from 706 to 701 ms.
+  - Behaviours are identical. The two multi-part/follow-up failures also happen on base, because the mock picker does not split.
+  - Real gains need the Azure rerun.
+
+#### Adjacent (not fixed)
+- Mic mode can start one early run per analyst final, which means more Azure split/pick calls per question. Consider debouncing if cost or throttling shows up.
+- `search.ping` is not in the `LIVE_BUDGET` prefixes, so it uses the default timeout. It runs in the background, so start is still bounded at 1 s.
+- `ping_chat` uses up to 256 completion tokens per session start.
+- The mock live eval shows SIM-A S-8/S-11 part 1 = None on base too (the mock picker does not split).
+
+### 2026-11-25: M6 step 6 token probe (deployed web app): PASS (Backend)
+**Source:** inbox note `backend-m6-token-probe.md` (merged by Scribe); resource name and container paths removed.
+**Date:** 2026-11-25 · **Requested by:** Rob McKenna · **Subscription:** bcf6ee84-… (confirmed with `az account show`) · **App:** the demo web app
+
+**Method:** `az webapp create-remote-connection` (local tunnel to the container's SSH, auto port, since a fixed port 50222 was blocked locally with WinError 10013) + paramiko from the az CLI's bundled Python. Two scripts were uploaded to a temporary folder in the container by SFTP, run, then deleted (`CLEANED` confirmed). The SSH shell lacked the managed-identity env (`IDENTITY_ENDPOINT` absent), so the launcher copied the uvicorn process's env, cwd and interpreter into a child process without printing any of them. Nothing was written to Azure resources, the DB or settings.
+
+**Probe:** `get_settings()` + `credential().get_token(settings.voice_token_scope)` → token OK (1.38 s, not printed). URL from `RealtimeTranscriber._url()` = `wss://…/openai/v1/realtime?intent=transcription`. The `session.update` from `RealtimeTranscriber._open_message()` was sent as is: model == `realtime_transcribe_deployment`, `turn_detection: null`, format `audio/pcm` at 24 kHz. Connection used `default_connect` with a Bearer header.
+
+**Result (gate):** `session.created`, `session.updated` arrived within 10 s. No error events. MOCK_AZURE=False.
+
+**F7 hint (not a gate):** after 1 s of silent PCM16 24 kHz + `input_audio_buffer.commit`: `input_audio_buffer.committed`, `conversation.item.added`, `conversation.item.done`, `conversation.item.input_audio_transcription.completed`. No `…delta` for silence. The completed transcript text was not inspected or logged.
+
+**Build:** `app/static/js/mic-capture.js` present; `app/static/live-ir.html` contains "is not recorded" (52f98d9 / PR #101).
+
+### 2026-11-25: M6 Azure eval failure — fix plan approved
+**Source:** inbox note `coordinator-m6-eval-fix-plan.md` (merged by Scribe).
+**By:** Rob McKenna (via Squad coordinator)
+**What:** After the Azure live eval failed (search p95 6941 ms vs 2500 ms gate; SIM-A rows S-11/S-6/S-19), Rob approved Retrieval's diagnosis plan (`m6-eval-diagnosis.md`):
+- Read-only pull of the eval logs from Azure.
+- S-11: change the child-over-parent guard so a parent answered earlier in the same question counts as context (no label change).
+- A/B `reasoning_effort` (low/none) for split and pick as a new §8 setting; Rai reviews pick-quality impact.
+- Model, region or tier changes are NOT on the table.
+- S-19 part 2: expectation becomes "matched (FQ-019) or abstain".
+- Search failure mid-call: abstain only (no pgvector fallback).
+- Retrieval implements tests-first as PRs into `squad/m6-live`; Lead + Security review each PR; Azure re-run afterwards. End-of-question wait or gate-start changes only come back to Rob if the gate still fails.
+**Why:** M6 does not merge to `main` until the latency gate passes.
+- Follow-up (same day): S-6 root cause is a pgvector guard chain (Q1 family-margin abstain at gap 0.010 < FAMILY_MARGIN_PGVECTOR 0.02, then Guard 1 swap without context). Rob chose to **revisit `FAMILY_MARGIN_PGVECTOR`** (threshold change, approved for analysis; the final value comes back to Rob). Rob approved rewording the S-19 row in `data/README.md` to "FQ-019 or abstain".
+
+### 2026-11-25: Rob's decisions after the reasoning_effort A/B
+**Source:** inbox note `coordinator-m6-eval-fix-plan.md` (merged by Scribe); recorded 2026-11-25 17:05 (-05:00).
+**By:** Rob McKenna (via Squad coordinator)
+- Approved FAMILY_MARGIN_PGVECTOR = 0.005 (PR #107), gated on the Azure re-run (static + live); revert to 0.02 on any confident wrong answer.
+- reasoning_effort: 'none' rejected (4 confident wrong picks, dropped split parts). Split stays at the deployment default.
+- Approved a new §8 setting PICK_REASONING_EFFORT=low (pick only). Rai reviews the changed picks; checked over 7 runs in the Azure re-run.
+- Latency gate: run the Azure re-run first, then decide on the end-of-question wait or where the gate's timer starts (§7/§8).
+
+### 2026-11-25: Rob's decisions after the Azure re-run (7f6189c)
+**Source:** inbox note `coordinator-m6-eval-fix-plan.md` (merged by Scribe); recorded 2026-11-25 20:54 (-05:00).
+**By:** Rob McKenna (via Squad coordinator)
+- Re-run: search p95 3963 ms (gate 2500 still FAILS); strict 132/140 search, 108/140 pgvector; no confident wrong in live.
+- Keep FAMILY_MARGIN_PGVECTOR = 0.005 (E-095 right 7/7; E-116 acceptable or abstained).
+- PICK_REASONING_EFFORT: Rai's condition (a) failed (E-101 confident wrong on search, static runs 3 and 6). Revert to empty now through a PR and Terraform, and run a 7-run unset vs low check on E-101 and E-114 to find whether 'low' caused it.
+- Retrieval analyses a search-retriever family-margin guard (offline replay, propose a value; Rob approves the value).
+- Latency gate: Lead proposes §7/§8 options (timer start, end-of-question wait, showing candidates before the pick) with predicted p95. Rob decides.
+
+### 2026-11-25: Rob's latency-gate plan (session file `m6-latency-gate-options.md`)
+**Source:** inbox note `coordinator-m6-eval-fix-plan.md` (merged by Scribe); recorded 2026-11-25 21:06 (-05:00).
+**By:** Rob McKenna (via Squad coordinator)
+- Approved J: start split and pick at the analyst's last transcript line, so the work runs during the end-of-question wait; nothing is shown before the question closes. candidates_emit_ms is measured from the question close (clarification acknowledged; no §7/§8/§10 change).
+- Approved D: speculative part-0 pick during the model split. Rai reviews it (the lead-in words are in the guessed text); the eval must show 0 confident-wrong answers. Fallback if D fails: J + whole-question pick + single-part gate, with multi-part questions on a separate ≤ 3.5 s budget.
+- Approved warm-up at session start and a 'Searching…' state in the IR console.
+- Predicted J + D p95 2258 ms (±150); to be confirmed by an Azure re-run.
+
+### 2026-11-25: Search guard deferred
+**Source:** inbox note `coordinator-m6-eval-fix-plan.md` (merged by Scribe); recorded 2026-11-25 21:42 (-05:00).
+**By:** Rob McKenna (via Squad coordinator)
+- Rob deferred the search trailing-family guard (proposed X = 0.15). E-101 is recorded as known picker variation (right 7/7 in the cause check both unset and low); revisit after J + D.
+- Cause check: 'low' caused confident wrong answers on E-114 (4/7 wrong; unset abstained 7/7), so the revert in #109 stands.
+
+### 2026-11-25: M6 S5b microphone source in the IR console (Frontend)
+**Source:** inbox note `frontend-m6-s5b.md` (merged by Scribe).
+**By:** Frontend · **Branch:** `squad/m6-live-mic-ui` → `squad/m6-live` · **Refs:** #7 (Rob approved slice "S5b")
+
+1. **No server, contract or header change.** The console uses S4's `POST /api/live/sessions {source: "microphone"}`
+   and `WS /ws/live/{id}/audio` as they are. The CSP already allows the capture worklet: AudioWorklet modules load
+   under `script-src`, and `'self'` covers `/static/js/pcm-capture.js`; `connect-src 'self' wss://<host>` covers the
+   audio socket and `Permissions-Policy: microphone=(self)` allows capture. Nothing was weakened.
+2. **One capture path.** The M5 worklet (`js/pcm-capture.js`: linear resample to 24 kHz mono, PCM16, 2,400-sample
+   ≈ 100 ms / 4,800-byte chunks) is reused as is. The main-thread setup (getUserMedia → AudioContext → worklet node)
+   moved from `rehearsal.js` into `js/mic-capture.js` `openMic(onChunk)`, now used by Rehearsal and the console;
+   Rehearsal's messages and behaviour are unchanged.
+3. **`js/live-mic.js` `MicLink`** owns the audio socket: binary `ArrayBuffer` sends only (`binaryType =
+   "arraybuffer"`, no text frames), only while the socket is open (no client buffering), each frame non-empty, even
+   and ≤ 64 KiB, and at most 25 frames / 256 KiB per second (half the server caps, so a backlog after a stalled tab
+   is dropped instead of tripping 1013).
+4. **Close codes (§7):** 1000 → session ended, release the microphone; 1008 → stop with a plain message (another
+   console has the audio socket, or the session ended); 1013 and drops → reconnect with the shared [d, 2d) backoff;
+   1009 → a "this is a bug" message **and** reconnect with the backoff, because §7 says clients treat any 1009 as
+   resumable (uvicorn may close 1009 with its own reason). The backoff was extracted from `LiveSocket` into
+   `live-common.js` `Backoff` (same numbers) so both sockets share it.
+5. **When the microphone opens.** Browsers start audio only from a user action, so **Start** asks for the
+   microphone before `POST …/start` (a blocked microphone leaves the session `created`). After a reload, or in a
+   second console, **Use microphone** takes it while the session runs. The audio socket opens while
+   `session.state.status` is `running`; `stopped`/`ended`, **Stop**, **Turn microphone off**, leaving the session and
+   `pagehide` close the socket and stop every track.
+6. **UI:** a Source select (`script` / `microphone`, the contract enum) hides Script and Speed for the microphone;
+   the session panel gets a Microphone group with a red **Microphone on** badge (text, not colour only), a polite
+   live status line (blocked, not connected, live, reconnecting), the `session.state.input` value in words, and a
+   toggle button with `aria-pressed`. The Executive view is unchanged.
+
+Copy for Rai review: the `MIC_TEXT` / `INPUT_TEXT` strings in `live-ir.js` and the Source hint.
+
+### 2026-11-25: M6 C0 "Searching…" state on the IR live console (PR H) (Frontend)
+**Source:** inbox note `frontend-m6-searching.md` (merged by Scribe); superseded in part by the `question.closed` entry (the console now starts searching at `question.closed`).
+- **Date:** 2026-11-25 · **By:** Frontend · **Requested by:** Rob McKenna (approved as option C0 of the M6
+  latency plan, Lead `m6-latency-gate-options.md`)
+- **Scope:** `app/static/live-ir.html`, `js/live-ir.js`, `css/live-ir.css`, `tests/test_live_static.py`,
+  `HANDS_ON_LAB.md` Module 7. No backend, pipeline, §7 or Executive view change.
+
+#### Decision
+
+1. **Trigger: the existing `question.detected` (§7).** The server sends it once the split is known and before any
+   retrieval, with every part `pending` (`session.py` `_detect`). A part is *searching* while it is `pending`,
+   has no `candidates.updated` result, the session is `running` or `stopped`, and the `ir` socket is connected.
+   It is derived on every render, not stored.
+2. **It ends with** the part's `candidates.updated` (proposal or abstain; a failed lookup is published as an
+   abstain), an IR action on the pending part (tracker status leaves `pending`), session `ended`, or any socket
+   state other than open (drop, 1008, 1000).
+3. **After a reconnect** it comes back only at `onSnapshotEnd`, when the snapshot's tracker and candidates have
+   redrawn the parts, so finished parts never flash "searching".
+4. **What IR sees:** the part heading reads *Part N · searching* and the part shows a spinner (`aria-hidden`,
+   static under `prefers-reduced-motion`) and "Searching approved answers…". No answer text, candidates, block IDs,
+   confidence or ranking (guardrail 2). A part with no proposal that is not searching reads "No Podium proposal
+   yet." (replaces the old unconditional "Searching approved answers…" hint).
+5. **Accessibility:** one visually hidden polite region `#search-status` (`role="status"`, `aria-atomic`). It says
+   "Question N: searching approved answers." once per question, 800 ms after `question.detected` and only if the
+   question is still searching then, so a fast proposal (and the `#status` "Waiting for the Executive…" line it
+   brings) is never queued behind it. The region is emptied silently when the search ends. No focus moves.
+6. **Executive view unchanged:** its "Waiting for an approved answer." is the idle text, not a per-question state.
+
+#### Gap (needs Rob if wanted; §7 change, not done)
+
+The blank window is not fully closed: `question.detected` is sent **after** the split, so the end-of-question
+wait (~700 ms) plus a model split (up to ~1.5–1.9 s on Azure) still show nothing. Covering it needs a new IR-only
+§7 event at question close, e.g. `question.closed {question_id, speaker_id, segment_ids}` (✓ IR, — Executive,
+allow-list entry, contract schema, stored per D8), sent before the split.
+
+#### Verification
+
+- `tests/test_live_static.py`: 3 new static checks (trigger/end conditions, no answer text while searching,
+  announce-once without focus) plus the lab strings.
+- Headless Edge over CDP against the mock server (SIM-A ×2, `candidates.updated` held 2.5 s by a test-only
+  in-page shim to mimic Azure retrieval): searching shown for single and multi-part questions, cleared on the
+  proposal/abstain and on a forced socket drop, no flash after reconnect, one announcement per question, no
+  focus change. Screenshots kept in the session files (not committed).
+
+### 2026-11-25: M6 app settings set by Terraform; App Insights hidden-link tag ignored
+**Source:** inbox note `infra-m6-app-settings.md` (merged by Scribe).
+**By:** Infra (approved by Rob McKenna)
+**What:**
+- `infra/app.tf` now sets the 28 §8 settings the web app was running on code defaults: `VOICE_TOKEN_SCOPE`,
+  `ATTEMPT_RETENTION_DAYS`, `REHEARSAL_MAX_SESSION_S`, `REHEARSAL_RESUME_GRACE_S`, the 14 `LIVE_*`, the 6 `WS_*`
+  (`WS_MAX_FRAME_BYTES`, `WS_MAX_FRAMES_PER_S`, `WS_FRAME_BURST`, `WS_MAX_BYTES_PER_S`, `WS_HEARTBEAT_S`,
+  `WS_ALLOWED_ORIGINS`), `LOW_RETRIEVAL_FLOOR_SEARCH`, `LOW_RETRIEVAL_FLOOR_PGVECTOR`, `COACHING_FIGURE_POLICY` and
+  `CSP_REPORT_ONLY`. Values equal §8 and the `app/config.py` defaults, so app behaviour is unchanged.
+- `WS_ALLOWED_ORIGINS = "https://${local.names.app}.azurewebsites.net"`, derived from the app name local (the web
+  app's `default_hostname` cannot be referenced in its own `app_settings`: self-reference). The app already allows
+  its own host through `WEBSITE_HOSTNAME`, so this only makes the allow-list explicit. It differs from the §8
+  default `""` (Rob asked for the hostname-derived value).
+- The web app has `lifecycle { ignore_changes = [tags["hidden-link: /app-insights-resource-id"]] }`, so the
+  portal-added App Insights link tag is no longer planned for removal (map index notation:
+  https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle#ignore_changes).
+**Why:** §9.2 requires "all §8 env vars set"; the M6 pre-deploy check found these missing. The tag was the only drift.
+**Plan (refreshed, Postgres Ready):** 0 to add, 1 to change (`azurerm_linux_web_app.main`, 28 app settings added,
+tag kept), 0 to destroy. Saved outside the repo; not applied.
+**Not changed:** names, SKUs, network posture, other resources, §9 variable/output names. Applying restarts the
+web app (in-place app settings update) and needs Rob's approval of the saved plan.
+
+### 2026-11-25: M6 deploy steps 4–5 — saved plan applied and code deployed (Infra)
+**Source:** inbox note `infra-m6-apply-deploy.md` (merged by Scribe).
+**By:** Infra (requested by Rob McKenna, approved) · **Ref:** `origin/squad/m6-live` 52f98d9
+
+- `az account show` = demo subscription. I applied the saved plan `podium-m6-deploy.tfplan` from a worktree at 52f98d9. I did not re-plan. Result: `Apply complete! Resources: 0 added, 1 changed, 0 destroyed.` (only the `azurerm_linux_web_app.main` app settings changed).
+- All 28 §8 settings that the plan adds are on the web app. I checked names only.
+- State was copied back to `infra/terraform.tfstate` in the main checkout. The pre-apply state is kept as `terraform.tfstate.pre-m6-apply.backup`.
+- `./scripts/package-app.sh` deployed and returned `RuntimeSuccessful` (1/1 instance). The startup probe passed and the site started at 15:48:03Z.
+- Smoke test: `/healthz` and `/static/live-ir.html` both return 302 to the Entra sign-in page (not 404). The app does not expose a build version, so the deployed SHA can only be inferred from the packaged worktree (52f98d9). Oryx keeps the build as `output.tar.zst`, so Kudu VFS cannot compare individual files.
+
+### 2026-11-25: M6 redeploy (PICK_REASONING_EFFORT) — saved plan applied, 7f6189c deployed (Infra)
+**Source:** inbox note `infra-m6-redeploy.md` (merged by Scribe); subscription, object, app and tenant IDs shortened or removed.
+**By:** Infra (requested by Rob McKenna, approved) · **Ref:** `squad/m6-live` 7f6189c (#103–#108; previously deployed 52f98d9)
+
+- `az account show` = demo subscription `bcf6ee84-…`.
+- `terraform init`, `fmt -check` (clean), `validate` (valid). Saved plan `infra/m6-redeploy.tfplan`:
+  **0 to add, 1 to change, 0 to destroy**. The only change was `azurerm_linux_web_app.main`, updated in place, with
+  `app_settings` gaining `+ PICK_REASONING_EFFORT = "low"` (66 unchanged). Nothing else changed: no names, SKUs,
+  network or tags (hidden-link already ignored per #102).
+- State was backed up first to `infra/terraform.tfstate.pre-m6-redeploy.backup` (local state), then the saved plan was applied.
+  The app now has 67 settings, and `PICK_REASONING_EFFORT=low` was checked by name and value only.
+  A read-only drift plan afterwards says "No changes".
+- Postgres was already `Ready`, so no start was needed.
+- `./scripts/package-app.sh` (Git Bash) ran from the main checkout. `app/`, `data/` and `requirements.txt` match 7f6189c (diff empty,
+  no untracked files). Result: `RuntimeSuccessful`, 1/1 instance, site started in 66 s. The app exposes no build SHA, so 7f6189c is inferred
+  from the packaged tree.
+- Smoke test: browser-style GET `/` and `/healthz` both return **302 to login.microsoftonline.com** (Entra). A bare curl with no
+  `Accept: text/html` gets 401, which is normal Easy Auth behaviour for non-browser clients and not a regression.
+- Adjacent (not fixed): there's no build/version endpoint, so the deployed SHA can't be confirmed directly. Old `*.tfplan`
+  files and state backups are piling up in `infra/`, and the human should tidy them.
+
+### 2026-11-25: PR #109 apply: PICK_REASONING_EFFORT "low" → "" (Terraform only, no code deploy) (Infra)
+**Source:** inbox note `infra-m6-redeploy.md` (merged by Scribe); subscription, object, app and tenant IDs shortened or removed.
+- Approved by Rob McKenna. `az account show` = bcf6ee84-… (demo subscription).
+- On squad/m6-live @ 8651391: `terraform init`, `fmt -check` (clean), `validate` (valid). State backed up to
+  `infra/terraform.tfstate.pre-m6-109.backup` (hash verified).
+- `terraform plan -out=m6-109.tfplan`: **0 to add, 1 to change, 0 to destroy**. Only `azurerm_linux_web_app.main`,
+  only path `app_settings.PICK_REASONING_EFFORT` ("low" → ""), no unknowns. Applied the saved plan (48 s).
+- Second plan: **No changes** (no repeating diff on the empty value, so removing the setting isn't needed).
+- Azure check: `PICK_REASONING_EFFORT` is present with an empty value. The site is `Running`.
+- Smoke test after the restart: browser-style GET `/` returns **302 to login.microsoftonline.com**.
+- No package-app, no code deploy, no deletes. `infra/m6-109.tfplan` is kept next to the other plan files for the human to tidy.
+
+### 2026-11-25: M6 eval follow-ups after #103/#104 reviews (Retrieval)
+**Source:** inbox note `retrieval-m6-followups.md` (merged by Scribe).
+**By:** Retrieval · **Branch:** `squad/m6-live-followups` · **Approved by:** Rob (S-19 reword)
+
+- **S-19 wording (Rob approved):** `data/README.md` live noise row, `HANDS_ON_LAB.md` SIM-A table and the live
+  harness label now read "FQ-019-P1, then FQ-019 or abstain (never another block)". Behaviour is unchanged.
+- **IR action on a pending part (Security N1 on #104):** when IR overrides, clears or takes offline a part
+  whose candidates have not arrived, the late `candidates.updated` is still sent, but the part keeps IR's
+  status **and its empty proposal**, so the tracker matches the `selection_audit` row (which recorded
+  `proposed = null`). Tests cover override, clear and offline (Lead N2).
+- **No resend (Lead N1 / Security N2 on #104):** a part is marked published before it is published, so a
+  failure after its `candidates.updated` never republishes it as abstained.
+- **Lab text (Security N3 on #104):** the live section now says each part appears when its own lookup
+  finishes and, if a lookup fails partway, the parts already shown stand and the rest abstain.
+- **Test only (Lead N1 on #103):** a sibling child answered earlier (FQ-003-P2) does not count as the parent;
+  FQ-003-P1 still swaps to FQ-003. Passes on the merged code (locks existing behaviour).
+- Decision-note wording: `answered` = proposed by Podium, not IR-confirmed (Security N1 / Lead N2 on #103);
+  the #104 latency effect is labelled an estimate (Lead N3).
+- No §7, §8, threshold or `data/` label change.
+
+### 2026-11-25: Guard 1 counts a parent answered by an earlier part as context; S-19 part 2 may abstain (Retrieval)
+**Source:** inbox note `retrieval-m6-guard-sibling.md` (merged by Scribe).
+**By:** Retrieval (approved by Rob McKenna, M6 Azure eval fix plan) · **Branch:** `squad/m6-live-guard-sibling`
+
+- **Guard 1:** a child (if-pressed) pick is no longer swapped to its parent when an **earlier part of the same
+  question** was answered with that parent. This is treated like a follow-up asked in the parent's context.
+  - Parts are still answered in order. Only earlier, non-abstained parts count, and only the exact parent.
+    Another family, a sibling child or a later part doesn't count.
+  - Single-part questions are unchanged (E-047 still answers FQ-019).
+  - "Answered" means **proposed by Podium (≥ 0.70, not abstained), not IR-confirmed**. If IR later clears or
+    overrides the earlier part, the later part keeps the child: it is approved collateral the picker chose at
+    ≥ 0.70, and a human still confirms it. Do not reuse `answered` as "confirmed context" (Security N1, Lead N2
+    on #103).
+  - Thresholds, margins, the picker prompt and `data/` are unchanged.
+- **Evidence:** Azure `match_log` for SIM-A S-11 part 2. The picker chose FQ-003-P1 at 0.99 in 14/14 rows, and
+  Guard 1 swapped it to FQ-003 (search 0.870 vs 0.652; pgvector 0.992 vs 0.961). Part 1 is FQ-003.
+- **S-19 part 2** ("is acuity stabilizing"): the live harness `noise_still_matched` row now holds when the part
+  matches FQ-019 **or abstains**. Any other block still fails, and part 1 must still match FQ-019-P1.
+  - The strict and lenient sub-question metrics are unchanged.
+  - `data/README.md` now reads "FQ-019-P1, then FQ-019 or abstain (never another block)" (Rob approved the
+    reword, follow-up PR).
+- **Not changed:** SIM-A S-6 on pgvector. The log pull showed it's a guard chain: Q1's family-margin abstain
+  leaves no follow-up context, then Guard 1 runs. Options are in `m6-eval-diagnosis.md` §5 and need Rob.
+
+### 2026-11-25: Speculative part-0 pick during the model split (M6 latency option D, PR I)
+**Source:** inbox note `retrieval-m6-spec-pick.md` (merged by Scribe).
+**By:** Retrieval (requested by Rob McKenna; plan "J + D + warm-up/Searching" approved by Rob)
+**What:**
+- In live mode only, when `_split` falls through to the chat model splitter, part 0 is answered on daemon
+  threads in parallel with the split. There are at most two guesses of its text: the question body (from the
+  first sentence ending in "?") and the body's first clause (up to the first `QUESTION_JOIN`). Each guess has
+  any leading "And", "So,/Also,/Then," or "First,/Second,/Firstly,/Secondly,/Finally,/Lastly," removed (every
+  marker but a bare "And" needs a following comma, so "So far this year, …" keeps "So"; Rai). A guess that
+  hits an IR rule is not run.
+- **Match rule (conservative; a deviation from Lead's D2, logged here before the PR).** A guess's answer is used
+  only if the split's part 0 has *exactly the same words*: equal after lowercasing, keeping letters and digits
+  only, and removing the leading words listed above. It must also take no IR rule and no topic carry
+  (retrieval text = part text). Lead's D2 allowed a preamble ("Two on medical cost.") in the picker input. This
+  rule does not: a preamble, a greeting the normaliser left in, or an addressed name ("Priya,") must be in both
+  texts or the guess is discarded. The picker input on a used guess therefore differs from the real part only
+  in case, punctuation, spacing and those leading words.
+- Otherwise part 0 is answered on its own text as before. A discarded guess is never waited for and never
+  published, and it writes no `match_log` row (its rows sit in a private sink). It does still emit its trace
+  spans (embed, search, pick under `retrieval.speculative_part0`) and the DEBUG "pick rationale" line; neither
+  contains internal-only text (spoken question text and redacted candidates only). To leave discarded picks out
+  of trace analysis, filter on the part span's `podium.speculative=discarded`. A guess whose picker call
+  failed (AzurePicker's `abstain(PICK_CALL_FAILED)` after a 429, timeout or error) counts as a failed guess,
+  so part 0 reruns on the real text; a genuine model abstain is still the guess's answer. A guess whose
+  thread cannot start is skipped (span event `speculative_part0_not_started`) and the question goes on as
+  before (Lead, Security, Rai review). A used guess writes its one `match_log` row with
+  the live timings (`split_ms` = the split; `total_ms` = split start to part 0 ready), into J's deferred sink
+  when one is active. Nothing is published before close (J holds the events). Span
+  `retrieval.speculative_part0` has `podium.speculative_guess` = clause|body; `podium.speculative` =
+  used|discarded.
+- **Call budget (#106):** it does not need to count speculative calls. `LIVE_BUDGET` is per attempt (timeouts,
+  1 retry, retry-after cap), not a call count. Guesses inherit it through `contextvars.copy_context`, which a
+  test pins. Worst-case latency is unchanged: a rejected guess is never awaited, and a used guess gives
+  max(split, part 0) instead of their sum. The cost is up to 2 extra embed + search + pick per model-split
+  question (28/119 live samples, about 24%). Chat TPM/429 pressure rises; the existing retry handles it.
+  Recommend checking the chat deployment's TPM quota before the Azure rerun.
+- New §8 switch `LIVE_SPECULATIVE_PART0` (default `true`; `.env.example`, `infra/app.tf`, §3.4 text). Settings
+  name follows the `LIVE_*` pattern; a test pins the four places. No plan or apply.
+**Evidence:**
+- Mock: on 123 eval_set rows in live mode, D on vs off gives identical per-part decisions (0 rows differ). D
+  adds 0 confident wrong answers; the 6 mock-picker baseline misses (E-032/049/059/094/095/101, all single
+  part, where D never runs) are the same both ways. 15/15 guessed rows used the guess. Mock live eval (both
+  retrievers, virtual clock): identical behaviours and metrics on vs off.
+- Guess-match rate (proxy; the Azure re-run logs no split texts): 20/20 model-split utterances match their
+  labelled part 0 (live S-11, S-16, S-19, S-22; eval E-004, 007, 013, 020, 021, 027, 070, 115–123). That is
+  28/28 live model-split samples.
+- Replay of `latency-info.json` (read-only): J alone 3260; **J + D 2258** (Lead's figure reproduced); S-22
+  guesses all rejected 2782; +15% on every pick 2506; both 2956; only S-11 used 2963. **The pass depends on
+  the real Azure spans matching.** The Azure rerun must read `podium.speculative`.
+**Fallback (Rob):** J + whole-question pick + single-part gate, or `LIVE_SPECULATIVE_PART0=false`.
+**Adjacent (not fixed):**
+- Static E-101 search confident wrong (family_margin_search 0) and E-114 in the A/B method.
+- The picker null/0.0 pattern.
+- Split collapse on E-118/E-120/E-122.
+- Mic-mode early-run cost (Backend, #111).
+- The mock live eval's behaviours FAIL (S-11 part 1, S-8 part 1 abstain) predates D: same on the J baseline.
+**Why:** Gate p95 needs ≈1463 ms cut. D removes the split from part 0's critical path when the guess is right
+and costs nothing in latency when it is wrong. Rai reviews the lead-in cases (PR body).
+
+### 2026-11-25: Live parts are published as soon as each is ready (M6 Azure eval, PR B) (Retrieval)
+**Source:** inbox note `retrieval-m6-part-publish.md` (merged by Scribe); the note has no date; dated from the M6 Azure eval timeline.
+**By:** Retrieval · **Date:** M6 Azure eval fix plan (Rob, `coordinator-m6-eval-fix-plan.md`) · **Stacks on:** #103
+
+#### What
+- `RetrievalCore.ask` takes two optional keyword callbacks: `on_split(texts)` once the parts are known (after
+  the split, the whole-question IR rule and the topic carry; before any part is retrieved) and
+  `on_part(i, part)` as each part is answered. Parts stay sequential (Guard 1 sibling context, #103). Without
+  callbacks `ask` behaves exactly as before (Ask, Flash cards, Rehearsal, eval).
+- `LiveSession.answer_due` publishes `question.detected` (parts `pending`) and the tracker from `on_split`,
+  then `candidates.updated` + `candidates_emit_ms` for each part from `on_part`. Part 1's sample no longer
+  includes part 2's retrieval; that is the D2 gate sample on multi-part questions.
+
+#### §7 contract check (no change)
+- Event types, payload shapes and order are unchanged: `question.detected` still precedes every
+  `candidates.updated` of the question, parts in order; other events already interleave between parts in the
+  §7 example frames. `pending` is an existing §7 part status ("pending, proposed and abstained parts keep it
+  open").
+- `candidates_emit_ms` keeps its meaning (question end → that part's `candidates.updated`).
+
+#### Edge cases
+- **Session ends before the split:** nothing is published (#85 S3, unchanged). **Ends between parts:** the
+  question and the parts already published stand; retrieval stops (the callback raises) and nothing more is
+  published after the final `session.state`.
+- **Retrieval fails mid-call:** parts already published stand; the remaining parts are published abstained
+  with their split text (Rob: abstain only). Only the error type is logged. A failure before the split is
+  unchanged (one abstained part, the whole question).
+- **IR acts on a pending part** (override/clear/offline, allowed by §7 on an open question): when that part's
+  candidates arrive, `candidates.updated` is still sent and the proposal recorded, but IR's status and
+  selection stand.
+
+#### Expected effect (estimate, not measured)
+Estimated to save one part's embed+search+pick (~1.3–2 s at Azure p50) on the gate sample of every multi-part
+question; single-part questions are unchanged. Unverified until the next Azure live eval (not run here).
+
+### 2026-11-25: FAMILY_MARGIN_PGVECTOR 0.02 → 0.005 (M6, PR E) (Retrieval)
+**Source:** inbox note `retrieval-m6-pg-margin.md` (merged by Scribe); the note has no date; dated from the M6 Azure eval timeline.
+- **Decision (Rob, approved):** the default `family_margin_pgvector` in `app/config.py` changes from 0.02 to
+  0.005. `FAMILY_MARGIN_SEARCH` (0, off), `MIN_RETRIEVAL_SCORE` (0, off), the 0.70 threshold and abstain
+  semantics are unchanged. It isn't set in Terraform or docs, so only the code default changes; nothing is applied.
+- **Why:** SIM-A S-6 on pgvector was a guard chain. Q1's family gap (FQ-001 0.9357 vs FQ-013-P1 0.9262 = 0.0095)
+  was below 0.02, so Q1 abstained; S-6 then had no context and Guard 1 swapped FQ-001-P1 → FQ-001. An offline
+  replay of the pulled live `match_log` (pgvector, 140 parts, 7 runs) gives strict 101 → 115 and lenient
+  122 → 129 with 0 wrong. A negative-gap pick (another family leads, SIM-B seq 10) still abstains.
+- **Risk:** the historical Azure static eval showed one confident wrong at 0.01 and one at 0 (gaps not logged),
+  so 0.005 isn't assumed safe. **Gate:** the approved Azure re-run (static + live) after the next PRs merge. If any
+  confident wrong appears, revert to 0.02.
+- **Tests:** `test_sim_a_q1_and_its_follow_up_s6_on_pgvector` pins Q1/S-6 with the logged scores at the new
+  default and documents the old 0.02 chain. The per-retriever test now uses a gap below 0.005.
+- Evidence: `m6-eval-diagnosis.md` §6 (session files), `diag-pull/margin.py`.
+
+### 2026-11-25: PICK_REASONING_EFFORT=low on the candidate pick call (M6, PR F) (Retrieval)
+**Source:** inbox note `retrieval-m6-pick-effort.md` (merged by Scribe); the note has no date; dated from the M6 Azure eval timeline; superseded by the PICK_REASONING_EFFORT revert entry.
+- **Decision (Rob, approved):** new §8 setting `PICK_REASONING_EFFORT`, App Service and `.env.example` value
+  `low`. It applies to the candidate **pick** call only. The splitter (and grader, coach, key points) never
+  send `reasoning_effort`; they keep the deployment default.
+- **Allowed values:** `low`, `medium`, `high`, or empty. Empty or unset in the app sends nothing (pre-PR
+  behaviour). `none`, `minimal` and anything else fail at config load: in the M6 A/B `none` gave 4 confident
+  wrong picks (guardrail 3).
+- **Evidence (M6 A/B, 136 labelled parts, search candidates, deployed guards, 0.70):** unset 130 strict /
+  134 lenient / 0 wrong; `low` 130 / 135 / 0 wrong; pick p50 1337 → 1203 ms, p95 1984 → 1848 ms.
+  Five picks changed with `low` (E-004, E-059 raw child → parent, same final answer; E-017 FQ-016-P1 →
+  FQ-016; E-035 FQ-004-P1 → abstain; E-116 abstain → FQ-003; SIM-A S-19 part 2 FQ-019 0.68 → 0.72). Single
+  run, within run-to-run noise; Rai reviews the changed picks, and the 7-run Azure check rides with the
+  approved static + live re-run.
+- **Unchanged:** thresholds, margins, models, §7, the split call, prompts.
+- **Not a D2 fix:** ~0.14 s against a p95 gap of several seconds.
+- **Infra:** `PICK_REASONING_EFFORT = "low"` added to `infra/app.tf`; plan/apply at the next redeploy (Infra).
+
+### 2026-11-25: PICK_REASONING_EFFORT back to empty; `low` suspended (M6) (Retrieval)
+**Source:** inbox note `retrieval-m6-pick-effort-revert.md` (merged by Scribe); the note has no date; dated from the M6 Azure eval timeline.
+- **Decision (Rob):** `PICK_REASONING_EFFORT` is set to empty in `infra/app.tf` and `.env.example`, and the §8
+  default is now `""`. Empty sends no `reasoning_effort` on the pick call (the deployment default, as before #108).
+  The setting, its validation and the adapter code stay; `low` is **suspended** and comes back only by Rob's
+  decision.
+- **Why:** the 7-run cause check on the real ask path (`RetrievalCore.ask`, search, 7 runs each of unset and `low`)
+  showed that `low` causes confident wrong answers on E-114 (expected abstain): with `low` it answered 4/7
+  (FQ-013 at 0.86, 0.93 and 0.93; FQ-R01 at 0.97, all above the 0.70 threshold) and abstained 3/7; unset abstained
+  7/7. Every wrong `low` pick used 0 reasoning tokens, so `low` sometimes lets the model skip reasoning and guess,
+  as `none` did in the M6 A/B. This fails Rai's #108 condition (a), "0 confident wrong in all 7 runs".
+- **E-101:** the Azure re-run of 7f6189c (`low`) answered E-101 with FQ-012 instead of FQ-026 in static runs 3
+  and 6, which prompted the check. In the check E-101 was correct 7/7 both unset and with `low`, so those two
+  misses are not proven to come from `low`; Rob recorded them as known picker variation.
+- **Next:** none for `low` unless Rob reopens it; bringing it back would need a guard against zero-reasoning picks
+  (a design question for Rai and Lead). The search family-margin replay is analysis only.
+- **Unchanged:** thresholds, margins, models, prompts, §7, the split call.
+- **Infra:** plan/apply at the next redeploy (Infra), with the usual plan summary first. The change should be one
+  in-place app-setting update (`"low"` → `""`); if the provider shows a perpetual diff on an empty value, Infra
+  reports it and we fall back to removing the setting (unset sends nothing too).
+
+### 2026-11-25: M6 step 8 — live suite on Azure: D2 gate FAIL, behaviours FAIL (Tester)
+**Source:** inbox note `tester-m6-azure-eval.md` (merged by Scribe); log path removed.
+**By:** Tester (approved by Rob McKenna) · **Build:** 52f98d9 · **Refs:** #62, #7
+
+- Ran `python -m app.eval --suite live --retriever both --runs 7 --clock real --speed 1` (plus `--out` to the app's log share) in the app container via `az webapp exec --mode execute`. The exec'd process sees the
+  app settings and managed-identity endpoint, so no `/proc/1/environ` export is needed (closes the S6 open question).
+- Wall time ~82 min, not ~6 min per retriever: one SIM-A+SIM-B replay at ×1 is ~351 s. Runbook estimate should be fixed.
+- **D2 gate (search, n=119, valid): p50 3512 ms, p95 6941 ms → FAIL** (target ≤ 2500). Split (p50 911 ms) + pick
+  (p50 1359 ms) model calls run in sequence after a ~703 ms end-of-question wait; one search outlier at ~19.3 s.
+- Behaviours: SIM-B all hold. SIM-A fails: S-11 part 2 returns parent FQ-003 not FQ-003-P1 (both retrievers, 7/7);
+  S-19 part 2 abstains (search, 3/7); S-6 part 1 returns FQ-001 not FQ-001-P1 (pgvector, 7/7).
+- Sub-questions strict/lenient: search 123/140 / 137/140; pgvector 94/140 / 122/140. Reminders 63/63, questions 119/119.
+- Follow-up needed (Lead/Retrieval): latency plan for D2 (e.g. parallel or merged split/pick, smaller model) and the
+  parent-vs-child picks. Full report: session file `m6-azure-eval.md`.
+
+### 2026-11-25: PR #101 revision by Tester (Frontend locked out)
+**Source:** inbox note `tester-pr101-revision.md` (merged by Scribe).
+**By:** Tester (requested by Rob McKenna)
+**What:**
+- Lead B1 / Rai F1: the blocked/unavailable microphone message names the button that works in the current status: **Start** while the session is `created` (Start asks again), **Use microphone** once it is running. The toggle stays disabled before `running` (simpler than enabling it, and Start already asks for the microphone). Lab Module 7 matches; a static test pins strings, status mapping and the enabled buttons.
+- Rai F2: the console (Microphone group and the Source hint) and the lab say audio is sent for transcription and not recorded, and the transcript text is saved with the session. Checked against `app/live/api.py` / `mic.py` (audio forwarded and dropped, never stored) and `session.py` (transcript events stored in `live_event`).
+- Rai F3: hint "Let everyone on the call know it is being transcribed." and a lab step before Start.
+- Lead N1: PR checklist corrected; a reload releases the audio socket (`pagehide` → 1000) and **Use microphone** opens a fresh one (1008 "refused" if the server still holds the old one). 1013 is only the resume after a guard close.
+**Why:** Reviewer Rejection Protocol on #101. No back-end, §7, CSP or `data/` change; 1009 behaviour unchanged.
+
+### 2026-11-26: M6 — recover from a closed DB pool without an app restart (Backend)
+**Source:** inbox note `backend-m6-db-pool-recover.md` (merged by Scribe).
+**Date:** 2026-11-26 · **Author:** Backend · **Approved by:** Rob McKenna · **Branch:** squad/m6-live-db-pool-recover
+
+#### Context
+The demo PostgreSQL server is stopped daily at about 05:05 UTC by governance automation. `ConnectionPool.open(wait=True)`
+timed out, and psycopg_pool closes the pool when `wait()` times out (`PoolTimeout`). A closed pool cannot be re-opened.
+`Database` kept the closed pool, so every later call raised `PoolClosed` until the app was restarted.
+
+#### Decision
+- `Database._get_pool()` builds a new pool if there is none, or the current one is closed or flagged stale. A double-checked
+  `threading.Lock` means concurrent callers build only one pool. A pool is stored only after `open()` succeeds. If `open()`
+  fails, the pool is closed and the error goes to the existing `call()` retries.
+- `PoolClosed` raised from `pool.connection()` discards that pool by identity. The jittered retry or the next call then
+  builds a new one.
+- `reconnect_failed=` (psycopg_pool ≥ 3.1, pinned 3.3.3) flags the pool as stale. The callback runs on a pool worker
+  thread, so it does not close the pool itself. The next caller replaces it.
+- Unchanged: `connect_timeout=10`, a 30 s open wait (now `POOL_OPEN_TIMEOUT_S`), per-attempt pool/statement timeouts,
+  ≤2 jittered retries, OTel spans, fresh Entra token per connection. Nothing new is logged.
+
+#### Not in scope
+question.closed work, §7/§8 changes, new packages, Azure changes.
+
+### 2026-11-26: `question.closed` implemented (M6, follow-up to #113) (Backend)
+**Source:** inbox note `backend-m6-question-closed.md` (merged by Scribe).
+- **Date:** 2026-11-26 · **By:** Backend · **Requested by:** Rob McKenna
+- **What:** `LiveSession.answer_due` emits `question.closed {question_id}` through `_emit`, under the session lock,
+  right after the `question_id` is reserved and before the split (both the normal close and the option J
+  early-start replay). No projection branch: no exec frame, `exec_seq` null in `live_event`. Not in either
+  connect snapshot or the tracker. The envelope `ts` is the close time (zero of `candidates_emit_ms`).
+- **Telemetry:** one span `live.question_closed` with `podium.question_id` and `podium.question_end_ms` only.
+- **IR console (minimal, Frontend to review):** on `question.closed` the console adds "Question N · searching" with
+  "Searching approved answers…", built from `question_id` only, until `question.detected` brings the parts.
+  Hidden when the session ends or the socket drops; not listed in the tracker. No Executive change.
+- **Harness:** no change (Tester owns it); the close time is the `question.closed` frame/row `ts`.
+
+### 2026-11-26: Rob's decisions after the J+D Azure rerun (session file `m6-azure-rerun2.md`)
+**Source:** inbox note `coordinator-m6-eval-fix-plan.md` (merged by Scribe).
+**By:** Rob McKenna (via Copilot)
+1. **D off:** `LIVE_SPECULATIVE_PART0` goes false (code default, `.env.example`, `infra/app.tf`). Reason: J+D search p95 was 3054 ms (fail), and E-116 pgvector gave a confident wrong answer only with D on. Before the Terraform apply, confirm the plan shows ONLY that app-setting change; if it also shows the App Service SKU (the governance automation resets it to B1 daily), stop and flag it.
+2. **Deliberate gate change (fallback):** single-part questions p95 ≤ 2500 ms, multi-part p95 ≤ 3500 ms (§3.7). Record it as a deliberate gate change in decisions.md and in the eval report. Don't report it as a pass until there are ≥ 100 single-part samples (8-run Azure check).
+3. **`question.closed` §7 event:** adopted, because question end to `question.detected` was 1.5–1.7 s at p95, above Lead's 500 ms rule. Timing only: it must not add or change any iPad text.
+4. **E-116:** Retrieval investigates pgvector FQ-003 candidate recall and adds a regression test.
+5. **Backend DB-pool fix:** a pool that fails to open is dropped, so the app recovers without a restart.
+6. **Context:** The subscription-governance automation app (Azure Lighthouse) stops Postgres daily at about 05:05 UTC and resets the plan to B1 at about 05:40 UTC.
+
+### 2026-11-26: Rob's follow-up decisions (gate definition, #114, E-116)
+**Source:** inbox note `coordinator-m6-eval-fix-plan.md` (merged by Scribe).
+**By:** Rob McKenna (via Copilot)
+- **Gate timing:** Rob explicitly approved timing the gate from the question close, which excludes the ~700 ms end-of-speech wait. The eval report shows question-close p95/max (the gate) AND last-word p95/max (user-perceived, about 3.2 s single-part / 4.2 s multi-part). External materials quote last-word latency. An empty multi-part bucket is not valid. Report the max beside the p95. Multi-part is provisional while n < 30. The ~500 ms silence trial is follow-up #117. #113 edits are by a non-Lead, non-Tester agent; Tester re-reviews.
+- **#114:** merged (1547b56). Before the Terraform apply, confirm the plan shows only the LIVE_SPECULATIVE_PART0 change; stop and flag if the App Service SKU appears.
+- **E-116, option A:**
+  - Add the topic words the splitter dropped to part 0's search, only when part 0 has no topic word of its own.
+  - Put it behind a config flag, and record it in decisions.md as an R2b exception.
+  - Tests first: #116's test becomes a required pass, and the R2b tests cover the no-topic and has-topic cases.
+  - Lead reviews.
+  - Azure rerun on search and pgvector; it passes only with no new wrong answers and no accuracy drop.
+  - Option B (the splitter prompt keeps the topic phrase) is logged as a follow-up for Rai.
+
+### 2026-11-26: Rob approvals
+**Source:** inbox note `coordinator-m6-eval-fix-plan.md` (merged by Scribe); recorded 2026-11-26 15:10 (-05:00).
+**By:** Rob McKenna (via Squad coordinator)
+- Merged #113 (842e4ae), #115 (4ae6891), #116 (17aabc0) after rebase + full mock suite green.
+- New §8 setting TOPIC_CARRY_PART0 approved, default true.
+- Squad allowed to update data/README.md:64 gate line (one-off); Tester's #113 nits fixed in a follow-up PR.
+
+### 2026-11-26: Rob decisions after Azure rerun 3
+**Source:** inbox note `coordinator-m6-eval-fix-plan.md` (merged by Scribe); recorded 2026-11-26 20:51 (-05:00).
+**By:** Rob McKenna (via Squad coordinator)
+- **Latency gate ACCEPTED as the M6 gate pass:** single-part PASS (search, close p95 1620 ms, max 3430, n=109; last-word p95 2442); multi-part PASS PROVISIONAL (close p95 3059, max 3207, n=27; last-word p95 3761). Fold multi-part samples from the next rerun into the count; clear PROVISIONAL at n>=30, flag if p95 > 3500 ms. Always report question-close and last-word.
+- **E-116 option 1:** keep TOPIC_CARRY_PART0 on. Retrieval fixes the parent/follow-up guard so it never swaps to a parent that entered the candidates only via the carry; normal guard behaviour unchanged. Tests first (SIM-A-19 part 0 -> FQ-019-P1 with carry on; keep E-116 test). Lead reviews; Tester grades a short Azure rerun on search + pgvector. Pass = 0 confident wrong, SIM-A-19 strict hit restored, no accuracy drop except demonstrated split variance (E-118/E-120/E-122 splits vs prior runs, none using the carry).
+- **Fallback (option 2):** if that can't pass and finish before the 05:05 UTC Postgres stop, set TOPIC_CARRY_PART0=false via Terraform (plan must show only that setting); E-116 abstains; option B follow-up.
+
+### 2026-11-26: Redeploy 9042d15 (LIVE_SPECULATIVE_PART0 off, TOPIC_CARRY_PART0 on) (Infra)
+**Source:** inbox note `infra-m6-redeploy-9042d15.md` (merged by Scribe); subscription and resource IDs shortened.
+- Approved by Rob McKenna. `az account show` = bcf6ee84-… (demo subscription). `git pull --ff-only` = already up to date; HEAD squad/m6-live @ 9042d15; app/, data/, requirements.txt clean.
+- Before changes: Postgres **Ready** (no start needed); App Service plan SKU **B1**.
+- State backed up to `infra/terraform.tfstate.pre-m6-9042d15.backup` (hash verified). `init`, `fmt -check` (clean), `validate` (valid).
+- `plan -out=m6-9042d15.tfplan`: **0 to add, 1 to change, 0 to destroy**. Only `azurerm_linux_web_app.main`, in place; JSON diff shows only `app_settings`: `LIVE_SPECULATIVE_PART0` "true" → "false", `+ TOPIC_CARRY_PART0 = "true"`. No SKU, TLS, content-filter, name or network changes. Saved plan applied; second plan: **No changes**.
+- `./scripts/package-app.sh` (Git Bash): **RuntimeSuccessful**, 1/1 instance; site Running.
+- Smoke test: browser-style GET `/` and `/healthz` → **302 to login.microsoftonline.com** (non-browser curl gets 401, normal Easy Auth behaviour).
+- App settings checked by name/value: `LIVE_SPECULATIVE_PART0=false`, `TOPIC_CARRY_PART0=true`, `PICK_REASONING_EFFORT=""`.
+- After deploy: Postgres Ready, plan SKU B1. `infra/m6-9042d15.tfplan` kept next to the other plan files for the human to tidy.
+- 2026-11-27 02:33 UTC, code-only redeploy of squad/m6-live @ 3586e07 (#120 guard fix), no Terraform, no app-setting changes: package-app.sh (Git Bash) **RuntimeSuccessful** 1/1; GET / and /healthz → 302 to Entra; LIVE_SPECULATIVE_PART0=false, TOPIC_CARRY_PART0=true, PICK_REASONING_EFFORT="" unchanged; Postgres Ready.
+
+### 2026-11-26: Redeploy 9b7ee5c (#111 early start, #112 speculative part-0) + chat quota check (Infra)
+**Source:** inbox note `infra-m6-redeploy.md` (merged by Scribe); subscription, object, app and tenant IDs shortened or removed.
+- Approved by Rob McKenna. `az account show` = bcf6ee84-…. On squad/m6-live @ 9b7ee5c, tree clean for app/, data/, requirements.txt.
+- `init`, `fmt -check` (clean), `validate` (valid). State backed up to `infra/terraform.tfstate.pre-m6-9b7ee5c.backup` (hash verified).
+- `plan -out=m6-9b7ee5c.tfplan`: **0 to add, 1 to change, 0 to destroy**. Only `azurerm_linux_web_app.main`; JSON diff shows only `app_settings`, adding only `LIVE_SPECULATIVE_PART0 = "true"` (67 unchanged, no changed values). Saved plan applied; second plan: **No changes**.
+- Azure: `LIVE_SPECULATIVE_PART0=true`, `PICK_REASONING_EFFORT` still empty, site Running.
+- `./scripts/package-app.sh` (Git Bash): **RuntimeSuccessful**, 1/1 instance. Kudu check: `output.tar.zst` in wwwroot contains `./app/retrieval/speculate.py` (so 9b7ee5c code is deployed). Browser-style GET `/` and `/healthz` return **302 to login.microsoftonline.com**.
+- Chat quota (read-only, no changes): the chat deployment is `gpt-5.6-luna` (2026-07-09), GlobalStandard, capacity 50, which gives **50 RPM / 50K TPM**. Embedding is `text-embedding-3-small`, GlobalStandard 50 (50 req/10 s, 50K TPM). The westus3 regional quota for GlobalStandard gpt-5.6-luna is 50 / 1000 used (embedding 50 / 2000).
+- Azure Monitor over the last 3 days for gpt-5.6-luna: 13,336 requests, of which **795 were 429** (~6%) and 3 were 408. The average is about 369 prompt + 60 generated ≈ 430 tokens/call, so **RPM (50) is the binding limit**, not TPM (50 RPM × 430 ≈ 21.5K TPM). The busiest hour averaged about 44 req/min.
+- Load estimate: chat calls per question are about 1 for single-part and up to 5 for a model split (split, 2 picks and up to 2 speculative picks; before #112 it was 3). With about 24% split questions, that averages about 2.0 calls/question, up from about 1.5 (+~30%). Embed and search have plenty of headroom.
+- Recommendation for the 7-run rerun: keep chat at or below **~40 RPM** (80% of 50), which is about 20 questions/min in total. Run the 7 runs **one after another with 1 worker**, and never run retrievers or runs in parallel (live replay is already serial). Two or more parallel workers will run into 429s again. No capacity change is needed for a serial rerun. If Rob wants parallel workers, raising gpt-5.6-luna capacity (e.g. 50 → 150; regional headroom 950) is a Terraform capacity change that needs Rob's approval. Not done.
+
+### 2026-11-26: PostgreSQL stopped by subscription governance; start + app restart (Infra)
+**Source:** inbox note `infra-m6-redeploy.md` (merged by Scribe); subscription, object, app and tenant IDs shortened or removed.
+- Approved by Rob McKenna. `az account show` = bcf6ee84-… (checked before each change).
+- The demo PostgreSQL server was **Stopped**. `az postgres flexible-server start` → **Ready**. No other config changes.
+- **What stops it:** the caller is a central **subscription-governance automation app** (an app token issued by another tenant, not ours, so `az ad sp/app/user show` on that object ID fails; lookup by app ID works). It acts through an **Azure Lighthouse** delegation (managed by another tenant, **Contributor** on the subscription). There is also a second governance delegation (Contributor). [Object, app and tenant IDs and the internal wiki link removed by Scribe.] Nothing in our subscription drives it: there are no AutoShutdown tags, Automation accounts or runbooks, Logic Apps, Start/Stop VMs v2 or matching policy assignments. This is central automation outside our control.
+- **Daily schedule (activity log, last 30 days, UTC):** ~01:15 raiPolicies write (fails); **~05:05–05:08 PostgreSQL `stop`** (seen 11-21, 22, 23, 26; on the other days the server was probably already stopped); ~05:37–05:52 App Service plan reset to B1 (+ site write); ~08:39 re-applies PG `require_secure_transport=on` / `ssl_min_protocol_version=TLSv1.2` (both are dynamic, so no restart). **Next likely stop: 2026-11-27 ~05:05 UTC.** Long Azure runs should start after ~06:00 UTC and finish before ~05:00 UTC the next day; otherwise re-start the server first.
+- **App impact:** at 05:07:55 the app's lazy pool was opening just as the server stopped. `psycopg_pool.ConnectionPool.wait()` closes the pool on timeout, but `Database._get_pool` keeps the closed pool, so every later call raised `PoolClosed` until a process restart (logs: PoolTimeout → PoolClosed at 05:08). Follow-up for Backend (not done): drop `self._pool` when `open()` fails so the app recovers by itself.
+- **App restart (approved):** `az webapp restart` at 06:02:40Z → site **Running**. Browser-style GET `/` → **302 to login.microsoftonline.com** (a non-browser client gets 401, as expected). Telemetry after the restart: `postgres.purge_before` (startup retention purge) **succeeded at 06:03:57Z** (1.9 s); no PoolClosed/PoolTimeout and no exceptions. The `az webapp exec` SELECT 1 check was not needed. No Terraform, code or config changes; nothing disabled or deleted.
+
+### 2026-11-26: E-116 diagnosis — pgvector part 0 misses FQ-003: the dropped topic preamble is never carried to part 0 (M6) (Retrieval)
+**Source:** inbox note `retrieval-m6-e116.md` (merged by Scribe); log path removed; the decision itself is the "E-116 — exception to #76 R2b" entry.
+**By:** Retrieval · **Requested by:** Rob · **Branch:** `squad/m6-live-e116-recall` (base `squad/m6-live`)
+
+**Finding (Azure, read-only, deployed 9b7ee5c, 2026-11-26 ~12:40 UTC).** Diagnostic scripts ran in the app container
+(`az webapp exec --mode execute`, results read over Kudu VFS): 1 split call, 8 embedding calls, read-only SQL. Only IDs,
+offsets and scores were printed.
+- The live splitter returns E-116 part 0 as the span 17–47 of the normalised question, `was the 88.9 in line with plan`.
+  It **drops `on medical cost, `**. Retrieving that span reproduces re-run 2's part-0 candidates exactly:
+  FQ-005-P2 0.929577, FQ-011 0.896289, FQ-001-P1 0.896104, FQ-016 0.882961, FQ-013 0.870547.
+- The pgvector retriever is not the cause:
+  - With the topic in the text (eval part `on medical cost, was the 88.9 in line with plan`), FQ-003 is first in
+    full text (ts_rank_cd 0.6), first by vector (distance 0.476), RRF 1.0, and candidate 1 of 5.
+  - For the bare span (measured on the near-identical `Was the 88.9 in line with plan?`), FQ-003 is full-text rank 4 (only `88.9` matches) and vector rank 76 of 287 (distance 0.719).
+    That gives RRF 0.477, doc rank 13 and about block rank 10, so it is outside k = 5.
+- Ruled out:
+  - **HNSW:** the `hnsw.ef_search` = 40 index scan returns the same order as an exact scan for every query tried.
+  - **k / FETCH_FACTOR (5 × 3):** not the cause.
+  - **Per-block aggregation:** not the cause.
+  - **Family margin (0.005):** not the cause. It is applied after the pick, and FQ-003 never reaches the candidates.
+  - **Embedding:** 1536 dims; all 287 docs (62 block, 225 variant) are embedded.
+- **Root cause:** `_with_topic_context` never rewrites the first part (#76 R2b, Lead decision 7135613205). The topic
+  carry was added for exactly this case, a preamble the splitter dropped. The splitter dropped "on medical cost", so
+  part 0 is retrieved with no topic word. The picker then sees five wrong-family candidates. Abstain is the usual
+  outcome (20/21 in re-run 2). In one case it picked FQ-005-P2 at 0.72, and the family gap of 0.033 is above the 0.005 margin.
+
+**Decision (Rob, option A, 2026-11-26) — implemented on #116.** `_with_topic_context` may now carry into the first
+part (part 0) behind a new flag, `TOPIC_CARRY_PART0` (proposed default `true`; **new §8 setting, pending Rob's approval**).
+- **Narrow:** only when part 0 names no collateral topic of its own and the text before it (`text[0:part0.start]`, the
+  dropped preamble) names a non-generic one. Only the SEARCH query changes (`medical: was the 88.9 in line with plan`).
+  `part.text`, the published text, the picker question (with **no** carried context for part 0), guards and IR rules are unchanged.
+  Single-part questions are still never carried. `false` = R2b exactly.
+- **Recorded result:** candidates FQ-003 0.984127, FQ-003-P2 0.940465, FQ-006 0.939351, FQ-005-P2 0.896104,
+  FQ-005 0.877878. The FQ-003 family leads by 0.044, above the 0.005 margin.
+- **Exception to R2b (#76):** recorded in `.squad/decisions.md` ("E-116 — exception to #76 R2b ...").
+- **Wiring:** `app/config.py` (`topic_carry_part0`), `.env.example`, `infra/app.tf` (`TOPIC_CARRY_PART0 = "true"`),
+  SQUAD_BOOTSTRAP §8 row and §3.4 bullet, HANDS_ON_LAB Ask section. No threshold, margin or k change.
+- **Option D:** off by default (#114). If turned on, it discards its guess whenever part 0 is carried
+  (`_use_speculative` requires an uncarried query).
+- **Prior Azure evidence (R2, #76 issuecomment-7135344220, C3), carry into the first part ON (picker saw the carried text then):**
+  E-116 p1 abstain → FQ-003 on pgvector; SIM-A-19 p1 FQ-019-P1 → FQ-019 (acceptable, strict miss); P6/P12 carried
+  with no wrong answer attributed. This fix is narrower: search only, no picker context.
+- **Gate after merge:** Azure eval re-run (search and pgvector), no new wrong answers and no accuracy drop; report SIM-A-19 p1 strict.
+
+**Tests (tests first).**
+- `test_e116_part0_pgvector_candidates_include_fq003_when_the_splitter_drops_the_topic`: was strict-xfail, now a
+  **required pass**. Replays the recorded split and pgvector candidates; FQ-003 is in part 0's candidates and is
+  answered; the picker sees the bare part with no context; the published text is unchanged.
+- `test_e116_flag_off_part0_is_searched_bare_as_before`: flag off → the recorded bare candidates (old behaviour).
+- R2b tests: `test_t1_part_1_without_a_topic_word_is_searched_with_the_dropped_preamble_topic` (search, pgvector),
+  `test_t1_part_1_with_its_own_topic_word_is_never_carried` (search, pgvector),
+  `test_t1_flag_off_part_1_is_never_carried_even_when_the_splitter_dropped_its_preamble` (search, pgvector); t2 unchanged.
+- `test_topic_carry_part0_is_on_across_defaults_section_8_terraform_and_env_example`.
+- `test_e116_candidate_selection_keeps_fq003_once_retrieval_sees_the_topic` (unchanged): k, aggregation and the
+  family margin keep FQ-003 once retrieval sees the topic.
+- **Limit:** a deterministic mock cannot reproduce the live splitter's span choice; the tests use recorded split
+  offsets and recorded Azure scores as fixtures.
+
+**Follow-up for Rai (not part of this fix): Option B.** A splitter prompt rule that keeps a lead-in topic phrase
+("On X, …") with the part it introduces. That would fix the cause upstream (the shown part would read "on medical
+cost, was the 88.9 in line with plan"), but it is a prompt change on model output, so it needs Rai's review and its own
+Azure eval. Option C (raise `CANDIDATE_TOP_K` to ~10) stays rejected: FQ-003 would enter at 0.48 against 0.93.
+
+**Housekeeping:** the diagnostic scripts on the app's log share were deleted (2026-11-26).
+
+### 2026-11-26: M6 live latency, pipeline-only (PR D) (Retrieval)
+**Source:** inbox note `retrieval-m6-latency.md` (merged by Scribe).
+- **Date:** 2026-11-26
+- **Owner:** Retrieval
+- **Context:** M6 Azure eval D2 gate failed (search p95 6941 ms vs ≤ 2500 ms). Rob approved the pipeline-only
+  options (m6-eval-diagnosis §1.3 options 2, 3, 5) with no §7/§8 change. reasoning_effort A/B (option 4) is
+  separate and not started.
+
+#### Decisions
+1. **Heuristic split first; model splitter only when ambiguous** (§3.4 as written: "heuristics; chat model
+   JSON splitter when ambiguous"). `app/retrieval/split_rules.single_question` takes the plainly-one-question
+   case: exactly one "?", it ends the utterance, one interrogative at most, no clause-joining conjunction
+   (", and", "and is", "or does", "and any", ...), no ";" and no multi-question cue ("two", "first,",
+   "separately", "also", ...). Everything else still goes to the model (and falls back to the whole question
+   as before).
+   - **Never drops content (#106 review B1 / Security N1–N2, Backend fix):** a sentence before the question is
+     dropped only when it is a content-free acknowledgement on the explicit allowlist
+     `split_rules.ACKNOWLEDGEMENTS` ("Thanks.", "Okay.", "Fair enough.", "That's helpful.", "Understood.", ...).
+     Any other earlier sentence (a topic or imperative lead-in such as "Talk about Medicaid." or "On Europe.", or
+     a question that speech-to-text ended with ".", e.g. "What is the MBR. How is trend?") sends the utterance
+     to the model. So do comma-joined questions that start with an auxiliary ("Is MBR improving, is utilization
+     slowing?"); vocatives ("Morgan, could you…") still take the heuristic.
+   - The part is the question sentence without those acknowledgements and without a leading "And",
+     i.e. exactly `MockSplitter`'s part, so **mock results do not move** (test over every labelled question).
+   - No labelled multi-part question in `data/` takes the heuristic path (test). Live script: 13 of 17
+     questions skip the model call (S-11, S-16, S-19, S-22 still use it). eval_set: 107 of 123. Measured
+          after the B1 fix both on `normalise()`d text (the `RetrievalCore.ask` path) and on raw text. The B1 fix
+          alone dropped raw-text live to 12 of 17: S-01's opener "Thanks for taking my question." was not on the
+          allowlist (on the `ask` path `normalise()` already strips it, so that path stayed 13 of 17). "thanks for
+          taking my question" / "thanks for taking the question" are now on the allowlist, so both measure
+          107/123 and 13/17.
+   - IR rules still also run on the full question afterwards (`_rule_on_full_question`), unchanged.
+   - Span flag `podium.split_heuristic` (no text).
+2. **One shared OpenAI client per endpoint** for embed, split, pick (and grade/coach/key points), with
+   `keepalive_expiry` 60 s instead of httpx's 5 s, so live calls reuse a warm TLS connection. Transcription
+   keeps its own deployment-route client. No warm-up ping at session start (optional in the brief; the pool
+   stays warm between questions, and a ping would add a model call per session) — revisit if the Azure re-run
+   shows a cold first question.
+3. **Live call budget** (`app.resilience.LIVE_BUDGET`, set by `RetrievalCore.ask(mode="live")` via a
+   contextvar; other modes unchanged): per-attempt timeout embed 2.5 s, search 2.5 s, chat 6 s; **1 retry**
+   (within guardrail 19's max 2) with jitter; Retry-After capped at 1 s. Each limit is ≥ 2.5× the stage's
+   measured p95. Worst case per call ≈ 2 × limit + backoff instead of ≈ 3 × 30 s + 2 × 10 s. A call that
+   runs out raises; the live session abstains that part and the rest (Rob: search failure mid-call = abstain
+   only, #104 behaviour); a picker failure abstains; a splitter failure keeps the whole question.
+   These are code constants like `CALL_TIMEOUT_S`, not §8 settings: tunable only by a code change, and picked
+   from one Azure run. If the re-run shows abstains from budget timeouts, propose a §8 setting then (Rob).
+   - **Search bounds the read (#106 B2, Backend fix):** `client.search(timeout=t)` alone is azure-core's
+     RetryPolicy absolute timeout, which only lowers `connection_timeout`; the transport kept the 30 s
+     `read_timeout`. The search op now also passes `read_timeout=t` and `connection_timeout=min(10, t)`
+     per request (azure-search-documents 12.1.0 forwards call kwargs to `_search_post` → pipeline →
+     `RequestsTransport.send`, azure-core 1.41.0 `_requests_basic.py`). Test: a 45 s response through the
+     real SDK pipeline is cut at 2 × 2.5 s and the live part abstains.
+   - **Retry-After in live (Security N3):** capped at 1 s, so the one retry may reach a throttled (429)
+     endpoint before the server asked. Accepted: bounded at 2 requests per call; honouring a longer
+     Retry-After would break the live budget and abstain anyway.
+
+#### Expected effect (estimate from the §1.3 model, not measured)
+Modelled gate p95 ≈ 3.8 s with #104 (part publishing) plus this PR (the model underestimated the measured p95 by
+~1.2 s, so realistically ≈ 4–4.5 s); max ≈ 22 s → ≈ 6–8 s. **D2 (2.5 s)
+still needs option 4** (reasoning_effort A/B, approved, not started) per §1.4. Azure re-run needed to measure.
+
+#### Not done / revisit
+- **IR-rule pre-check before the split** (diagnosis plan) was deliberately not done: all four SIM-B redirects
+  now take the heuristic path, so it would save no model call on the script. IR rules still run per part and on
+  the full question.
+- **Managed-identity token fetch is not bounded by the live budget** (Lead N2): the first call of a process
+  fetches a token in `BearerTokenCredentialPolicy` / `get_bearer_token_provider` before the transport, so
+  neither per-attempt limit covers it. If the Azure re-run still shows a slow first question, prefetch a token
+  at session start (no model call) rather than a warm-up ping.
+
+#### Not changed
+§7 events/order, §8 settings, thresholds, models, SKUs, data/.
+
+### 2026-11-26: LIVE_SPECULATIVE_PART0 off by default (M6, D off) (Retrieval)
+**Source:** inbox note `retrieval-m6-spec-off.md` (merged by Scribe); implements "Option D off" (decided by Rob McKenna).
+- **Decision (Rob):** `LIVE_SPECULATIVE_PART0` defaults to `false` in `app/config.py`, `.env.example`,
+  `infra/app.tf` (the app setting stays, now `"false"`) and the §8 row; §3.4 says it is off by default. The
+  option D code path (`app.retrieval.speculate`, `RetrievalCore._speculate` / `_use_speculative`) and its tests
+  stay, so `true` turns it back on. Early start (J) is unchanged.
+- **Why (M6 Azure re-run 2, Tester, 2026-11-26, squad/m6-live 9b7ee5c, live suite 7 runs, n = 119 each):**
+
+  | | search p50 | search **p95** | search max | over 2500 ms | pgvector p95 |
+  |---|---|---|---|---|---|
+  | Previous re-run (7f6189c) | 2360 | **3963** | 5339 | – | 3925 |
+  | A: J + D | 1594 | **3054** | 3880 | 11/119 | 2939 |
+  | B: J only (D off) | 1638 | **3457** | 5741 | 25/119 | 3406 |
+  | Gate | | **≤ 2500** | | | |
+
+  - J + D misses the gate by about 550 ms (J alone by about 960 ms). Every sample at or above A's p95 is a
+    model-split question whose guess was discarded (S-19 ×5, S-16 ×1).
+  - D on added **one confident wrong answer**: E-116, pgvector, run 7, part 0 → FQ-005-P2 at 0.72 (above the
+    0.70 threshold). It came from the normal pick after the guess was discarded, but it appeared only with D on
+    (0/7 with D off). Read conservatively, Rai's "0 confident wrong" rule flips D to false.
+  - D also caused A's only behaviour miss (S-19 part 0 → FQ-019, acceptable but a strict miss, in the one run
+    where the guess was used) and costs about +25% chat calls (+80 pick and +80 embed per 7-run live suite).
+  - Single-part questions already pass on J alone: search p95 2045 ms (A) / 2243 ms (B), n = 91.
+- **Not in this change:** E-116 investigation (separate task), the gate, §3.7 and §7 (Lead is editing those).
+- **Infra:** plan/apply at the next redeploy (Infra), with the usual plan summary first; expected one in-place
+  app-setting update (`"true"` → `"false"`). No Azure calls were made for this PR.
+
+### 2026-11-26: M6 Azure re-run (7f6189c, #103–#108) by Tester
+**Source:** inbox note `tester-m6-azure-rerun.md` (merged by Scribe).
+**By:** Tester (requested by Rob McKenna)
+**What:**
+- Live latency gate (search, scripted, real clock, ×1): n=119, p50 2360, p95 **3963**, max 5339 ms → **FAIL** vs p95 ≤ 2500 (baseline 3512 / 6941 / 22487). pgvector (info) 2193 / 3925 / 4516. Remainder at p95 = 703 ms end-of-question wait + model split (~1.4 s, multi-part) + pick (~1.7 s): needs Rob's §7/§8 call on the timer start / streaming candidates before pick, not more tuning.
+- Live correctness: search strict 132/140, lenient 139 (was 123/137); pgvector 108/130 (was 94/122). SIM-A and SIM-B PASS on search; pgvector only noise_still_matched 6/7 (acceptable ID). S-6, S-11, S-19 part 2 fixed on both retrievers. Live confident wrong: 0.
+- Static (7 runs): search ask mean strict 139.4/143, pgvector 133.7/143, A/B method 118.6/120 (unset baseline 118).
+- Confident wrong: **E-101 → FQ-012 on search ask, runs 3 and 6 (0.93, 0.96)**; the picker chose a lower-scoring family and `family_margin_search=0.0` didn't catch it. A/B method only: E-114 → FQ-013, runs 1 and 4 (0.86, 0.93); the production ask path abstains on E-114 14/14. pgvector: 0.
+- #107 margin 0.005: E-095 right 7/7 (gap 0.314). E-116 part 0 abstained 7/7 (FQ-003 not among the candidates); part 1 answered FQ-003 (acceptable ID) 6/7, gap 0.074. **No revert to 0.02.**
+- Rai's #108 conditions: (a) **FAIL** (E-101 and E-114 above); (b) PASS (118.6 ≥ 117); (c) PASS (stable outcomes, no flips to wrong); (d) PASS (follow-up abstains: static search 0/196 and pgvector 1/196; live search 0/49 and pgvector 10/49 vs a baseline of 11/49).
+- Errors: 0 OpenAI errors or 429s; 2 transient Azure AI Search empty-body errors, recovered on retry; no live time-limit abstains.
+
+**Why:** Gate still FAIL; condition (a) FAIL means `PICK_REASONING_EFFORT=low` should not be signed off as-is. Rob and Rai to decide. Suggest a 7-run A/B on E-101 and E-114 with the effort unset, to show whether `low` causes these or it's picker noise, plus a search-units family guard. Nothing changed or reverted by Tester. Full report: session file `m6-azure-rerun.md` (not committed).
+
+### 2026-11-26: M6 Azure re-run 2 (J + D, 9b7ee5c): gate FAIL; set LIVE_SPECULATIVE_PART0=false; fallback supported
+**Source:** inbox note `tester-m6-azure-rerun2.md` (merged by Scribe).
+**By:** Tester (requested by Rob McKenna)
+**What:** On Azure (06:10–10:24 UTC, after Postgres was restarted), I ran the live suite 7× with D on (A) and 7× with
+D off (B; process env only), then the static set 7× plus Rai's items in live mode with D on and off (C). Serial,
+at most 40 chat calls/min, **0 429s, 0 PICK_CALL_FAILED**.
+
+**Gate (search, question end + part-0 emit, target p95 ≤ 2500 ms):**
+- A (J + D): p95 **3054** ms.
+- B (J only): p95 **3457** ms.
+- Last re-run: 3963 ms. Both arms FAIL.
+- Every sample at or above A's p95 is a model-split question with a discarded guess (S-19, S-16). D's guess
+  matched the split 28/56 times.
+- Single-part questions pass on J alone: p95 2045 (A) / 2243 (B), n=91.
+
+**Correctness:**
+- 0 confident wrong answers in A, B and static C.
+- **1 confident wrong in C's live-mode arm with D on:** E-116, pgvector, run 7, part 0 → FQ-005-P2 at 0.72. The
+  guess was discarded, so the answer came from the main pick, but it appeared only with D on.
+- D also caused the one behaviour failure (S-19 p0 FQ-019 when the guess was used; acceptable, but a strict miss).
+- Static strict: search 141.3, pgvector 133.7 (last 139.4 / 133.7). Live strict: search 129/128, pgvector 112/112
+  (last 132 / 108).
+- Follow-up abstains: static 0/196.
+- Rai's items: E-122 part 0 RULE-01 with 0 guesses 14/14. E-118/E-120 collapses abstain or answer an expected
+  part. S-22 extra part is FQ-004 only.
+
+**question.detected delay** from the last final: p95 1728 / 1544 ms. It waits for the split on multi-part
+questions. That is above 500 ms, so add `question.closed`.
+
+**Why:** Per Rai's rule, read conservatively, D goes false. D doesn't reach the gate, and it adds 25% chat calls.
+The data supports the fallback: J + whole-question pick + single-part gate. Whole-question pick is estimated at
+about 2009–2243 ms p95. That correctness is not measured yet, and the single-part gate needs n ≥ 100 (8 runs).
+Retrieval should also look at the pgvector E-116 → FQ-005-P2 risk.
+
+**Report:** Tester's local session report (not committed). No app-setting, Terraform, capacity or code changes.
+
+_Sanitized copy committed for PR #125 review (Lead item 6): resource names and local paths removed; figures unchanged._
+
+### 2026-11-26: M6 Azure re-run 3 (squad/m6-live 9042d15; D off, TOPIC_CARRY_PART0=true) (Tester)
+**Source:** inbox note `tester-m6-azure-rerun3.md` (merged by Scribe).
+2026-11-26 20:27–23:30 UTC on the demo app, approved by Rob. The full write-up is Tester's local session report (not committed).
+
+**§3.7 split gate (search, 8 live runs, timed from the question close):**
+
+| Bucket | n | p95 | max | Last-word p95 / max | Result |
+|---|---|---|---|---|---|
+| Single-part | 109 | 1620 | 3430 | 2442 / 4135 | PASS |
+| Multi-part | 27 | 3059 | 3207 | 3761 / 3910 | PASS, PROVISIONAL (n < 30) |
+
+- Close → `question.detected` p95: 716 ms overall (single 124, multi 1332).
+- Labelled part count ≠ published: S-22 (1 → 2) in 4/8 runs, S-19 (2 → 1) in 1/8 runs.
+
+**E-116 eval (static, 7 runs; strict mean vs re-run 2):**
+- search 139.00 vs 141.29 (−2.29): **FAIL**.
+- pgvector 134.29 vs 133.71 (+0.58): PASS.
+- Confident wrong: 0 everywhere (static, elive, and live on both retrievers).
+
+**Watch list:**
+- E-116: partial. pgvector 0/7 → 4–5/7; search −1 per 7.
+- E-119: unchanged. E-122: RULE-01 on part 0 in 28/28.
+- E-115, E-117, E-121, E-123: unchanged.
+- E-118 and E-120: moved by splitter variance only (not carried; they moved the other way in elive).
+- No single-part question got a part-0 carry.
+
+**New regression for Retrieval / Lead:** SIM-A S-19 part 0 is now FQ-019 (acceptable parent) instead of
+FQ-019-P1, in 16/16 live runs on both retrievers. The picker still picks FQ-019-P1, but guard 1 (child over
+parent margin) swaps it to the parent. The carry puts "Medicaid" into part 0's query, which brings FQ-019 into
+the candidates. The same swap happens when the splitter keeps the preamble.
+- The app's `noise_still_matched` check fails 0/8.
+- S-19 part-1 strict is unchanged (search 2/7, pgvector 7/8).
+
+Suggestion: run guard 1 on the part's uncarried scores, or treat carried words like a context block. Then retest
+S-19 and E-116 together.
+
+Postgres and the DB pool stayed up, so the #115 rebuild wasn't exercised. Raw results stayed on the demo app's log share (not committed); my scripts there are deleted. No commits.
+
+_Sanitized copy committed for PR #125 review (Lead item 6): resource names and local paths removed; figures unchanged._
+
 ### 2026-11-26: M6 latency gate split — a DELIBERATE GATE CHANGE, not a pass (decided by Rob McKenna)
 **By:** Rob McKenna (recorded by Lead; revised by Retrieval after Tester's review) · **Status:** accepted by Rob, including the from-close gate definition (explicit OK, 2026-11-26); wording approved with #113; **passed on Azure 2026-11-27** (reruns 3 + 4; see the 2026-11-27 entry below) · **Refs:** #62, #7 (D2), #117,
-Tester `.squad/decisions/inbox/tester-m6-azure-rerun2.md`, Lead `m6-latency-gate-options.md` (options A + E) · **PR:** #113 (contract PR into
+Tester `tester-m6-azure-rerun2.md`, Lead `m6-latency-gate-options.md` (options A + E) · **PR:** #113 (contract PR into
 `squad/m6-live`)
 **Supersedes:** the single D2 gate "p95 question-end → first candidate ≤ 2.5 s, ≥ 100 samples" (SQUAD_BOOTSTRAP
 §3.7, the lab's Module 7/8 rows, #62) and the S6 #2 formula `question_end_ms` + `candidates_emit_ms`.
@@ -1409,7 +2230,7 @@ gate entry above.
 
 ### 2026-11-26: `question.closed` live event (IR only, timing only) — §7 contract change (decided by Rob McKenna)
 **By:** Rob McKenna (contract by Lead) · **Status:** accepted by Rob; contract wording approved with #113 (implemented in #119) · **Refs:** Frontend
-`frontend-m6-searching.md` "Gap", Tester re-run 2 §6 (`.squad/decisions/inbox/tester-m6-azure-rerun2.md`)
+`frontend-m6-searching.md` "Gap", Tester re-run 2 §6 (`tester-m6-azure-rerun2.md`)
 **What:**
 - New `ir` stream event `question.closed`, sent at the question close, after the question check and the
   `question_id` reservation and before the split. `data` = `{question_id}` only; the session ID and timestamp
@@ -1454,8 +2275,74 @@ split gate, J alone is the configuration under test.
 - **Azure AI Search stays the demo default retriever** (tie on wrong answers, higher accuracy).
 - **Follow-ups:** SIM-B S-10 `pgvector` abstain regression (Retrieval to investigate); SIM-A S-11 part 1 `search`
   abstain 1/7 (monitor); #120 test for a failed bare search (Lead's nit).
-- Evidence: Tester reruns 3 and 4 (`.squad/decisions/inbox/tester-m6-azure-rerun3.md`,
-  `.squad/decisions/inbox/tester-m6-azure-rerun4.md`); `python -m app.eval --suite live` computes the same split gate.
+- Evidence: Tester reruns 3 and 4 (`tester-m6-azure-rerun3.md`,
+  `tester-m6-azure-rerun4.md`); `python -m app.eval --suite live` computes the same split gate.
+
+### 2026-11-27: Planned transcription session renewal (#79, M6) (Backend)
+**Source:** inbox note `backend-m6-renewal.md` (merged by Scribe).
+- **Date:** 2026-11-27 · **By:** Backend · **Requested by:** Rob McKenna
+- **What:** `RealtimeTranscriber` opens a new realtime transcription session `RENEW_MARGIN_S` (300 s) before the
+  service's 60-minute limit (or the `session.created`/`session.updated` `expires_at`, whichever is earlier).
+  Make before break: audio keeps flowing to the old session, moves to the new one at the start of the next
+  commit window, and the old one closes once its outstanding results arrive (at most `DRAIN_TIMEOUT_S`). The
+  new session's finals are held until then, so finals stay in commit order. Input stays `ok`.
+- **Failure:** each attempt uses `aretry_call` (timeout, 2 jittered retries, span `voice.live-transcribe.renew`).
+  It is retried every `RENEW_RETRY_S` up to `RENEW_ATTEMPTS`, then the transcriber is `degraded` (warning log,
+  exception type only). The expiry takes the existing S4-5 reconnect (`reconnecting` → `ok`).
+- **No §8 setting, no §7 change:** the timings are module constants in `app/live/mic.py`. A user-visible
+  degraded input state would need a §7 `session.state.input` value; not added (Rob to decide).
+- **Source:** https://learn.microsoft.com/azure/foundry/openai/how-to/realtime-audio#session-timeout
+- **Follow-up:** the 75-minute Azure soak from #79 needs the demo subscription.
+
+### 2026-11-27: M6 PR #125 merge-readiness (Infra)
+**Source:** inbox note `infra-m6-merge-readiness.md` (merged by Scribe); resource name removed.
+- Head `3cd6648`. Preflight: 0 failures (no storage, hubs or relay). init/fmt/validate/tflint ok; checkov not installed.
+- `plan -out m6-main-3cd6648.tfplan`: **No changes**, no drift. Plan B1; LIVE_SPECULATIVE_PART0=false, TOPIC_CARRY_PART0=true, PICK_REASONING_EFFORT="".
+- The demo PostgreSQL server was Stopped by governance, so I started it so the refresh could run (same as earlier runs). No config change.
+- Diff hygiene clean: only `.env.example` and `infra/terraform.tfvars.example`.
+- PR comment: https://github.com/rob-mckenna/podium-earnings-qa/pull/125#issuecomment-7224577371
+
+### 2026-11-27: M6 Azure re-run 4 (E-116 option 1, #120 @ 3586e07) (Tester)
+**Source:** inbox note `tester-m6-azure-rerun4.md` (merged by Scribe).
+**Date:** 2026-11-27 (02:33–04:30 UTC) · **By:** Tester · **Requested by:** Rob McKenna
+**Report:** Tester's local session report, harness and raw results (not committed).
+
+#### Results against Rob's criteria
+
+- **(a) 0 confident wrong: PASS.** Static covered both retrievers with 7 repeats each. Live covered search
+  (7 runs) and pgvector (2 runs).
+- **(b) SIM-A-19: PASS.**
+  - Part 0 is FQ-019-P1 in 7/7 search runs and 2/2 pgvector runs, with 0 guard swaps (re-run 3: FQ-019 8/8).
+  - Part 1 is FQ-019 in 5/7 search runs (r3 2/8, r2 2/7) and 2/2 pgvector runs.
+- **(c) No accuracy drop vs re-run 2:**
+  - **pgvector: PASS**, 136.71 vs 133.71 (+3.00).
+  - **search: FAIL (marginal)**, 140.86 vs 141.29 (−0.43). This is not split variance:
+    - E-118, E-120 and E-122 net 0 vs re-run 2, and none were carried.
+    - The residual is 3 parts over 7 runs: E-116 part-0 no-pick 2/7 vs 1/7 (carry, same as re-run 3) and one
+      E-046 picker abstain.
+    - Neither is on #120's code path.
+
+#### Overall verdict
+
+**FAIL on the letter of (c), search.** (a) and (b) pass, and #120 works as intended. **Rob to decide whether to
+waive the −0.43 as picker noise.** It is inside re-run 2's own run-to-run range (139–143).
+
+#### Split gate
+
+- **The multi-part PROVISIONAL label clears.** Search multi-part combined with re-run 3: n 51, p95 3059 ms,
+  max 3207, last-word p95 3761 / max 3910.
+- Single-part combined: n 204, p95 1634.
+
+#### New watch items
+
+- SIM-B S-10 abstains 2/2 on pgvector (FQ-009-P1 15/15 before).
+- SIM-A S-11 part 1 abstains 1/7 on search.
+
+Both are abstains, not wrong answers, and neither is on the carry path.
+
+No repo commits. My scripts on the app were deleted.
+
+_Sanitized copy committed for PR #125 review (Lead item 6): resource names and local paths removed; figures unchanged._
 
 ## Open Questions
 
