@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "envelope.json",
+  "title": "Live event envelope (server → browser)",
+  "type": "object",
+  "required": [
+    "type",
+    "session_id",
+    "seq",
+    "ts",
+    "data"
+  ],
+  "properties": {
+    "type": {
+      "type": "string",
+      "pattern": "^[a-z]+(\\.[a-z_]+)*$"
+    },
+    "session_id": {
+      "$ref": "common.json#/$defs/session_id"
+    },
+    "seq": {
+      "description": "Per session per stream (ir|exec): +1 per broadcast event, no gaps; a connect snapshot repeats the current value (0 before any event).",
+      "type": "integer",
+      "minimum": 0
+    },
+    "ts": {
+      "$ref": "common.json#/$defs/ts"
+    },
+    "data": {
+      "type": "object"
+    }
+  },
+  "additionalProperties": false
+}

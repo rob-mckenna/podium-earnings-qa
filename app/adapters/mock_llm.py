@@ -7,25 +7,21 @@ Deterministic and offline. The mock grader uses keyword overlap only; the determ
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Sequence
 from pathlib import Path
 
 from app.models import Candidate, CoachTip, KeyPoint, PickResult, PointVerdict, SubQuestion
-
-_SENTENCE = re.compile(r".+?(?:[.?!]+(?=\s|$)|$)", re.DOTALL)
-_QUESTION_JOIN = re.compile(
-    r"\s*[,;]?\s*\b(?:and\s+(?:also|then|separately|second(?:ly)?|finally)|and|also"
-    r"|then|separately|second(?:ly)?|finally)\b,?\s+"
-    r"(?=(?:what(?:'s)?|how|can|could|will|do|does|are|is|why|when|where|talk|comment)\b)",
-    re.IGNORECASE,
-)
+from app.retrieval.split_rules import QUESTION_JOIN as _QUESTION_JOIN
+from app.retrieval.split_rules import SENTENCE as _SENTENCE
 
 
 class MockPicker:
-    """Top candidate; confidence is its retrieval score, lifted when it clearly beats the runner-up."""
+    """Top candidate; confidence is its retrieval score, lifted when it clearly beats the runner-up.
+    `context` is accepted and ignored, so mock results do not depend on it."""
 
-    def pick(self, question: str, candidates: Sequence[Candidate]) -> PickResult:
+    def pick(
+        self, question: str, candidates: Sequence[Candidate], *, context: str | None = None
+    ) -> PickResult:
         if not candidates:
             return PickResult(None, 0.0, "no candidates")
         ranked = sorted(candidates, key=lambda c: (-c.score, c.block_id))

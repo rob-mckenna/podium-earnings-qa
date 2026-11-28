@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "event.turn.updated.json",
+  "title": "Speaker/turn state change (operator cue, script role, IR speaker or follow-up button, diarization); IR/Admin only",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "turn.updated"
+    },
+    "data": {
+      "$ref": "#/$defs/data"
+    }
+  },
+  "$defs": {
+    "data": {
+      "type": "object",
+      "required": [
+        "follow_up",
+        "source",
+        "speaker_id",
+        "speaker_role"
+      ],
+      "properties": {
+        "speaker_role": {
+          "$ref": "common.json#/$defs/speaker_role"
+        },
+        "speaker_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "enum": [
+            "script",
+            "operator_cue",
+            "ir_button",
+            "diarization"
+          ]
+        },
+        "follow_up": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

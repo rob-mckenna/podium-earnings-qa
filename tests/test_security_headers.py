@@ -66,6 +66,8 @@ def _directives(csp: str) -> dict[str, str]:
     [
         "/",
         "/static/ask.html",
+        "/static/live-ir.html",
+        "/static/live-exec.html",
         "/static/js/main.js",
         "/static/css/app.css",
         "/static/favicon.svg",

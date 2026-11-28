@@ -1,0 +1,15 @@
+/* #71 tap-to-show labels (js/ui.js `disclosure`): the explanation opens on tap, click, Enter or Space. */
+.disclosure { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 8px 8px 0; vertical-align: middle; }
+button.disclosure-toggle {
+  min-height: 44px; padding: 0 14px; font: inherit; font-size: 0.8em; color: inherit; cursor: pointer;
+  border: 1px dashed currentColor; border-radius: 22px; background: transparent;
+}
+button.disclosure-toggle .disclosure-glyph::after { content: " \25B8"; }
+button.disclosure-toggle[aria-expanded="true"] .disclosure-glyph::after { content: " \25BE"; }
+button.disclosure-toggle:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.disclosure-text {
+  display: block; flex-basis: 100%; max-width: 60ch; padding: 8px 12px; font-size: 0.8em;
+  border-left: 3px solid var(--accent); background: rgba(80, 230, 255, 0.08);
+}
+/* Advisory only (Rai, #76 F3): never shown as an error colour. */
+.disclosure.low-support button.disclosure-toggle { border-style: dotted; }

@@ -8,6 +8,7 @@ only and is returned solely by `list_internal_spans` / `get_block(include_intern
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import re
@@ -17,17 +18,26 @@ from datetime import datetime
 from typing import Any
 
 from app.adapters.azure_common import CALL_TIMEOUT_S, SCOPE_POSTGRES, call, credential
-from app.adapters.pg_schema import REFERENCE_TABLES, REHEARSAL_DDL, ddl_statements
+from app.adapters.pg_schema import (
+    LIVE_DDL,
+    MATCH_LOG_EVAL_MODE,
+    REFERENCE_TABLES,
+    REHEARSAL_DDL,
+    ddl_statements,
+)
 from app.config import Settings
 from app.models import Candidate, KeyPoint, SearchContext
 
 RRF_K = 60
 CONTEXT_BOOST = 0.15
 POOL_MAX = 5
+POOL_OPEN_TIMEOUT_S = 30.0
 STATEMENT_TIMEOUT_MS = 30_000
 SAVE_DOCUMENT_TIMEOUT_S = 120.0
 PURGE_TIMEOUT_S = 60.0
 REHEARSAL_LOCK_KEY = 5_150_001  # arbitrary application-wide advisory lock id for the rehearsal DDL
+LIVE_LOCK_KEY = 5_150_002  # the same for the live tables
+LIVE_SESSION_UPDATABLE = ("status", "started_at", "ended_at", "ended_reason")
 _BLOCK_COLUMNS = (
     "id",
     "parent_id",
@@ -101,39 +111,86 @@ def rrf_scores(*rankings: Sequence[str]) -> dict[str, float]:
 
 
 class Database:
-    """Lazy connection pool whose every new connection authenticates with a fresh Entra access token."""
+    """Lazy connection pool whose every new connection authenticates with a fresh Entra access token.
+
+    psycopg_pool cannot re-open a closed pool: `open(wait=True)` closes the pool when it times out, and a
+    closed pool raises `PoolClosed` forever. So a pool that failed to open, is closed, raised `PoolClosed` or
+    gave up reconnecting (`reconnect_failed`) is discarded, and the next call builds a new one under a lock,
+    so the app recovers once PostgreSQL is back (e.g. after the nightly stop) without a restart.
+    """
 
     def __init__(self, settings: Settings, pool: Any | None = None) -> None:
         self._settings = settings
         self._pool = pool
+        self._pool_lock = threading.Lock()
+        self._stale_pool: Any | None = None
+
+    def _mark_stale(self, pool: Any) -> None:
+        # reconnect_failed runs on a pool worker thread; closing the pool there would wait on that thread,
+        # so only flag it and let the next caller replace it.
+        self._stale_pool = pool
+
+    def _usable(self, pool: Any | None) -> bool:
+        return pool is not None and not getattr(pool, "closed", False) and pool is not self._stale_pool
+
+    @staticmethod
+    def _close_quietly(pool: Any) -> None:
+        with contextlib.suppress(Exception):  # a broken pool is being thrown away anyway
+            pool.close()
+
+    def _discard(self, pool: Any) -> None:
+        with self._pool_lock:
+            if self._pool is pool:
+                self._pool = None
+        self._close_quietly(pool)
+
+    def _new_pool(self) -> Any:
+        import psycopg
+        from psycopg_pool import ConnectionPool
+
+        s = self._settings
+        if not s.pghost:
+            raise RuntimeError("PGHOST is not set")
+
+        class EntraConnection(psycopg.Connection):
+            @classmethod
+            def connect(cls, conninfo: str = "", **kwargs: Any) -> Any:
+                kwargs["password"] = credential().get_token(SCOPE_POSTGRES).token
+                return super().connect(conninfo, **kwargs)
+
+        return ConnectionPool(
+            conninfo=f"host={s.pghost} port={s.pgport} dbname={s.pgdatabase} user={s.pguser} "
+            f"sslmode={s.pgsslmode} connect_timeout=10",
+            connection_class=EntraConnection,
+            kwargs={"options": f"-c statement_timeout={STATEMENT_TIMEOUT_MS}"},
+            min_size=1,
+            max_size=POOL_MAX,
+            max_lifetime=2700,
+            reconnect_failed=self._mark_stale,
+            open=False,
+        )
 
     def _get_pool(self) -> Any:
-        if self._pool is None:
-            import psycopg
-            from psycopg_pool import ConnectionPool
-
-            s = self._settings
-            if not s.pghost:
-                raise RuntimeError("PGHOST is not set")
-
-            class EntraConnection(psycopg.Connection):
-                @classmethod
-                def connect(cls, conninfo: str = "", **kwargs: Any) -> Any:
-                    kwargs["password"] = credential().get_token(SCOPE_POSTGRES).token
-                    return super().connect(conninfo, **kwargs)
-
-            self._pool = ConnectionPool(
-                conninfo=f"host={s.pghost} port={s.pgport} dbname={s.pgdatabase} user={s.pguser} "
-                f"sslmode={s.pgsslmode} connect_timeout=10",
-                connection_class=EntraConnection,
-                kwargs={"options": f"-c statement_timeout={STATEMENT_TIMEOUT_MS}"},
-                min_size=1,
-                max_size=POOL_MAX,
-                max_lifetime=2700,
-                open=False,
-            )
-            self._pool.open(wait=True, timeout=30)
-        return self._pool
+        pool = self._pool
+        if self._usable(pool):
+            return pool
+        with self._pool_lock:
+            pool = self._pool
+            if self._usable(pool):
+                return pool
+            if pool is not None:
+                self._pool = None
+                if self._stale_pool is pool:
+                    self._stale_pool = None
+                self._close_quietly(pool)
+            pool = self._new_pool()
+            try:
+                pool.open(wait=True, timeout=POOL_OPEN_TIMEOUT_S)
+            except BaseException:
+                self._close_quietly(pool)
+                raise
+            self._pool = pool
+            return pool
 
     def run[T](self, name: str, fn: Callable[[Any], T], timeout_s: float = CALL_TIMEOUT_S) -> T:
         """Run `fn(connection)` in one transaction; retried as a whole, so `fn` must be idempotent.
@@ -143,13 +200,20 @@ class Database:
 
         def op(attempt_timeout_s: float) -> T:
             from psycopg.rows import dict_row
+            from psycopg_pool import PoolClosed
 
-            with self._get_pool().connection(timeout=attempt_timeout_s) as conn:
-                conn.row_factory = dict_row
-                conn.execute(
-                    "SELECT set_config('statement_timeout', %s, true)", [str(int(attempt_timeout_s * 1000))]
-                )
-                return fn(conn)
+            pool = self._get_pool()
+            try:
+                with pool.connection(timeout=attempt_timeout_s) as conn:
+                    conn.row_factory = dict_row
+                    conn.execute(
+                        "SELECT set_config('statement_timeout', %s, true)",
+                        [str(int(attempt_timeout_s * 1000))],
+                    )
+                    return fn(conn)
+            except PoolClosed:
+                self._discard(pool)  # the retry (or the next call) builds a fresh pool
+                raise
 
         return call(f"postgres.{name}", op, timeout_s=timeout_s)
 
@@ -237,6 +301,8 @@ class PostgresStore:
         self._review_column_ready = False
         self._rehearsal_ready = False
         self._rehearsal_lock = threading.Lock()
+        self._live_ready = False
+        self._live_lock = threading.Lock()
 
     def ensure_schema(self) -> None:
         self.db.ensure_schema()
@@ -744,18 +810,171 @@ class PostgresStore:
 
         return self.db.run("list_rehearsal_turns", work)
 
+    # --- live call assist (M6 S2)
+
+    def _ensure_live_tables(self) -> None:
+        """Create the live tables on first live use, like `_ensure_rehearsal_tables` (own advisory lock)."""
+        if self._live_ready:
+            return
+        with self._live_lock:
+            if self._live_ready:
+                return
+
+            def work(conn: Any) -> None:
+                conn.execute("SELECT pg_advisory_xact_lock(%s)", [LIVE_LOCK_KEY])
+                for stmt in LIVE_DDL:
+                    conn.execute(stmt)
+
+            self.db.run("ensure_live_tables", work)
+            self._live_ready = True
+
+    def add_live_session(self, record: Mapping[str, Any]) -> None:
+        self._ensure_live_tables()
+        r = record
+
+        def work(conn: Any) -> None:
+            conn.execute(
+                "INSERT INTO live_session (id, created_at, status, source, script_id, speed, gate, "
+                "retriever, created_by_oid, created_by_role) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                "ON CONFLICT (id) DO NOTHING",
+                [
+                    r["id"],
+                    r["created_at"],
+                    r["status"],
+                    r["source"],
+                    r.get("script_id"),
+                    r["speed"],
+                    r["gate"],
+                    r["retriever"],
+                    r["created_by_oid"],
+                    r["created_by_role"],
+                ],
+            )
+
+        self.db.run("add_live_session", work)
+
+    def update_live_session(self, session_id: str, fields: Mapping[str, Any]) -> None:
+        unknown = set(fields) - set(LIVE_SESSION_UPDATABLE)
+        if unknown or not fields:
+            raise ValueError("live_session update with unknown or no columns")
+        self._ensure_live_tables()
+        columns = [c for c in LIVE_SESSION_UPDATABLE if c in fields]
+
+        def work(conn: Any) -> None:
+            conn.execute(
+                f"UPDATE live_session SET {', '.join(f'{c} = %s' for c in columns)} WHERE id = %s",
+                [*(fields[c] for c in columns), session_id],
+            )
+
+        self.db.run("update_live_session", work)
+
+    def get_live_session(self, session_id: str) -> dict[str, Any] | None:
+        self._ensure_live_tables()
+
+        def work(conn: Any) -> dict[str, Any] | None:
+            row = conn.execute(
+                "SELECT id, created_at, started_at, ended_at, status, ended_reason, source, script_id, "
+                "speed, gate, retriever, created_by_oid, created_by_role FROM live_session WHERE id = %s",
+                [session_id],
+            ).fetchone()
+            return _iso_times(dict(row)) if row else None
+
+        return self.db.run("get_live_session", work)
+
+    def add_live_event(self, record: Mapping[str, Any]) -> None:
+        self._ensure_live_tables()
+        r = record
+
+        def work(conn: Any) -> None:
+            conn.execute(
+                "INSERT INTO live_event (session_id, seq, exec_seq, ts, type, data) "
+                "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (session_id, seq) DO NOTHING",
+                [r["session_id"], r["seq"], r.get("exec_seq"), r["ts"], r["type"], _jsonb(r["data"])],
+            )
+
+        self.db.run("add_live_event", work)
+
+    def list_live_events(self, session_id: str) -> list[dict[str, Any]]:
+        self._ensure_live_tables()
+
+        def work(conn: Any) -> list[dict[str, Any]]:
+            rows = conn.execute(
+                "SELECT session_id, seq, exec_seq, ts, type, data FROM live_event "
+                "WHERE session_id = %s ORDER BY seq",
+                [session_id],
+            ).fetchall()
+            return [_iso_times(dict(r)) for r in rows]
+
+        return self.db.run("list_live_events", work)
+
+    _AUDIT_COLUMNS = (
+        "ts",
+        "session_id",
+        "question_id",
+        "part",
+        "proposed_block_id",
+        "proposed_confidence",
+        "selected_block_id",
+        "action",
+        "source",
+        "gate",
+        "display_id",
+        "actor_oid",
+        "actor_name",
+        "actor_role",
+        "latency_ms",
+    )
+
+    def add_selection_audit(self, record: Mapping[str, Any]) -> None:
+        self._ensure_live_tables()
+        columns = self._AUDIT_COLUMNS
+
+        def work(conn: Any) -> None:
+            conn.execute(
+                f"INSERT INTO selection_audit ({', '.join(columns)}) "
+                f"VALUES ({', '.join(['%s'] * len(columns))})",
+                [record.get(c) for c in columns],
+            )
+
+        self.db.run("add_selection_audit", work)
+
+    def list_selection_audit(self, session_id: str) -> list[dict[str, Any]]:
+        self._ensure_live_tables()
+
+        def work(conn: Any) -> list[dict[str, Any]]:
+            rows = conn.execute(
+                f"SELECT {', '.join(self._AUDIT_COLUMNS)} FROM selection_audit "
+                "WHERE session_id = %s ORDER BY id",
+                [session_id],
+            ).fetchall()
+            return [_iso_times(dict(r)) for r in rows]
+
+        return self.db.run("list_selection_audit", work)
+
     def purge_before(self, cutoff: datetime) -> dict[str, int]:
         """Retention purge in one transaction (bounded by PURGE_TIMEOUT_S; idempotent, so safe to retry).
 
         Tables that do not exist yet are skipped, so the purge never runs DDL. Turns are deleted explicitly
-        (the foreign key also cascades) so their count is known."""
+        (the foreign key also cascades) so their count is known. `match_log` evaluation rows are kept. Live
+        sessions go by `created_at` (open or ended), their events and audit rows deleted explicitly first
+        (#59)."""
 
         def work(conn: Any) -> dict[str, int]:
             exists = conn.execute(
                 "SELECT to_regclass('practice_attempt') IS NOT NULL AS practice_attempt, "
-                "to_regclass('rehearsal_session') IS NOT NULL AS rehearsal_session"
+                "to_regclass('rehearsal_session') IS NOT NULL AS rehearsal_session, "
+                "to_regclass('match_log') IS NOT NULL AS match_log, "
+                "to_regclass('live_session') IS NOT NULL AS live_session"
             ).fetchone()
-            counts = {"practice_attempt": 0, "rehearsal_session": 0, "rehearsal_turn": 0}
+            counts = {
+                "practice_attempt": 0,
+                "rehearsal_session": 0,
+                "rehearsal_turn": 0,
+                "match_log": 0,
+                "live_session": 0,
+                "live_event": 0,
+                "selection_audit": 0,
+            }
             if exists["practice_attempt"]:
                 cur = conn.execute("DELETE FROM practice_attempt WHERE ts < %s", [cutoff])
                 counts["practice_attempt"] = cur.rowcount
@@ -768,6 +987,22 @@ class PostgresStore:
                 counts["rehearsal_turn"] = cur.rowcount
                 cur = conn.execute("DELETE FROM rehearsal_session WHERE started_at < %s", [cutoff])
                 counts["rehearsal_session"] = cur.rowcount
+            if exists["match_log"]:
+                cur = conn.execute(
+                    "DELETE FROM match_log WHERE ts < %s AND mode IS DISTINCT FROM %s",
+                    [cutoff, MATCH_LOG_EVAL_MODE],
+                )
+                counts["match_log"] = cur.rowcount
+            if exists["live_session"]:
+                for child in ("live_event", "selection_audit"):
+                    cur = conn.execute(
+                        f"DELETE FROM {child} WHERE session_id IN "
+                        "(SELECT id FROM live_session WHERE created_at < %s)",
+                        [cutoff],
+                    )
+                    counts[child] = cur.rowcount
+                cur = conn.execute("DELETE FROM live_session WHERE created_at < %s", [cutoff])
+                counts["live_session"] = cur.rowcount
             return counts
 
         return self.db.run("purge_before", work, timeout_s=PURGE_TIMEOUT_S)
@@ -791,6 +1026,9 @@ class PgVectorRetriever:
     def __init__(self, settings: Settings, db: Database | None = None) -> None:
         self._settings = settings
         self.db = db or Database(settings)
+
+    def ping(self) -> None:
+        self.db.ping()
 
     def search(
         self,

@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "event.reminder.shown.json",
+  "title": "IR/Admin tapped 'Show to executive'; the Executive stream receives reminder.triggered (exec_data); IR/Admin only",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "reminder.shown"
+    },
+    "data": {
+      "$ref": "#/$defs/data"
+    }
+  },
+  "$defs": {
+    "data": {
+      "type": "object",
+      "required": [
+        "actor_name",
+        "actor_role",
+        "reminder_event_id",
+        "reminder_id"
+      ],
+      "properties": {
+        "reminder_event_id": {
+          "$ref": "common.json#/$defs/reminder_event_id"
+        },
+        "reminder_id": {
+          "$ref": "common.json#/$defs/reminder_id"
+        },
+        "actor_role": {
+          "$ref": "common.json#/$defs/role"
+        },
+        "actor_name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "event.tracker.updated.json",
+  "title": "Discussion tracker snapshot (open vs answered questions); IR/Admin only",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "tracker.updated"
+    },
+    "data": {
+      "$ref": "#/$defs/data"
+    }
+  },
+  "$defs": {
+    "data": {
+      "type": "object",
+      "required": [
+        "questions"
+      ],
+      "properties": {
+        "questions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "follow_up_of",
+              "parts",
+              "question_id",
+              "status",
+              "text"
+            ],
+            "properties": {
+              "question_id": {
+                "$ref": "common.json#/$defs/question_id"
+              },
+              "text": {
+                "type": "string"
+              },
+              "follow_up_of": {
+                "anyOf": [
+                  {
+                    "$ref": "common.json#/$defs/question_id"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "enum": [
+                  "open",
+                  "answered",
+                  "cleared",
+                  "offline"
+                ]
+              },
+              "parts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "part",
+                    "proposed_block_id",
+                    "selected_block_id",
+                    "status"
+                  ],
+                  "properties": {
+                    "part": {
+                      "$ref": "common.json#/$defs/part"
+                    },
+                    "status": {
+                      "enum": [
+                        "pending",
+                        "proposed",
+                        "abstained",
+                        "displayed",
+                        "cleared",
+                        "offline"
+                      ]
+                    },
+                    "proposed_block_id": {
+                      "anyOf": [
+                        {
+                          "$ref": "common.json#/$defs/block_id"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "selected_block_id": {
+                      "anyOf": [
+                        {
+                          "$ref": "common.json#/$defs/block_id"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -26,9 +26,12 @@ from app.models import (
 
 @runtime_checkable
 class Picker(Protocol):
-    """Chooses among candidate IDs only. Candidates carry redacted text; never internal-only text."""
+    """Chooses among candidate IDs only. Candidates carry redacted text; never internal-only text.
+    `context` is topic words the analyst said earlier in the same turn (#66), as a labelled hint, or None."""
 
-    def pick(self, question: str, candidates: Sequence[Candidate]) -> PickResult: ...
+    def pick(
+        self, question: str, candidates: Sequence[Candidate], *, context: str | None = None
+    ) -> PickResult: ...
 
 
 @runtime_checkable
@@ -190,9 +193,36 @@ class Store(Protocol):
         """The session's turns ordered by `idx`."""
         ...
 
+    # --- M6: live call assist (SQUAD_BOOTSTRAP.md §6)
+
+    def add_live_session(self, record: Mapping[str, Any]) -> None:
+        """`id`, `created_at`, `status`, `source`, `script_id`, `speed`, `gate`, `retriever`,
+        `created_by_oid`, `created_by_role`."""
+        ...
+
+    def update_live_session(self, session_id: str, fields: Mapping[str, Any]) -> None:
+        """Set any of `status`, `started_at`, `ended_at`, `ended_reason`."""
+        ...
+
+    def get_live_session(self, session_id: str) -> dict[str, Any] | None: ...
+
+    def add_live_event(self, record: Mapping[str, Any]) -> None:
+        """`session_id`, `seq`, `exec_seq`, `ts`, `type`, `data` (the `ir` frame's data)."""
+        ...
+
+    def list_live_events(self, session_id: str) -> list[dict[str, Any]]:
+        """The session's events ordered by `seq`."""
+        ...
+
+    def add_selection_audit(self, record: Mapping[str, Any]) -> None: ...
+
+    def list_selection_audit(self, session_id: str) -> list[dict[str, Any]]: ...
+
     def purge_before(self, cutoff: datetime) -> dict[str, int]:
         """Retention: delete `practice_attempt` rows with `ts` and `rehearsal_session` rows with `started_at`
-        before `cutoff` (open or ended), plus their `rehearsal_turn` rows. Returns per-table counts."""
+        before `cutoff` (open or ended), plus their `rehearsal_turn` rows, `match_log` rows with `ts`
+        before `cutoff` unless `mode` is `eval`, and `live_session` rows with `created_at` before `cutoff`
+        with their `live_event` and `selection_audit` rows. Returns per-table counts."""
         ...
 
 

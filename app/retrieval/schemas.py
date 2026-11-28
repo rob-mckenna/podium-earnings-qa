@@ -15,6 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.models import PickResult, SubQuestion
 
 MAX_PARTS = 6
+# The abstain reason when the picker call itself failed (error, timeout, throttle), not a model abstain.
+PICK_CALL_FAILED = "picker call failed"
 
 PICK_JSON_SCHEMA: dict[str, Any] = {
     "type": "object",

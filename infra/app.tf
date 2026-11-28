@@ -6,14 +6,46 @@ locals {
     AZURE_OPENAI_ENDPOINT    = "https://${local.names.foundry}.openai.azure.com/openai/v1/"
     FOUNDRY_PROJECT_ENDPOINT = "https://${local.names.foundry}.services.ai.azure.com/api/projects/${azurerm_cognitive_account_project.podium.name}"
 
-    CHAT_DEPLOYMENT                = local.chat_deployment
-    EMBEDDING_DEPLOYMENT           = local.embedding_deployment
-    EMBEDDING_DIMENSIONS           = tostring(var.embedding_model.dimensions)
-    VOICE_DEPLOYMENT               = local.voice_deployment
-    TRANSCRIBE_DEPLOYMENT          = local.transcribe_deployment
-    REALTIME_TRANSCRIBE_DEPLOYMENT = local.realtime_transcribe_deployment
-    GPT_LIVE_DEPLOYMENT            = var.enable_gpt_live ? local.gpt_live_deployment : ""
-    VOICE_PROVIDER                 = "realtime"
+    CHAT_DEPLOYMENT                    = local.chat_deployment
+    EMBEDDING_DEPLOYMENT               = local.embedding_deployment
+    EMBEDDING_DIMENSIONS               = tostring(var.embedding_model.dimensions)
+    VOICE_DEPLOYMENT                   = local.voice_deployment
+    TRANSCRIBE_DEPLOYMENT              = local.transcribe_deployment
+    REALTIME_TRANSCRIBE_DEPLOYMENT     = local.realtime_transcribe_deployment
+    REALTIME_TRANSCRIBE_DEPLOYMENT_ALT = local.realtime_transcribe_alt_deployment
+    GPT_LIVE_DEPLOYMENT                = var.enable_gpt_live ? local.gpt_live_deployment : ""
+    VOICE_PROVIDER                     = "realtime"
+    VOICE_TOKEN_SCOPE                  = "https://cognitiveservices.azure.com/.default"
+
+    REHEARSAL_MAX_SESSION_S  = "1800"
+    REHEARSAL_RESUME_GRACE_S = "60"
+    ATTEMPT_RETENTION_DAYS   = "90"
+
+    # Live call assist (M6), SQUAD_BOOTSTRAP.md section 8 values.
+    LIVE_QUESTION_END_SILENCE_MS = "700"
+    LIVE_PARTIAL_MIN_INTERVAL_MS = "250"
+    LIVE_MAX_SESSION_S           = "7200"
+    LIVE_MAX_VIEWERS             = "10"
+    LIVE_IR_RESERVED_VIEWERS     = "2"
+    LIVE_MAX_SOCKETS_PER_USER    = "3"
+    LIVE_SELECT_MAX_PER_S        = "5"
+    LIVE_VIEWERS_COALESCE_MS     = "1000"
+    LIVE_MIC_COMMIT_SILENCE_MS   = "700"
+    LIVE_MIC_FORCE_COMMIT_MS     = "3000"
+    LIVE_WS_MAX_FRAME_BYTES      = "4096"
+    LIVE_WS_MAX_FRAMES_PER_S     = "10"
+    LIVE_AUDIO_MAX_FRAME_BYTES   = "65536"
+    LIVE_AUDIO_MAX_FRAMES_PER_S  = "50"
+    LIVE_SPECULATIVE_PART0       = "false"
+
+    # Shared WebSocket guard. WS_MAX_FRAME_BYTES matches uvicorn's --ws-max-size in app_command_line.
+    WS_MAX_FRAME_BYTES  = "1048576"
+    WS_MAX_FRAMES_PER_S = "50"
+    WS_FRAME_BURST      = "100"
+    WS_MAX_BYTES_PER_S  = "524288"
+    WS_HEARTBEAT_S      = "20"
+    # The app's own host is always allowed (WEBSITE_HOSTNAME); listing it keeps the allow-list explicit.
+    WS_ALLOWED_ORIGINS = "https://${local.names.app}.azurewebsites.net"
 
     SPEECH_DIARIZATION_ENABLED = tostring(var.enable_speech_diarization)
     SPEECH_RESOURCE_ID         = var.enable_speech_diarization ? azurerm_cognitive_account.foundry.id : ""
@@ -31,13 +63,24 @@ locals {
     RETRIEVER                  = "search"
     MATCH_CONFIDENCE_THRESHOLD = "0.70"
     CANDIDATE_TOP_K            = "5"
+    # reasoning_effort on the candidate pick call only (M6, Rob); the splitter sends none.
+    # Empty sends nothing; low is suspended: 7-run check, E-114 confident wrong 4/7 with low, 0/7 unset.
+    PICK_REASONING_EFFORT = ""
+    # E-116 (exception to #76 R2b; approved by Rob): search a topic-less first part with the
+    # topic of the preamble the splitter dropped. Search only; part text unchanged. "false" = R2b.
+    TOPIC_CARRY_PART0 = "true"
+    # D3 low-retrieval-support floors (label only; never change confidence or abstain).
+    LOW_RETRIEVAL_FLOOR_SEARCH   = "0.50"
+    LOW_RETRIEVAL_FLOOR_PGVECTOR = "0.60"
+    COACHING_FIGURE_POLICY       = "approved_only"
 
     COLLATERAL_PDF    = "data/focus_questions.pdf"
     INGEST_ON_STARTUP = "false"
     PAGE_IMAGE_DPI    = "110"
 
-    AUTH_MODE  = "easyauth"
-    MOCK_AZURE = "false"
+    AUTH_MODE       = "easyauth"
+    MOCK_AZURE      = "false"
+    CSP_REPORT_ONLY = "false"
 
     # Local auth is off on Application Insights: the exporter must send with the system-assigned identity.
     APPLICATIONINSIGHTS_CONNECTION_STRING     = azurerm_application_insights.main.connection_string
@@ -90,7 +133,10 @@ resource "azurerm_linux_web_app" "main" {
     http2_enabled          = true
     minimum_tls_version    = "1.2"
     vnet_route_all_enabled = var.route_all_outbound_through_vnet
-    app_command_line       = "uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    # #37 S3: uvicorn bounds each WebSocket message before the app reads it (default 16 MiB after inflate).
+    # 1 MiB = WS_MAX_FRAME_BYTES, so every smaller app cap still closes with the app's own code; no
+    # permessage-deflate, so the cap is wire bytes and there is no decompression amplification.
+    app_command_line = "uvicorn app.main:app --host 0.0.0.0 --port 8000 --ws-max-size 1048576 --ws-per-message-deflate false"
 
     ip_restriction_default_action = length(var.allowed_ip_cidrs) > 0 ? "Deny" : "Allow"
 
@@ -127,5 +173,10 @@ resource "azurerm_linux_web_app" "main" {
     login {
       token_store_enabled = true
     }
+  }
+
+  lifecycle {
+    # Added by the portal when Application Insights is linked; not managed here.
+    ignore_changes = [tags["hidden-link: /app-insights-resource-id"]]
   }
 }

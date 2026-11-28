@@ -5,10 +5,10 @@ import json
 
 import pytest
 
-from app.models import Candidate
+from app.models import Candidate, PickResult
 from app.retrieval.core import RetrievalCore
 from tests.conftest import make_settings
-from tests.test_retrieval_core import FixedPicker, FixedRetriever
+from tests.test_retrieval_core import FixedPicker, FixedRetriever, keep_only
 
 
 @pytest.fixture
@@ -84,6 +84,116 @@ def test_child_is_allowed_when_the_question_is_asked_in_its_parent_context(adapt
     assert part.match["block_id"] == "FQ-001-P1"
 
 
+# M6 Azure live eval (SIM-A S-11, Taylor Brooks): part 2's candidates as logged in `match_log`, 7/7 runs.
+S11_PART_1 = "is that the same outpatient and behavioral pressure you flagged"
+S11_PART_2 = "how much of the excess trend was outpatient versus behavioral"
+S11_P2_SEARCH = [
+    ("FQ-003-P1", 0.870),
+    ("FQ-003", 0.652),
+    ("FQ-003-P2", 0.359),
+    ("FQ-010-P1", 0.326),
+    ("FQ-010", 0.325),
+]
+S11_P2_PGVECTOR = [
+    ("FQ-003-P1", 0.992),
+    ("FQ-003", 0.961),
+    ("FQ-009", 0.918),
+    ("FQ-003-P2", 0.833),
+    ("FQ-019", 0.756),
+]
+
+
+class ByPart:
+    """Retriever and picker fakes that answer each part by a fragment of its text."""
+
+    name = "search"
+
+    def __init__(self, table):
+        self.table = table  # fragment -> (hits, pick, confidence)
+
+    def _row(self, text):
+        return next(row for fragment, row in self.table.items() if fragment in text)
+
+    def search(self, query, k, context=None, query_vector=None):
+        return hits(*self._row(query)[0])
+
+    def pick(self, question, candidates, *, context=None):
+        _, block_id, confidence = self._row(question)
+        return PickResult(block_id, confidence, "fixed")
+
+
+def ask_parts(adapters, table, retriever="search", context=None, **overrides):
+    fake = ByPart(table)
+    adapters.retrievers = {retriever: fake}
+    adapters.picker = fake
+    adapters.splitter = keep_only(*table)
+    core = RetrievalCore(adapters, make_settings(**overrides))
+    question = "Two on medical cost. " + "? And second, ".join(table) + "?"
+    return core.ask(question, context_block_id=context, retriever=retriever).parts
+
+
+@pytest.mark.parametrize(("retriever", "part_2"), [("search", S11_P2_SEARCH), ("pgvector", S11_P2_PGVECTOR)])
+def test_s11_child_stays_the_child_when_an_earlier_part_answered_its_parent(adapters, retriever, part_2):
+    table = {
+        S11_PART_1: ([("FQ-003", 0.90), ("FQ-003-P1", 0.60)], "FQ-003", 0.95),
+        S11_PART_2: (part_2, "FQ-003-P1", 0.99),
+    }
+    parts = ask_parts(adapters, table, retriever=retriever)
+    assert [p.match["block_id"] for p in parts] == ["FQ-003", "FQ-003-P1"]
+    assert not parts[1].guard_swapped
+
+
+@pytest.mark.parametrize(("retriever", "part_2"), [("search", S11_P2_SEARCH), ("pgvector", S11_P2_PGVECTOR)])
+def test_s11_part_2_asked_on_its_own_still_answers_the_parent(adapters, retriever, part_2):
+    table = {S11_PART_2: (part_2, "FQ-003-P1", 0.99)}
+    (part,) = ask_parts(adapters, table, retriever=retriever)
+    assert part.match["block_id"] == "FQ-003" and part.guard_swapped
+
+
+def test_an_abstained_earlier_part_does_not_count_as_its_parent_answered(adapters):
+    table = {
+        S11_PART_1: ([("FQ-003", 0.90)], "FQ-003", 0.50),
+        S11_PART_2: (S11_P2_SEARCH, "FQ-003-P1", 0.99),
+    }
+    parts = ask_parts(adapters, table)
+    assert parts[0].abstained
+    assert parts[1].match["block_id"] == "FQ-003"
+
+
+def test_an_earlier_part_in_another_family_does_not_stop_the_swap(adapters):
+    """SIM-A S-16: part 1 is FQ-007, so part 2's FQ-025-P1 still answers its parent when within the margin."""
+    table = {
+        "how did the selling season shake out": ([("FQ-007", 0.90)], "FQ-007", 0.95),
+        "how do the manufacturer restrictions affect you": (
+            [("FQ-025-P1", 0.95), ("FQ-025", 0.90)],
+            "FQ-025-P1",
+            0.95,
+        ),
+    }
+    parts = ask_parts(adapters, table, retriever="pgvector")
+    assert [p.match["block_id"] for p in parts] == ["FQ-007", "FQ-025"]
+
+
+def test_a_parent_answered_by_a_later_part_does_not_count(adapters):
+    table = {
+        S11_PART_2: (S11_P2_SEARCH, "FQ-003-P1", 0.99),
+        S11_PART_1: ([("FQ-003", 0.90)], "FQ-003", 0.95),
+    }
+    parts = ask_parts(adapters, table)
+    assert [p.match["block_id"] for p in parts] == ["FQ-003", "FQ-003"]
+
+
+def test_a_sibling_child_answered_earlier_does_not_count_as_the_parent(adapters):
+    """Lead N1 on #103: only the exact parent counts; an earlier FQ-003-P2 leaves FQ-003-P1 to swap."""
+    table = {
+        S11_PART_1: ([("FQ-003-P2", 0.90), ("FQ-010", 0.40)], "FQ-003-P2", 0.95),
+        S11_PART_2: (S11_P2_SEARCH, "FQ-003-P1", 0.99),
+    }
+    parts = ask_parts(adapters, table)
+    assert [p.match["block_id"] for p in parts] == ["FQ-003-P2", "FQ-003"]
+    assert parts[1].guard_swapped
+
+
 def test_guard_2_is_off_by_default(adapters):
     part = ask(adapters, [("FQ-001", 0.10), ("FQ-002", 0.09)], "FQ-001")
     assert not part.abstained
@@ -96,13 +206,51 @@ def test_min_retrieval_score_abstains_below_the_floor(adapters):
     assert not ok.abstained
 
 
-def test_family_margin_defaults_are_pgvector_0_02_and_everything_else_off():
+def test_family_margin_defaults_are_pgvector_0_005_and_everything_else_off():
     s = make_settings()
-    assert (s.family_margin_pgvector, s.family_margin_search, s.min_retrieval_score) == (0.02, 0.0, 0.0)
+    assert (s.family_margin_pgvector, s.family_margin_search, s.min_retrieval_score) == (0.005, 0.0, 0.0)
+
+
+# M6 Azure live eval (SIM-A, pgvector): Q1 (seq 4) and its follow-up S-6 (seq 6), as logged in `match_log`.
+SIM_A_Q1_PGVECTOR = [
+    ("FQ-001", 0.9357),
+    ("FQ-013-P1", 0.9262),
+    ("FQ-013", 0.9155),
+    ("FQ-001-P1", 0.8663),
+    ("FQ-003", 0.8513),
+]
+SIM_A_S6_PGVECTOR = [
+    ("FQ-001-P1", 0.9919),
+    ("FQ-001", 0.9173),
+    ("FQ-002", 0.8971),
+    ("FQ-005-P1", 0.8908),
+    ("FQ-015", 0.8458),
+]
+
+
+def answer(part):
+    return None if part.abstained else part.match["block_id"]
+
+
+@pytest.mark.parametrize(
+    ("overrides", "q1", "s6"),
+    [
+        ({}, "FQ-001", "FQ-001-P1"),
+        # The old default: Q1's family gap (0.0095) abstains; S-6 loses its context and swaps to the parent.
+        ({"family_margin_pgvector": 0.02}, None, "FQ-001"),
+    ],
+)
+def test_sim_a_q1_and_its_follow_up_s6_on_pgvector(adapters, overrides, q1, s6):
+    first = ask(adapters, SIM_A_Q1_PGVECTOR, "FQ-001", conf=0.99, retriever="pgvector", **overrides)
+    assert answer(first) == q1
+    follow_up = ask(
+        adapters, SIM_A_S6_PGVECTOR, "FQ-001-P1", conf=0.99, context=q1, retriever="pgvector", **overrides
+    )
+    assert answer(follow_up) == s6
 
 
 def test_family_margin_is_per_retriever(adapters):
-    close = [("FQ-001", 0.60), ("FQ-002", 0.595)]
+    close = [("FQ-001", 0.60), ("FQ-002", 0.597)]
     assert ask(adapters, close, "FQ-001", retriever="pgvector").abstained
     assert not ask(adapters, close, "FQ-001", retriever="search").abstained
     assert not ask(adapters, close, "FQ-001", retriever="pgvector", family_margin_pgvector=0.0).abstained
@@ -251,3 +399,39 @@ def test_rule_redirect_is_not_flagged(adapters):
     adapters.picker = FixedPicker("FQ-001", 0.9)
     part = RetrievalCore(adapters, make_settings()).ask("Any comment on the acquisition rumors?").parts[0]
     assert part.deterministic and swap_fields(part) == (False, None)
+
+
+# --- #65 part 2 (D3): IR-only "low retrieval support" flag; no change to confidence or abstain ----------
+
+
+def low(part):
+    return part.to_dict()["low_retrieval_support"]
+
+
+@pytest.mark.parametrize(
+    ("retriever", "score", "expected"),
+    [("search", 0.386, True), ("search", 0.50, False), ("pgvector", 0.55, True), ("pgvector", 0.60, False)],
+)
+def test_answer_below_the_retrievers_floor_is_flagged_low_support(adapters, retriever, score, expected):
+    part = ask(adapters, [("FQ-021", score)], "FQ-021", conf=0.99, retriever=retriever)
+    assert part.match["block_id"] == "FQ-021" and not part.abstained
+    assert part.match["confidence"] == 0.99  # a label only: confidence and abstain are unchanged
+    assert low(part) is expected
+
+
+def test_low_support_uses_the_answered_blocks_score_after_a_guard_swap(adapters):
+    part = ask(adapters, [("FQ-001-P1", 0.70), ("FQ-001", 0.45)], "FQ-001-P1", conf=0.95)
+    assert part.match["block_id"] == "FQ-001" and low(part) is True
+
+
+def test_low_support_floors_are_per_retriever_settings(adapters):
+    kw = {"low_retrieval_floor_search": 0.30, "low_retrieval_floor_pgvector": 0.90}
+    assert low(ask(adapters, [("FQ-021", 0.386)], "FQ-021", **kw)) is False
+    assert low(ask(adapters, [("FQ-021", 0.85)], "FQ-021", retriever="pgvector", **kw)) is True
+
+
+def test_abstains_and_rule_redirects_are_never_flagged_low_support(adapters):
+    assert low(ask(adapters, [("FQ-021", 0.20)], "FQ-021", conf=0.5)) is False
+    adapters.picker = FixedPicker("FQ-001", 0.9)
+    part = RetrievalCore(adapters, make_settings()).ask("Any comment on the acquisition rumors?").parts[0]
+    assert part.deterministic and low(part) is False

@@ -12,6 +12,7 @@ async function renderUser() {
   const me = await getJson("/api/me");
   const roles = me.roles.length ? me.roles.join(", ") : "no role assigned";
   userEl.textContent = `${me.name} (${roles})`;
+  document.getElementById("live-link").hidden = !me.roles.some((r) => r === "IR" || r === "Admin");
 }
 
 async function setupMockRole() {

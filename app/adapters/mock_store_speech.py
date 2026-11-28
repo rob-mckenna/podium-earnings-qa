@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from app.adapters.pg_schema import REFERENCE_TABLES
+from app.adapters.pg_schema import MATCH_LOG_EVAL_MODE, REFERENCE_TABLES
 from app.models import KeyPoint, VoiceEvent
 
 _CLOSED = object()
@@ -33,6 +33,9 @@ class InMemoryStore:
         self._attempts: list[dict[str, Any]] = []
         self._rehearsal_sessions: dict[str, dict[str, Any]] = {}
         self._rehearsal_turns: dict[str, list[dict[str, Any]]] = {}
+        self._live_sessions: dict[str, dict[str, Any]] = {}
+        self._live_events: dict[str, list[dict[str, Any]]] = {}
+        self._selection_audit: dict[str, list[dict[str, Any]]] = {}
 
     def put_blocks(
         self, blocks: Sequence[Mapping[str, Any]], internal: Mapping[str, Sequence[str]] | None = None
@@ -241,8 +244,41 @@ class InMemoryStore:
         with self._lock:
             return sorted(copy.deepcopy(self._rehearsal_turns.get(session_id, [])), key=lambda t: t["idx"])
 
+    def add_live_session(self, record: Mapping[str, Any]) -> None:
+        with self._lock:
+            row = {"started_at": None, "ended_at": None, "ended_reason": None, **copy.deepcopy(dict(record))}
+            self._live_sessions.setdefault(record["id"], row)
+
+    def update_live_session(self, session_id: str, fields: Mapping[str, Any]) -> None:
+        with self._lock:
+            if session_id in self._live_sessions:
+                self._live_sessions[session_id].update(copy.deepcopy(dict(fields)))
+
+    def get_live_session(self, session_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._live_sessions.get(session_id)
+            return copy.deepcopy(row) if row else None
+
+    def add_live_event(self, record: Mapping[str, Any]) -> None:
+        with self._lock:
+            self._live_events.setdefault(record["session_id"], []).append(copy.deepcopy(dict(record)))
+
+    def list_live_events(self, session_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return sorted(copy.deepcopy(self._live_events.get(session_id, [])), key=lambda e: e["seq"])
+
+    def add_selection_audit(self, record: Mapping[str, Any]) -> None:
+        with self._lock:
+            self._selection_audit.setdefault(record["session_id"], []).append(copy.deepcopy(dict(record)))
+
+    def list_selection_audit(self, session_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return copy.deepcopy(self._selection_audit.get(session_id, []))
+
     def purge_before(self, cutoff: datetime) -> dict[str, int]:
-        """Retention: drop attempts (`ts`) and sessions (`started_at`) before `cutoff`, turns with them."""
+        """Retention: drop attempts (`ts`) and sessions (`started_at`) before `cutoff`, turns with them,
+        `match_log` rows (`ts`) except evaluation rows, and live sessions (`created_at`) with their events and
+        audit rows."""
         with self._lock:
             kept = [a for a in self._attempts if not _older(a.get("ts"), cutoff)]
             attempts = len(self._attempts) - len(kept)
@@ -252,7 +288,28 @@ class InMemoryStore:
             for sid in old:
                 del self._rehearsal_sessions[sid]
                 turns += len(self._rehearsal_turns.pop(sid, []))
-            return {"practice_attempt": attempts, "rehearsal_session": len(old), "rehearsal_turn": turns}
+            kept_log = [
+                r
+                for r in self.match_log
+                if r.get("mode") == MATCH_LOG_EVAL_MODE or not _older(r.get("ts"), cutoff)
+            ]
+            matches = len(self.match_log) - len(kept_log)
+            self.match_log[:] = kept_log
+            old_live = [sid for sid, s in self._live_sessions.items() if _older(s.get("created_at"), cutoff)]
+            events = audits = 0
+            for sid in old_live:
+                del self._live_sessions[sid]
+                events += len(self._live_events.pop(sid, []))
+                audits += len(self._selection_audit.pop(sid, []))
+            return {
+                "practice_attempt": attempts,
+                "rehearsal_session": len(old),
+                "rehearsal_turn": turns,
+                "match_log": matches,
+                "live_session": len(old_live),
+                "live_event": events,
+                "selection_audit": audits,
+            }
 
 
 def _older(value: Any, cutoff: datetime) -> bool:

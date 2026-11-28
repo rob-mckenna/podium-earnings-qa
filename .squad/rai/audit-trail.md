@@ -24,3 +24,15 @@
   - Live must apply the IR/Admin role filter to the flag.
   - The S5 wording must be neutral.
 - No sensitive logging; no Executive exposure today.
+
+## 2026-11-24: PR #95 (M6 S5 live IR console + Executive view): 🟡 Yellow
+- Scope: advisory, requested by Rob McKenna; read only; ec09aaf. Review: https://github.com/rob-mckenna/podium-earnings-qa/pull/95#pullrequestreview-6050206374
+- Evidence: Executive isolation is verified in three layers: the server-side stream role gate, the exec fan-out allow-list, and the live-exec.js 3-key projection plus `variant=redacted`, pinned by tests. #76 conditions met in the UI: the low-retrieval flag is IR/Admin only, with neutral wording.
+- Recommendations: F1 swapped-confidence attribution; F2 AI-selection disclosure on "Podium proposal"; F3 abstain hint and "not proposed" label; F4 stale-answer reconnect banner; F5 previous-answer line (Rob to approve) and live region; F6 visible "Reminders from IR"; F7 separate network and role errors; F8 decorative glyph.
+- Rob's decision (2026-11-24): F1–F4, F6–F8 applied in the #95 revision; F5 live region only, previous-answer line declined.
+
+## 2026-11-24: PR #95 re-check (M6 S5 IR console + Executive view): 🟢 Green
+- Scope: focused re-check of F1–F8, requested by Rob McKenna; read only; 4ebc0e0 (delta from ec09aaf); tests/test_live_static.py passes with MOCK_AZURE=true. Comment: https://github.com/rob-mckenna/podium-earnings-qa/pull/95#issuecomment-7151241493
+- Evidence: F1 badge names the picked block after a guard swap; F2 "Podium proposal" says the AI picked it and the text is approved word for word, rule hits show "IR rule · R-xx"; F3 abstain hint and "not proposed" label; F4 stale-answer banner and dimming; F5 live region only (Rob declined the previous-answer line); F6 visible "Reminders from IR"; F7 separate network and role errors; F8 glyph hidden from screen readers.
+- Guardrails hold: approved text only, shown verbatim; nothing generated; Executive gets bullets, redacted pages and IR-shown cards only; no internal-only text; synthetic data only.
+- Optional nits: N1 hardcoded "70%" in the abstain hint; N2 a 401 from /api/me shows the missing-role message. VoiceOver check of F5 is in Rob's manual checklist.

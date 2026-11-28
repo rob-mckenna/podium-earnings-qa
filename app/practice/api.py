@@ -42,10 +42,12 @@ def _core(request: Request) -> RetrievalCore:
 
 
 def _for_role(payload: dict[str, Any], principal: Principal) -> dict[str, Any]:
-    """#46: the guard-swap flag is for IR and Admin; everyone else gets the defaults (same shape, no data)."""
+    """#46/#65: the guard-swap and low-retrieval-support flags are for IR and Admin; everyone else gets the
+    defaults (same shape, no data)."""
     if not _GUARD_SWAP_ROLES & set(principal.roles):
         for part in payload["parts"]:
             part["guard_swapped"], part["picked_block_id"] = False, None
+            part["low_retrieval_support"] = False
     return payload
 
 

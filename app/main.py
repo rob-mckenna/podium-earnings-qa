@@ -25,6 +25,8 @@ from app.collateral_api import router as collateral_router
 from app.config import ROLES, Settings, get_settings
 from app.diag import ReadinessCache, network_report
 from app.ingest.pipeline import ingest_collateral
+from app.live.api import router as live_router
+from app.live.transport import close_all as close_live
 from app.practice.api import router as practice_router
 from app.practice.flashcards import router as flashcards_router
 from app.rehearsal.api import router as rehearsal_router
@@ -55,11 +57,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+            await close_live(app.state.live)
 
     app = FastAPI(title="Podium", docs_url=None, redoc_url=None, lifespan=lifespan)
     app.state.settings = settings
     app.state.adapters = build_adapters(settings)
     app.state.rehearsals = {}
+    app.state.live = {}
 
     @app.middleware("http")
     async def api_no_store(request: Request, call_next):
@@ -129,6 +133,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(practice_router)
     app.include_router(flashcards_router)
     app.include_router(rehearsal_router)
+    app.include_router(live_router)
 
     if settings.ingest_on_startup and settings.mock_azure:
         path = Path(settings.collateral_pdf)

@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "select.request.json",
+  "title": "POST /api/live/sessions/{id}/select body",
+  "type": "object",
+  "required": [
+    "action",
+    "block_id",
+    "part",
+    "question_id"
+  ],
+  "properties": {
+    "question_id": {
+      "$ref": "common.json#/$defs/question_id"
+    },
+    "part": {
+      "$ref": "common.json#/$defs/part"
+    },
+    "block_id": {
+      "anyOf": [
+        {
+          "$ref": "common.json#/$defs/block_id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "action": {
+      "$ref": "common.json#/$defs/action"
+    }
+  },
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "properties": {
+        "action": {
+          "const": "confirm"
+        }
+      }
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "override"
+        },
+        "block_id": {
+          "$ref": "common.json#/$defs/block_id"
+        }
+      }
+    },
+    {
+      "properties": {
+        "action": {
+          "enum": [
+            "clear",
+            "offline"
+          ]
+        },
+        "block_id": {
+          "type": "null"
+        }
+      }
+    }
+  ]
+}

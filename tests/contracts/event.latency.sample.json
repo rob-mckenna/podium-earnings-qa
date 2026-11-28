@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "event.latency.sample.json",
+  "title": "One stage measurement (§3.7 latency stages); IR/Admin only",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "latency.sample"
+    },
+    "data": {
+      "$ref": "#/$defs/data"
+    }
+  },
+  "$defs": {
+    "data": {
+      "type": "object",
+      "required": [
+        "display_id",
+        "part",
+        "question_id",
+        "stage",
+        "value_ms"
+      ],
+      "properties": {
+        "stage": {
+          "enum": [
+            "asr_final_ms",
+            "question_end_ms",
+            "rules_ms",
+            "split_ms",
+            "embed_ms",
+            "search_ms",
+            "pick_ms",
+            "pg_ms",
+            "total_ms",
+            "candidates_emit_ms",
+            "ir_action_ms",
+            "exec_render_ms"
+          ]
+        },
+        "value_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "question_id": {
+          "anyOf": [
+            {
+              "$ref": "common.json#/$defs/question_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "part": {
+          "anyOf": [
+            {
+              "$ref": "common.json#/$defs/part"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "display_id": {
+          "anyOf": [
+            {
+              "$ref": "common.json#/$defs/display_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

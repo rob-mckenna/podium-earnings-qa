@@ -1,9 +1,13 @@
-"""Retention for practice and rehearsal data (#34 L3, SQUAD_BOOTSTRAP.md section 6).
+"""Retention for practice, rehearsal, match-log and live data (#34 L3, #53, #59, SQUAD_BOOTSTRAP.md §6).
 
 `practice_attempt` rows (by `ts`) and `rehearsal_session` rows (by `started_at`, open or ended) older than
-`ATTEMPT_RETENTION_DAYS` are deleted, with their `rehearsal_turn` rows. The app purges once at startup and
-then every `PURGE_INTERVAL_S` from a background task; it runs as a single instance, so there is no scheduler
-or lock. A failed purge logs a warning and waits for the next run. Logs and spans carry counts only.
+`ATTEMPT_RETENTION_DAYS` are deleted, with their `rehearsal_turn` rows. `match_log` rows (by `ts`) are deleted
+after the same window whatever their mode (`ask`, `flashcard`, `rehearsal`, `live`), except `eval` rows: the
+evaluation suite asks only synthetic questions from `data/`, and M7 reads those rows. `live_session` rows (by
+`created_at`, open or ended) go after the same window, with their `live_event` and `selection_audit` rows. The
+app purges once at startup and then every `PURGE_INTERVAL_S` from a background task; it runs as a single
+instance, so there is no scheduler or lock. A failed purge logs a warning and waits for the next run. Logs and
+spans carry counts only.
 """
 
 from __future__ import annotations
@@ -17,7 +21,15 @@ from typing import Any
 from opentelemetry import trace
 
 PURGE_INTERVAL_S = 86_400.0
-TABLES = ("practice_attempt", "rehearsal_session", "rehearsal_turn")
+TABLES = (
+    "practice_attempt",
+    "rehearsal_session",
+    "rehearsal_turn",
+    "match_log",
+    "live_session",
+    "live_event",
+    "selection_audit",
+)
 
 _log = logging.getLogger(__name__)
 _tracer = trace.get_tracer("podium.retention")
@@ -39,7 +51,8 @@ def purge_expired(store: Any, days: int, now: datetime | None = None) -> dict[st
         for table in TABLES:
             span.set_attribute(f"podium.purged.{table}", int(counts.get(table, 0)))
     _log.info(
-        "retention purge (%d days): practice_attempt=%d rehearsal_session=%d rehearsal_turn=%d",
+        "retention purge (%d days): practice_attempt=%d rehearsal_session=%d rehearsal_turn=%d match_log=%d "
+        "live_session=%d live_event=%d selection_audit=%d",
         days,
         *(int(counts.get(t, 0)) for t in TABLES),
     )

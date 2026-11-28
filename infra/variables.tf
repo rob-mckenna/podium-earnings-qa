@@ -227,7 +227,7 @@ variable "transcribe_model" {
   }
 }
 
-# Not in the original SQUAD_BOOTSTRAP.md 9.3: live mode (M5) streams audio through the Realtime API, which needs a realtime-only transcription model.
+# Not in the original SQUAD_BOOTSTRAP.md 9.3: live mode (M6) streams audio through the Realtime API, which needs a realtime-only transcription model.
 variable "realtime_transcribe_model" {
   description = "Realtime-only transcription deployment (REALTIME_TRANSCRIBE_DEPLOYMENT) for live mode. Not usable for the REST transcribe endpoint."
   type = object({
@@ -239,6 +239,25 @@ variable "realtime_transcribe_model" {
   default = {
     name     = "gpt-realtime-whisper"
     version  = "2026-05-06"
+    sku      = "GlobalStandard"
+    capacity = 1
+  }
+}
+
+# Not in SQUAD_BOOTSTRAP.md 9.3 (#78): a second realtime transcription deployment to compare against
+# realtime_transcribe_model. Additive only; REALTIME_TRANSCRIBE_DEPLOYMENT is unchanged. null = not deployed.
+variable "realtime_transcribe_alt_model" {
+  description = "Optional comparison realtime transcription deployment (REALTIME_TRANSCRIBE_DEPLOYMENT_ALT), for example gpt-live-transcribe. Set to null where the region does not offer it."
+  type = object({
+    name     = string
+    version  = string
+    sku      = string
+    capacity = number
+  })
+  nullable = true
+  default = {
+    name     = "gpt-live-transcribe"
+    version  = "2026-07-28"
     sku      = "GlobalStandard"
     capacity = 1
   }

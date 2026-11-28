@@ -231,6 +231,7 @@ resource "azurerm_private_endpoint" "foundry" {
     azurerm_cognitive_deployment.realtime_transcribe,
     azurerm_cognitive_deployment.transcribe,
     azurerm_cognitive_deployment.gpt_live,
+    azurerm_cognitive_deployment.realtime_transcribe_alt,
     azurerm_private_dns_zone_virtual_network_link.this,
   ]
 }

@@ -1,1 +1,1 @@
-"""Live call assist: session, script_player, transcribe, segmenter, reminders, tracker (M6). Not in M0."""
+"""Live call assist (M6): the session pipeline, its clocks and the scripted transcript source."""

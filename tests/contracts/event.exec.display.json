@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "event.exec.display.json",
+  "title": "Show an approved block on the Executive view; sent only after a human confirms or overrides",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "exec.display"
+    },
+    "data": {
+      "$ref": "#/$defs/data"
+    }
+  },
+  "$defs": {
+    "data": {
+      "type": "object",
+      "required": [
+        "block_id",
+        "display_id",
+        "part",
+        "question_id"
+      ],
+      "properties": {
+        "question_id": {
+          "$ref": "common.json#/$defs/question_id"
+        },
+        "part": {
+          "$ref": "common.json#/$defs/part"
+        },
+        "block_id": {
+          "$ref": "common.json#/$defs/block_id"
+        },
+        "display_id": {
+          "$ref": "common.json#/$defs/display_id"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

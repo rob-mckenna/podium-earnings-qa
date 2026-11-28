@@ -1,0 +1,105 @@
+/* IR live console: iPad landscape first, 44px touch targets. */
+[hidden] { display: none !important; }
+.live-ir header.ir-head, .live-ir main.ir-main { max-width: 1400px; }
+.ir-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 0 auto; }
+.ir-head h1 { margin-right: auto; }
+body.live-ir { font-size: 18px; }
+.live-ir button, .live-ir .btn {
+  min-height: 44px; min-width: 44px; padding: 0 14px; font: inherit;
+  border: 2px solid var(--blue); border-radius: 6px; background: transparent;
+  color: var(--text); cursor: pointer; display: inline-flex; align-items: center; text-decoration: none;
+}
+.live-ir button.primary, .live-ir button[aria-pressed="true"] { background: var(--blue); }
+.live-ir button.danger { border-color: #ff8c00; }
+.live-ir button:disabled { opacity: 0.5; cursor: default; }
+.live-ir :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.live-ir input[type="text"], .live-ir input[type="search"] {
+  min-height: 44px; padding: 0 12px; font: inherit; border: 2px solid var(--blue); border-radius: 6px;
+  background: #fff; color: var(--navy);
+}
+.form-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 8px 0; }
+.exec-link input { flex: 1 1 320px; min-width: 0; }
+.hint { font-size: 0.85em; opacity: 0.85; margin: 4px 0; }
+#error, #gate-msg, #audit-warn, .override-msg { color: #ffb3b3; border-left: 4px solid #ff8c00; padding-left: 8px; }
+.panel { border: 1px solid var(--blue); border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; }
+.panel h2 { margin: 0 0 8px; font-size: 1.05em; color: var(--accent); }
+.status { margin: 0 0 8px; font-weight: 600; }
+.mic { border-top: 1px solid rgba(255, 255, 255, 0.15); margin-top: 8px; padding-top: 8px; }
+.mic h3 { margin: 0 0 4px; font-size: 1em; color: var(--accent); }
+.mic p { margin: 4px 0; }
+.mic-on {
+  display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 16px;
+  background: #b3261e; color: #fff; font-weight: 700;
+}
+.mic-dot { width: 12px; height: 12px; border-radius: 50%; background: #fff; }
+.workspace {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr); gap: 16px; align-items: start;
+}
+.transcript { list-style: none; margin: 0; padding: 0; max-height: 60vh; overflow-y: auto; font-size: 0.9em; }
+.segment { padding: 4px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
+.segment.partial { opacity: 0.7; font-style: italic; }
+.segment .who { font-weight: 600; color: var(--accent); text-transform: capitalize; }
+.segment .marker { opacity: 0.7; }
+.question { border: 1px solid var(--blue); border-radius: 8px; padding: 12px; margin-bottom: 16px; }
+.question:not(.status-open) { opacity: 0.85; }
+.question h3 { margin: 0 0 4px; font-size: 1em; color: var(--accent); }
+.question-text { margin: 0 0 8px; }
+.part { border-top: 1px solid rgba(255, 255, 255, 0.15); padding-top: 8px; margin-top: 8px; }
+.part h4 { margin: 0 0 4px; font-size: 0.9em; text-transform: none; }
+.part-text { margin: 0 0 6px; font-style: italic; }
+.proposal .disclosure.proposal-label button.disclosure-toggle { font-weight: 600; font-size: 0.9em; }
+.proposal .meta { margin: 0 0 6px; font-size: 0.85em; }
+.badges { display: flex; flex-wrap: wrap; align-items: center; }
+.badge { display: inline-block; padding: 2px 10px; border-radius: 12px; background: var(--accent); color: var(--navy); font-size: 0.8em; margin: 0 8px 8px 0; }
+.bullets { margin: 4px 0 8px; padding-left: 24px; }
+.bullets li { margin-bottom: 4px; }
+.abstain { border-left: 4px solid #ff8c00; padding: 4px 0 4px 12px; margin: 4px 0; }
+/* M6 C0 "Searching…": a quiet in-place line, no layout jump when the proposal replaces it. */
+.searching { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 4px 0; color: var(--accent); }
+.spinner {
+  flex: none; width: 18px; height: 18px; border-radius: 50%;
+  border: 3px solid rgba(80, 230, 255, 0.3); border-top-color: var(--accent);
+  animation: podium-spin 0.9s linear infinite;
+}
+@keyframes podium-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation: none; border-color: var(--accent); }
+}
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+.link-list { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; padding: 0; list-style: none; }
+.plain { list-style: none; margin: 0; padding: 0; }
+.plain > li { padding: 6px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
+.reminder .title { margin: 0; font-weight: 600; color: var(--accent); }
+.reminder.severity-warning .title { color: #ffd8a8; }
+.reminder p { margin: 0 0 4px; }
+.latency, .audit { width: 100%; border-collapse: collapse; font-size: 0.8em; }
+.latency th, .latency td, .audit th, .audit td { text-align: left; padding: 4px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
+details summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--accent); font-weight: 600; }
+dialog#override {
+  width: min(720px, 95vw); max-height: 90vh; border: 2px solid var(--blue); border-radius: 8px;
+  background: var(--navy); color: var(--text); padding: 16px;
+}
+dialog#override::backdrop { background: rgba(0, 0, 0, 0.6); }
+#override-search { width: 100%; margin: 4px 0 8px; }
+.override-results { list-style: none; margin: 0; padding: 0; max-height: 35vh; overflow-y: auto; display: grid; gap: 6px; }
+.override-results button { width: 100%; text-align: left; justify-content: flex-start; }
+.override-preview { margin-top: 8px; }
+@media (max-width: 1100px) {
+  /* Lead #95 item 7: reminders stay in the left column under the transcript, so Show to executive is one tap
+     away instead of below the whole question list. */
+  .workspace {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    grid-template-rows: auto 1fr;
+    grid-template-areas: "transcript questions" "side questions";
+  }
+  .transcript-panel { grid-area: transcript; }
+  .questions-panel { grid-area: questions; }
+  .side { grid-area: side; }
+}
+@media (max-width: 760px) {
+  .workspace { grid-template-columns: 1fr; grid-template-rows: none; grid-template-areas: none; }
+  .transcript-panel, .questions-panel, .side { grid-area: auto; }
+}
