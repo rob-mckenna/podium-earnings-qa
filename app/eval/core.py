@@ -23,6 +23,7 @@ import json
 import logging
 import math
 import re
+import subprocess
 import threading
 import time
 from collections import deque
@@ -47,6 +48,7 @@ RETRIEVERS = ("search", "pgvector")
 RETRIEVER_CHOICES = ("search", "pgvector", "both")
 REQUEST_ITEM_ID = re.compile(r"^(E-[0-9]{3}|PA-[0-9]{3})$")
 BASELINE_PATH = Path(__file__).with_name("baseline.json")
+REPO_ROOT = Path(__file__).resolve().parents[2]
 DATA_FILES = {
     "eval_set_sha256": ("eval_set.jsonl", "jsonl"),
     "practice_answers_sha256": ("practice_answers.jsonl", "jsonl"),
@@ -54,6 +56,22 @@ DATA_FILES = {
 }
 _tracer = trace.get_tracer("podium.eval")
 _log = logging.getLogger("app.eval")
+
+
+def git_sha() -> str | None:
+    """The checkout's short commit for the run record (None outside a git checkout)."""
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "--short=12", "HEAD"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out if out and all(c in "0123456789abcdef" for c in out) else None
 
 
 # ---------------------------------------------------------------- pacer
@@ -64,7 +82,12 @@ class ChatPacer:
 
     `admit(n)` waits until `n` more calls fit and reserves them; the paced adapters then spend the reservation
     without waiting. A call beyond the reservation (a suite that under-declared) still waits for room, so the
-    limit always holds, and is counted in `in_call_waits` (tests require 0).
+    limit always holds, and is counted in `unreserved_calls` (and in `in_call_waits` when it had to wait;
+    tests require both 0).
+
+    `enforce=False` (MOCK_AZURE: no service limit to respect) skips the sleeps only: every reservation, call
+    and counter is kept, and a wait that would have happened is counted in `skipped_waits` (and
+    `in_call_waits`).
     """
 
     def __init__(
@@ -74,11 +97,13 @@ class ChatPacer:
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
         window_s: float = PACER_WINDOW_S,
+        enforce: bool = True,
     ) -> None:
         if max_per_min < 1:
             raise ValueError("max_per_min must be >= 1")
         self.max_per_min = max_per_min
         self.window_s = window_s
+        self.enforce = enforce
         self._clock, self._sleep = clock, sleep
         self._calls: deque[float] = deque()
         self._credit = 0
@@ -87,6 +112,8 @@ class ChatPacer:
         self.waits = 0
         self.waited_s = 0.0
         self.in_call_waits = 0
+        self.unreserved_calls = 0
+        self.skipped_waits = 0
         self.times: list[float] = []  # call times, for tests and the report
 
     def _prune(self, now: float) -> None:
@@ -104,6 +131,11 @@ class ChatPacer:
                     return
                 # floor: float rounding can leave a wait below the clock's resolution, which would never end
                 wait = max(self._calls[excess - 1] + self.window_s - now, 1e-6)
+                if not self.enforce:
+                    self.skipped_waits += 1
+                    if in_call:
+                        self.in_call_waits += 1
+                    return
             with _tracer.start_as_current_span(
                 "eval.pacer.wait", attributes={"eval.wait_ms": int(wait * 1000), "eval.in_call": in_call}
             ):
@@ -127,6 +159,8 @@ class ChatPacer:
             if has_credit:
                 self._credit -= 1
         if not has_credit:
+            with self._lock:
+                self.unreserved_calls += 1
             self._wait_for_room(1, in_call=True)
         with self._lock:
             now = self._clock()
@@ -575,13 +609,16 @@ class EvalRunner:
         git_sha: str | None = None,
         pause: Callable[[], bool] | None = None,
         pause_poll_s: float = 1.0,
+        pace_waits: bool | None = None,
     ) -> None:
         self.settings, self.adapters, self.store, self.suites = settings, adapters, store, dict(suites)
         self.clock, self.sleep, self.now = clock, sleep, now
         self.item_timeout_s = item_timeout_s
         self.git_sha = git_sha
         self.pause, self.pause_poll_s = pause, pause_poll_s  # D6: hold between items while this is true
-        self.pacer = ChatPacer(settings.eval_max_chat_per_min, clock=clock, sleep=sleep)
+        # MOCK_AZURE has no service limit: the pacer keeps its accounting but skips the waits (default)
+        enforce = (not settings.mock_azure) if pace_waits is None else pace_waits
+        self.pacer = ChatPacer(settings.eval_max_chat_per_min, clock=clock, sleep=sleep, enforce=enforce)
         self._stop = threading.Event()
         self._executor: concurrent.futures.ThreadPoolExecutor | None = None
         self.final_error: str | None = None  # error class when the terminal status could not be recorded
@@ -890,7 +927,7 @@ def markdown(detail: Mapping[str, Any]) -> str:
         f"- Status: {detail['status']}"
         + (f" ({detail['error_class']})" if detail.get("error_class") else "")
         + f" · verdict: {detail['verdict'] or 'n/a'}",
-        f"- Items: {'all (pinned set)' if detail['item_ids'] is None else ', '.join(detail['item_ids'])}"
+        f"- Items: {', '.join(ids) if (ids := detail.get('item_ids')) is not None else 'all (pinned set)'}"
         f" · baseline: {detail['baseline'] or 'not comparable'}",
         f"- Mock Azure: {detail['mock_azure']} · git: {detail['git_sha'] or 'unknown'}"
         f" · progress: {detail['progress']['done']}/{detail['progress']['total']}",

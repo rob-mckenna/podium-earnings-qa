@@ -27,12 +27,14 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+import app.eval.retrieval  # noqa: F401  (registers the retrieval suite; S2)
 from app.auth import Principal, require_roles
 from app.eval import core
 from app.eval.core import EvalRunner, EvalStartError, RunOptions, build_suites, run_detail, run_summary
-from app.eval.store import EvalBusy, utc_now
+from app.eval.store import EvalBusy, eval_store, utc_now
 
 router = APIRouter()
 _log = logging.getLogger("app.eval")
@@ -133,8 +135,6 @@ class EvalService:
 
     def store(self) -> Any:
         """The app's eval store: PostgreSQL over the app's pool on Azure (no pool of its own), else memory."""
-        from app.eval.__main__ import eval_store
-
         with self._lock:
             state = self.app.state
             if getattr(state, "eval_store", None) is None:
@@ -163,9 +163,7 @@ class EvalService:
 
     def git_sha(self) -> str | None:
         if self._git_sha is None:
-            from app.eval.__main__ import git_sha
-
-            self._git_sha = (git_sha(),)
+            self._git_sha = (core.git_sha(),)
         return self._git_sha[0]
 
     def start(self, options: RunOptions) -> str:
@@ -256,11 +254,19 @@ async def start_run(request: Request, _: Principal = _admin) -> dict[str, str]:
     except InvalidRequest:
         raise _error(422, "invalid_request") from None
     settings = request.app.state.settings
-    if req.item_ids is not None:
-        known = await asyncio.to_thread(committed_ids, settings.data_path)
-        if not set(req.item_ids) <= known:
-            raise _error(422, "unknown_item")
-    run_id = await asyncio.to_thread(_service(request).start, _options(req, settings))
+    try:
+        if req.item_ids is not None:
+            known = await asyncio.to_thread(committed_ids, settings.data_path)
+            if not set(req.item_ids) <= known:
+                raise _error(422, "unknown_item")
+        run_id = await asyncio.to_thread(_service(request).start, _options(req, settings))
+    except HTTPException:
+        raise
+    except Exception as exc:
+        # A database error's message can quote SQL parameters, and an unhandled one would be logged with its
+        # traceback by the server: answer the app's generic 500 here and log the class only.
+        _log.error("eval run start failed (%s)", type(exc).__name__)
+        return PlainTextResponse("Internal Server Error", status_code=500)
     return {"run_id": run_id, "status": "queued"}
 
 

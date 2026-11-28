@@ -17,13 +17,12 @@ was rejected (another process already finished it). Exit 3 prints the error clas
 from __future__ import annotations
 
 import argparse
-import subprocess
 import sys
 from pathlib import Path
-from typing import Any
 
 import app.eval.retrieval  # noqa: F401  (registers the retrieval suite with the core)
-from app.eval.core import REQUEST_ITEM_ID, RETRIEVER_CHOICES, ROW_SUITES
+from app.eval.core import REQUEST_ITEM_ID, RETRIEVER_CHOICES, ROW_SUITES, git_sha
+from app.eval.store import eval_store
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -66,30 +65,6 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--clock", choices=["real", "virtual"], default="real")
     p.add_argument("--out", help="report path without suffix (default eval-results/<suite>-<UTC stamp>)")
     return p.parse_args(argv)
-
-
-def git_sha() -> str | None:
-    try:
-        out = subprocess.run(
-            ["git", "rev-parse", "--short=12", "HEAD"],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=True,
-        ).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return out if out and all(c in "0123456789abcdef" for c in out) else None
-
-
-def eval_store(settings: Any, adapters: Any, persist: bool) -> Any:
-    from app.eval.store import InMemoryEvalStore, PostgresEvalStore
-
-    db = getattr(adapters.store, "db", None)
-    if persist and not settings.mock_azure and db is not None:
-        return PostgresEvalStore(db)
-    return InMemoryEvalStore()
 
 
 def recover() -> int:

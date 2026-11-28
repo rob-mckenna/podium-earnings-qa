@@ -1025,9 +1025,10 @@ denominator and its target are in `app/eval/METRICS.md`; the pinned item lists a
 
 - `POST /api/eval/run` `{suite, retriever, repeats?, item_ids?}` → **202** `{run_id, status: "queued"}`.
   `suite` is `retrieval` | `grading` | `live` | `all`; `retriever` is `search` | `pgvector` | `both`; `repeats`
-  1–10 (default `EVAL_DEFAULT_REPEATS`); `item_ids` (optional; null or absent = the full pinned set) lists committed
-  IDs only: `E-nnn` for `retrieval`, `PA-nnn` for `grading`, either for `all`, never for `live` (the live suite always
-  plays both scripts). No question text, context block, `origin` or other field is accepted (#82; the schema is
+  1–10 (default `EVAL_DEFAULT_REPEATS`); `item_ids` (optional; **omit it** for the full pinned set: a `null` value is
+  rejected as `invalid_request`, and a client treats an absent `item_ids` as all items) lists committed IDs only:
+  `E-nnn` for `retrieval`, `PA-nnn` for `grading`, either for `all`, never for `live` (the live suite always plays
+  both scripts). No question text, context block, `origin` or other field is accepted (#82; the schema is
   closed). The run is a background task off the event loop; the call returns as soon as the run is queued.
 - `GET /api/eval/runs` → `{runs}`: the newest 50 run summaries.
 - `GET /api/eval/runs/{id}?offset=&limit=` → the run, its allowlisted `config` snapshot, `metrics` and one page of

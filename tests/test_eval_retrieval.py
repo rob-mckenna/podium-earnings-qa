@@ -10,6 +10,7 @@ mock adapters and hold redirect recall at 100% and every other figure at its mea
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -31,6 +32,12 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 ITEMS = rs.load_items(DATA_DIR)
 BY_QUESTION = {item["question"]: item_id for item_id, item in ITEMS.items()}
 FLOORS = [0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8]
+METRICS_MD = (DATA_DIR.parent / "app" / "eval" / "METRICS.md").read_text(encoding="utf-8")
+
+
+def rs_metrics_section(start: str, end: str) -> str:
+    text = METRICS_MD[METRICS_MD.index(start) :]
+    return text[: text.index(end)] if end in text else text
 
 
 # ---------------------------------------------------------------- scripted core
@@ -63,8 +70,8 @@ def abstain(*, cands=(), final=None, picked=None, conf=0.0, timings=None):
     }
 
 
-def rule(block, rule_id="RULE-01"):
-    return {"kind": "rule", "block": block, "rule_id": rule_id, "timings": None}
+def rule(block, rule_id="RULE-01", timings=None):
+    return {"kind": "rule", "block": block, "rule_id": rule_id, "timings": timings}
 
 
 def _part(spec: dict[str, Any], i: int, retriever: str, mode: str) -> tuple[PartResult, dict[str, Any]]:
@@ -394,7 +401,7 @@ def test_stage_percentiles_are_nearest_rank_over_answered_and_abstained_parts():
 
     script = {
         "E-018": [answer("FQ-016", timings=t(10))],
-        "E-019": [abstain(timings=t(20))],
+        "E-019": [abstain(cands=[("FQ-020", 0.3)], timings=t(20))],
         "E-021": [answer("FQ-017", timings=t(40))],
         "E-022": [answer("FQ-017", timings=t(30))],
         "E-115": RuntimeError("boom"),  # error rows carry no timings
@@ -414,6 +421,44 @@ def test_stage_percentiles_are_nearest_rank_over_answered_and_abstained_parts():
     assert [s["value"] for s in p95["per_repeat"]] == [110, 110]
     assert p95["pooled"] == {"value": 110, "num": None, "den": 22}
     assert first(r.metrics, "stage_p50_ms", stage="total_ms") == (None, 11, 60)
+
+
+def test_stage_percentiles_leave_out_the_stages_a_part_did_not_run():
+    """RetrievalCore reports every stage, 0 ms when it did not run (#150 note 1)."""
+
+    def t(embed, search, pick, total):
+        stages = (1, 2, embed, search, pick, 5, total)
+        names = ("rules_ms", "split_ms", "embed_ms", "search_ms", "pick_ms", "pg_ms", "total_ms")
+        return dict(zip(names, stages, strict=True))
+
+    script = {
+        "E-081": [rule("FQ-R01", timings=t(0, 0, 0, 8))],  # rule redirects: no embed, search or pick
+        "E-082": [rule("FQ-R01", timings=t(0, 0, 0, 9))],
+        "E-018": [answer("FQ-016", timings=t(7, 9, 11, 40))],
+        "E-105": [abstain(timings=t(6, 8, 0, 20))],  # retrieval found nothing: no pick
+    }
+    r = run(script, list(script))
+    assert first(r.metrics, "stage_p50_ms", stage="search_ms") == (None, 2, 8)
+    assert first(r.metrics, "stage_p50_ms", stage="embed_ms") == (None, 2, 6)
+    assert first(r.metrics, "stage_p50_ms", stage="pick_ms") == (None, 1, 11)
+    for stage in ("rules_ms", "pg_ms", "total_ms"):
+        assert metric(r.metrics, "stage_p50_ms", stage=stage)["per_repeat"][0]["den"] == 4, stage
+    assert metric(r.metrics, "stage_p95_ms", stage="search_ms")["pooled"]["den"] == 2
+    assert row_of(r.rows, "E-081")["timings"]["search_ms"] == 0  # the stored row is unchanged
+
+
+def test_with_no_final_block_the_top_score_is_the_highest_scoring_candidate():
+    """METRICS.md §3: the guards left no final block, so nothing is promoted above the best score."""
+    script = {"E-019": [abstain(cands=[("FQ-020", 0.4), ("FQ-001", 0.6)], picked="FQ-020", conf=0.5)]}
+    actual = row_of(run(script, list(script)).rows, "E-019")["actual"]
+    assert (actual["top_block_id"], actual["top_score"]) == ("FQ-001", 0.6)
+    assert [c["block_id"] for c in actual["candidates"]] == ["FQ-001", "FQ-020"]
+
+
+def test_the_floor_sweep_report_says_it_pools_every_repeat():
+    script = {"E-018": [answer("FQ-016")], "E-105": [abstain(cands=[("FQ-020", 0.4)])]}
+    md = core.markdown(run(script, list(script), repeats=3).detail)
+    assert "## #84 floor sweep (advisory, in-sample, pooled across all 3 repeats;" in md
 
 
 # ---------------------------------------------------------------- A/B, stability, flags
@@ -509,7 +554,91 @@ def test_targets_follow_metrics_md_section_7():
     assert azure[("multi_part_coverage", "lenient")]["value"] == 0.8
     assert ("top1", "strict") not in azure  # strict is shown, never judged
     assert set(mock) == {("confident_wrong", None), ("redirect_recall", None)}
+    assert mock[("confident_wrong", None)] == {
+        "op": "<=",
+        "value": 6,
+        "judged_on": "every_repeat",
+        "scope": "mock",
+    }
     assert metric(r.metrics, "confident_wrong")["target"]["scope"] == "mock"
+
+
+# Rob's named mock ceiling (METRICS.md §7, #8). Pinned here: adding an ID needs Rob's approval and this edit.
+NAMED_MOCK_CEILING = {"E-032", "E-049", "E-059", "E-094", "E-095", "E-101"}
+
+
+def test_the_mock_confident_wrong_ceiling_is_exactly_robs_six_items():
+    assert frozenset(NAMED_MOCK_CEILING) == rs.MOCK_CONFIDENT_WRONG_CEILING
+    section = rs_metrics_section("## 7. Targets", "\n## 8.")
+    named = set(re.findall(r"E-[0-9]{3}", section))
+    assert named == NAMED_MOCK_CEILING
+    assert all(ITEMS[i]["kind"] != "multi_part" for i in NAMED_MOCK_CEILING)
+
+
+def _wrong(item_id: str) -> dict:
+    allowed = {ITEMS[item_id]["expected_id"], *(ITEMS[item_id].get("acceptable_ids") or [])}
+    return answer(next(b for b in ("FQ-001", "FQ-002") if b not in allowed))
+
+
+@pytest.mark.parametrize(
+    ("mock_azure", "wrong_items", "verdict"),
+    [
+        (True, ["E-032", "E-101"], "pass"),  # inside the named ceiling
+        (True, ["E-032", "E-018"], "fail"),  # E-018 is outside it, even though 2 <= 6
+        (True, ["E-019"], "fail"),
+        (False, ["E-032"], "fail"),  # Azure stays = 0
+    ],
+)
+def test_a_mock_run_passes_confident_wrong_only_inside_the_named_ceiling(mock_azure, wrong_items, verdict):
+    settings = make_settings() if mock_azure else make_settings(mock_azure=False, auth_mode="easyauth")
+    script = {i: [_wrong(i)] for i in wrong_items}
+    script["E-021"] = [answer("FQ-017")]
+    r = run(script, list(script), repeats=2, settings=settings)
+    row = metric(r.metrics, "confident_wrong")
+    assert [s["num"] for s in row["per_repeat"]] == [len(wrong_items)] * 2
+    assert row["verdict"] == verdict
+    if verdict == "fail":
+        assert r.detail["verdict"] == "fail"
+
+
+def _margin_suite(blocks_by_margin: dict, seen: list):
+    """A suite factory whose scripted core answers E-049 (expects FQ-020) by the margin it was given."""
+
+    def factory(settings, adapters):
+        seen.append(settings.family_margin_pgvector)
+
+        def core_factory(a, s):
+            block = blocks_by_margin[s.family_margin_pgvector]
+            return ScriptedCore(a, {"E-049": [answer(block)]}, [])
+
+        return rs.RetrievalSuite(settings, items=ITEMS, core_factory=core_factory)
+
+    return factory
+
+
+def test_an_item_can_be_rerun_at_an_overridden_margin_without_changing_the_default():
+    settings, seen = make_settings(), []
+    factory = _margin_suite({0.005: "FQ-001", 0.02: "FQ-020"}, seen)
+    runs = rs.rerun_item(
+        settings, fake_adapters(), "E-049", repeats=2, suite_factory=factory, family_margin_pgvector=0.02
+    )
+    assert [[r["actual"]["outcome"] for r in rows] for rows in runs] == [["correct"], ["correct"]]
+    assert seen == [0.02] and settings.family_margin_pgvector == 0.005
+    assert rs.PREVIOUS_FAMILY_MARGIN_PGVECTOR == 0.02
+
+
+@pytest.mark.parametrize(
+    ("current", "previous", "caused"),
+    [
+        ("FQ-001", "FQ-020", True),  # wrong now, gone at 0.02: caused by the margin (METRICS.md §8)
+        ("FQ-001", "FQ-001", False),  # wrong at 0.02 too: not caused
+        ("FQ-001", "FQ-002", False),  # a different wrong answer at 0.02 is still wrong
+        ("FQ-020", "FQ-001", False),  # not wrong now: nothing to revert
+    ],
+)
+def test_a_revert_needs_the_wrong_answer_to_disappear_at_the_previous_margin(current, previous, caused):
+    factory = _margin_suite({0.005: current, 0.02: previous}, [])
+    assert rs.margin_caused_wrong(make_settings(), fake_adapters(), "E-049", suite_factory=factory) is caused
 
 
 def test_metrics_rows_and_the_run_detail_match_the_contract():
@@ -557,9 +686,9 @@ MOCK_FLOORS = {
         ("abstain_precision", None): 10 / 80,
     },
 }
-# The mock's confident-wrong parts (both retrievers). METRICS.md §7 sets mock confident-wrong = 0 every
-# repeat; these six are lexical-mock artefacts (open question for Rob), held as a ceiling: none may be added.
-MOCK_WRONG = {("E-032", 0), ("E-049", 0), ("E-059", 0), ("E-094", 0), ("E-095", 0), ("E-101", 0)}
+# The mock's confident-wrong parts (both retrievers): lexical-mock artefacts, Rob's named ceiling (METRICS.md
+# §7). A wrong part outside it fails the run; none may be added without Rob's approval.
+MOCK_WRONG = {(i, 0) for i in NAMED_MOCK_CEILING}
 
 
 @pytest.fixture(scope="module")
@@ -604,6 +733,12 @@ def test_mock_figures_hold_their_measured_regression_floors(mock_run, retriever)
         if r["retriever"] == retriever and r["actual"]["outcome"] == "wrong"
     }
     assert wrong <= MOCK_WRONG, sorted(wrong - MOCK_WRONG)
+
+
+@pytest.mark.parametrize("retriever", ["search", "pgvector"])
+def test_the_mock_run_passes_confident_wrong_on_the_named_ceiling(mock_run, retriever):
+    row = metric(mock_run.metrics, "confident_wrong", retriever=retriever)
+    assert row["verdict"] == "pass" and row["max"] <= len(NAMED_MOCK_CEILING)
 
 
 def test_mock_run_is_deterministic_across_repeats(mock_run):
