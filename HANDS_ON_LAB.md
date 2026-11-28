@@ -458,7 +458,10 @@ the transcript arrives after each pause (the app commits the audio itself; there
 **Analyst** first: microphone transcripts carry no speaker, so IR's speaker buttons say who is talking. In mock
 mode each pause transcribes as the next SIM-A line, so any speech works. A microphone session shows the input as
 *unavailable* until the microphone is connected and transcription is up. If transcription drops, the console
-shows the input as *reconnecting* (it retries with backoff) and audio is dropped until it is back. Each
+shows the input as *reconnecting* (it retries with backoff) and audio is dropped until it is back. A call can
+outlast the service's 60-minute transcription session: about 5 minutes before the limit the app opens a new
+session and moves the audio to it at the next pause, with no gap, so the input stays *ok*. If renewal keeps
+failing, the app logs a warning and the expiry falls back to *reconnecting*. Each
 detected question is logged to `match_log` with mode `live` and deleted after `ATTEMPT_RETENTION_DAYS`
 (Module 4). The session itself (`live_session`), its event log including partial transcripts (`live_event`)
 and the Audit rows (`selection_audit`) are deleted after the same window; transcripts never appear in the logs.
