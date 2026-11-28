@@ -340,28 +340,34 @@ State is **local** by default (`terraform.tfstate` in `infra/`). The `.gitignore
 The configuration writes no secrets to state. State still holds resource IDs, principal IDs and the Application
 Insights connection string, so keep it private.
 
-**Never create a storage account for state**, not in this configuration and not by hand for this demo
-(guardrail 8). Options that respect the storage policy:
+**No storage account is ever created in this configuration** (guardrail 8; the preflight `infra/` storage check
+stays). The one exception is a single network-isolated, state-only account from its own root
+`bootstrap/state/` ([#145](https://github.com/rob-mckenna/podium-earnings-qa/issues/145)).
 
-1. **HCP Terraform / Terraform Enterprise, or the platform team's state service.** Add a `cloud {}` block, or the
-   backend they specify, in an uncommitted `backend.tf` or through `-backend-config`. Then run
-   `terraform init -migrate-state`.
-2. **An existing, platform-owned `azurerm` backend reached over a private endpoint from inside the network.** Use
-   it only if your platform team already runs one. Authenticate with Entra (`use_azuread_auth = true`), never
-   with access keys or SAS. Run Terraform from a host inside the network, for example a self-hosted runner or a
-   jump box. For example, `backend.hcl` (not committed) with `terraform init -backend-config=backend.hcl`:
+**Until state is migrated (interim rule):**
 
-   ```hcl
-   # providers.tf would need an empty `backend "azurerm" {}` block; keep values out of git.
-   resource_group_name  = "<platform state RG>"
-   storage_account_name = "<platform-owned state account>"
-   container_name       = "<container>"
-   key                  = "podium-demo.tfstate"
-   use_azuread_auth     = true
-   ```
+- Local state only. Back up `terraform.tfstate` (timestamped copy) before every `apply`.
+- One Terraform process at a time against this state; never `-lock=false`.
 
-With either option, keep the backend outside the demo resource group, because the demo's lifecycle must never
-own its own state.
+**Target: `azurerm` backend on the state-only account** (not built yet; tracked in #145). The account has public
+network access disabled, a blob private endpoint with `privatelink.blob.core.windows.net` linked to the VNet,
+shared key disabled (Entra only), blob versioning and soft delete, and a `CanNotDelete` lock. Terraform runs from
+the self-hosted GitHub Actions runner in the tools subnet (no public IP, managed identity, started on demand);
+agents may trigger the plan workflow, only the human runs apply. Backend values stay out of git, for example
+`backend.hcl` with `terraform init -backend-config=backend.hcl`:
+
+```hcl
+# providers.tf would need an empty `backend "azurerm" {}` block; keep values out of git.
+resource_group_name  = "<state RG from bootstrap/state/>"
+storage_account_name = "<state-only account from bootstrap/state/>"
+container_name       = "<container>"
+key                  = "podium-demo.tfstate"
+use_azuread_auth     = true
+```
+
+Migrate with `terraform init -migrate-state` from a verified backup, then confirm a no-change plan. Keep the
+backup until two clean plans. Not used: the `pg` backend (the server stops nightly, mixes state with app data)
+and HCP Terraform (state leaves the tenant).
 
 ## Egress and route-all (OQ-07)
 
