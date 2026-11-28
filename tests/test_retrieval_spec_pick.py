@@ -299,9 +299,19 @@ def test_a_guess_that_cannot_start_is_skipped_and_the_question_is_answered(adapt
     assert sorted(r["sub_index"] for r in rows(adapters, "no-thread")) == [0, 1]
 
 
-def test_every_guess_call_runs_under_the_live_call_budget(adapters):
+def test_every_guess_call_runs_under_the_live_call_budget(adapters, monkeypatch):
+    # The unused guess (body) is never waited for by the core, so join every guess thread before asserting.
+    runs: list[core_module._SpeculativePart0] = []
+    start = core_module._SpeculativePart0.start
+
+    def tracked_start(self, answer, kind):
+        start(self, answer, kind)
+        runs.append(self)
+
+    monkeypatch.setattr(core_module._SpeculativePart0, "start", tracked_start)
     adapters.splitter = Splitter(S11_P0, S11_P1)
     live(adapters, S11)
+    assert len(runs) == 2 and all(r.done.wait(5) for r in runs)
     assert len(adapters.picker.questions) == 3  # two guesses (clause, body) + part 1
     assert set(adapters.picker.budgets) == {LIVE_BUDGET}
     assert adapters.splitter.budgets == [LIVE_BUDGET]
