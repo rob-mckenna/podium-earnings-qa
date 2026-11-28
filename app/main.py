@@ -24,6 +24,8 @@ from app.collateral_api import REPO_ROOT
 from app.collateral_api import router as collateral_router
 from app.config import ROLES, Settings, get_settings
 from app.diag import ReadinessCache, network_report
+from app.eval.api import EvalService
+from app.eval.api import router as eval_router
 from app.ingest.pipeline import ingest_collateral
 from app.live.api import router as live_router
 from app.live.transport import close_all as close_live
@@ -51,9 +53,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         task = asyncio.create_task(
             run_retention(lambda: app.state.adapters.store, settings.attempt_retention_days)
         )
+        app.state.eval.schedule_recovery()  # M7 S5: runs left unfinished by a previous process
         try:
             yield
         finally:
+            await asyncio.to_thread(app.state.eval.shutdown)
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
@@ -64,6 +68,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.adapters = build_adapters(settings)
     app.state.rehearsals = {}
     app.state.live = {}
+    app.state.eval_store = None  # built on first use (app/eval/api.py); tests may swap one in
+    app.state.eval = EvalService(app)
 
     @app.middleware("http")
     async def api_no_store(request: Request, call_next):
@@ -134,6 +140,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(flashcards_router)
     app.include_router(rehearsal_router)
     app.include_router(live_router)
+    app.include_router(eval_router)
 
     if settings.ingest_on_startup and settings.mock_azure:
         path = Path(settings.collateral_pdf)

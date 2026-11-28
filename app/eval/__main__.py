@@ -5,10 +5,13 @@ repeat and a JSON + Markdown report; with `--store` the run is kept in the app s
 MOCK_AZURE is off). Until S4 registers the live suite in the core, `--suite live` runs the M6 harness
 (app/eval/live.py) with its `--runs/--scripts/--speed/--clock` options.
 
-`--store` refuses to start (`eval_busy`) while any stored run is `queued` or `running`. `python -m app.eval
---recover` is the explicit startup recovery (every `queued`/`running` run becomes `interrupted`).
+`--store` refuses to start (`eval_busy`) while any stored run is `queued` or `running`; the store creates
+the run atomically, so a CLI run and an API run (or two CLI runs) can never both be created. `python -m
+app.eval --recover` is the explicit recovery (every `queued`/`running` run becomes `interrupted`); the app
+runs the same recovery at startup. A run marked `interrupted` by another process stops before its next item.
 Exit codes: 0 succeeded without a failing verdict, 1 otherwise, 2 bad request or `eval_busy`, 3 the run's
-final status could not be recorded (another process already finished it; error class on stderr).
+status could not be recorded: it could not start (`queued -> running` rejected or failed) or its final status
+was rejected (another process already finished it). Exit 3 prints the error class only on stderr.
 """
 
 from __future__ import annotations
@@ -92,8 +95,8 @@ def eval_store(settings: Any, adapters: Any, persist: bool) -> Any:
 def recover() -> int:
     """Startup recovery: a run left `queued`/`running` by a crash is not running any more.
 
-    Only safe when no eval can be running elsewhere. M7 S5 calls the same store method from the app
-    lifespan (single instance); until then it is this explicit CLI action, never an implicit side effect.
+    Only safe when no eval can be running elsewhere. The app lifespan calls the same store method at
+    startup (single instance, app/eval/api.py); for the CLI it stays an explicit action.
     """
     from app.adapters.factory import build_adapters
     from app.config import Settings
@@ -108,8 +111,8 @@ def recover() -> int:
 def run_core(args: argparse.Namespace) -> int:
     from app.adapters.factory import build_adapters
     from app.config import Settings
-    from app.eval.core import EvalRunner, RunOptions, build_suites, write_report
-    from app.eval.store import utc_now
+    from app.eval.core import EvalRunner, EvalStartError, RunOptions, build_suites, write_report
+    from app.eval.store import EvalBusy, utc_now
 
     settings = Settings()
     live = args.suite in ("live", "all")
@@ -132,7 +135,16 @@ def run_core(args: argparse.Namespace) -> int:
         print("eval_busy", file=sys.stderr)
         return 2
     runner = EvalRunner(settings, adapters, store, suites, git_sha=git_sha())
-    detail = runner.run(options)
+    try:
+        run_id = runner.create(options)  # atomic: the busy check above can be stale
+    except EvalBusy:
+        print("eval_busy", file=sys.stderr)
+        return 2
+    try:
+        detail = runner.execute(run_id, options)
+    except EvalStartError as exc:
+        print(exc.error_class, file=sys.stderr)
+        return 3
     stamp = utc_now().strftime("%Y%m%dT%H%M%SZ")
     out = Path(args.out) if args.out else REPO_ROOT / "eval-results" / f"{args.suite}-{stamp}"
     json_path, md_path = write_report(detail, out)
