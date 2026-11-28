@@ -299,12 +299,26 @@ def test_section_6_defines_both_eval_tables_and_keeps_them_out_of_retention():
     model = _flat(_section("## 6. Data model", "## 7. "))
     for column in [
         "eval_run(id, suite, retriever, status, repeats, item_ids, created_at, started_at, ended_at,",
-        "git_sha, config jsonb, metrics jsonb, error_class)",
+        "git_sha, config jsonb, metrics jsonb, error_class, progress_done int, progress_total int)",
         "eval_result(id, run_id, suite, retriever, repeat, item_id, part, expected jsonb, actual jsonb, ok,",
         "ok_strict, timings jsonb)",
     ]:
         assert _flat(column) in model, column
     assert "never purged" in model
+
+
+def test_section_6_eval_run_columns_match_the_ddl():
+    from app.adapters.pg_schema import EVAL_DDL
+
+    model = _flat(_section("## 6. Data model", "## 7. "))
+    documented = re.search(r"eval_run\(([^)]*)\)", model)
+    assert documented
+    doc = [(c.split() + ["?"])[:2] for c in documented.group(1).split(",")]
+    run_ddl = next(s for s in EVAL_DDL if "TABLE IF NOT EXISTS eval_run" in s)
+    ddl = {line.split()[0]: line.split()[1].rstrip(",") for line in run_ddl.splitlines()[1:-1]}
+    assert [name for name, _ in doc] == list(ddl)
+    for name, typ in doc:  # a documented type must be the DDL type
+        assert typ == "?" or typ == ddl[name], name
 
 
 def _settings_rows() -> dict[str, str]:
