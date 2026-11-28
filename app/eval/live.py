@@ -3,12 +3,19 @@
 Replays `data/live_simulation_script.json` (SIM-A, SIM-B) through the same `LiveHandle` the S3 transport uses
 (the script runner on the input executor, IR actions on the control executor), on each retriever, N times.
 Per run it checks every `data/README.md` live behaviour and collects the `latency.sample` stages plus the
-retrieval stage timings of each `candidates.updated` part. The report gives p50/p95 per stage and the D2 gate.
+retrieval stage timings of each `candidates.updated` part. The report gives p50/p95 per stage and the §3.7
+split latency gate.
 
-D2 gate (Rob, #7): scripted mode on Azure, `search` retriever, at least 100 samples, p95 <= 2.5 s for question
-end (the last analyst final) to the first `candidates.updated` of the question (part 1). Per question that is
-`question_end_ms` (the end-detection silence wait) plus `candidates_emit_ms` of part 1 (splitter, retrieval,
-picker). Microphone latency (`asr_final_ms`, S4) is reported only and is not measured here.
+§3.7 split gate (Rob, 2026-11-26; supersedes the D2 "question end + part 1 emit <= 2.5 s" gate): scripted
+mode on Azure at x1, wall clock, `search` retriever (pgvector is reported, not gated). One sample per detected
+question: part 0's `candidates_emit_ms`, which runs from the question close (`question.closed`) to that part's
+`candidates.updated`, so the end-of-question silence wait (`question_end_ms`) is not in it. Questions are
+bucketed by the part count the server published in `question.detected` (not the script label):
+- single-part: p95 <= 2500 ms, valid only with at least 100 single-part samples;
+- multi-part: p95 <= 3500 ms; an empty bucket (n = 0) is not valid; PROVISIONAL while n < 30.
+Each bucket also reports last-word latency (`question_end_ms` + part 0's `candidates_emit_ms`), the number
+quoted externally, with p95 and max side by side. Microphone latency (`asr_final_ms`, S4) is reported only
+and is not measured here.
 
 The harness needs the app's data plane: in mock mode it runs offline; against Azure it runs where the app
 reaches its private endpoints (see the M6 S6 PR for the command). The report holds block, question and stage
@@ -37,9 +44,12 @@ from app.retrieval.core import RetrievalCore
 SCRIPTS = ("SIM-A", "SIM-B")
 RETRIEVERS = ("search", "pgvector")
 GATE_RETRIEVER = "search"
-GATE_TARGET_MS = 2500
-GATE_MIN_SAMPLES = 100
-GATE_METRIC = "question_end_to_first_candidate_ms"
+GATE_METRIC = "candidates_emit_ms"  # part 0, from the question close
+GATE_SINGLE_TARGET_MS = 2500
+GATE_SINGLE_MIN_SAMPLES = 100
+GATE_MULTI_TARGET_MS = 3500
+GATE_MULTI_MIN_SAMPLES = 1
+GATE_MULTI_PROVISIONAL_BELOW = 30
 SESSION_STAGES = ("asr_final_ms", "question_end_ms", "candidates_emit_ms", "exec_render_ms")
 NOT_MEASURED = {
     "asr_final_ms": "scripted mode has no speech recognition; microphone latency (S4) is reported only (D2)",
@@ -112,34 +122,101 @@ def summarize(values: Sequence[float]) -> dict[str, Any]:
     }
 
 
+def _is_multi(sample: dict[str, Any]) -> bool:
+    return sample["published_parts"] > 1
+
+
+def buckets(samples: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """§3.7 latency figures for one retriever: per published-part-count bucket, question-close latency (the
+    gate) and last-word latency (what the user perceives), each with n, p50, p95 and max; plus
+    `question_end_ms`, close latency bucketed by script label, and the label-vs-published mismatches."""
+    out: dict[str, Any] = {}
+    for name, multi in (("single", False), ("multi", True)):
+        chosen = [s for s in samples if _is_multi(s) is multi]
+        out[name] = {
+            "close": summarize([s["close_ms"] for s in chosen]),
+            "last_word": summarize([s["last_word_ms"] for s in chosen if s["last_word_ms"] is not None]),
+        }
+    out["question_end_ms"] = summarize(
+        [s["question_end_ms"] for s in samples if s["question_end_ms"] is not None]
+    )
+    labelled = [s for s in samples if s["labelled_parts"] is not None]
+    out["close_by_label"] = {
+        "single": summarize([s["close_ms"] for s in labelled if s["labelled_parts"] <= 1]),
+        "multi": summarize([s["close_ms"] for s in labelled if s["labelled_parts"] > 1]),
+    }
+    counts: dict[tuple[str, str, int, int], int] = {}
+    for s in labelled:
+        if s["labelled_parts"] != s["published_parts"]:
+            key = (s["script"], s["segment"], s["labelled_parts"], s["published_parts"])
+            counts[key] = counts.get(key, 0) + 1
+    out["mismatches"] = [
+        {"script": k[0], "segment": k[1], "labelled_parts": k[2], "published_parts": k[3], "runs": n}
+        for k, n in sorted(counts.items())
+    ]
+    return out
+
+
 def gate(
-    samples: Sequence[float], *, mock_azure: bool, clock: str, speed: int, retrievers: Iterable[str]
+    samples: Sequence[dict[str, Any]], *, mock_azure: bool, clock: str, speed: int, retrievers: Iterable[str]
 ) -> dict:
-    """The D2 gate on the `search` samples. It is valid only for a scripted run on Azure at speed 1 on the
-    wall clock (the 700 ms end-detection wait is script time) with at least 100 samples; otherwise `passed` is
-    None and `invalid_reasons` says why."""
+    """The §3.7 split gate on the `search` samples (see `latency`). It is valid only for a scripted run on
+    Azure at speed 1 on the wall clock, with at least 100 single-part samples, at least one multi-part sample
+    and every sample timed from a `question.closed`; otherwise `passed` is None and `invalid_reasons` says
+    why. A valid gate passes only when both buckets are within budget."""
     reasons = []
     if mock_azure:
-        reasons.append("MOCK_AZURE=true (D2 is measured on Azure)")
+        reasons.append("MOCK_AZURE=true (the gate is measured on Azure)")
     if clock != "real":
-        reasons.append("virtual clock (D2 needs wall-clock timing)")
+        reasons.append("virtual clock (the gate needs wall-clock timing)")
     if speed != 1:
-        reasons.append(f"speed x{speed} scales the end-detection wait (D2 needs x1)")
+        reasons.append(f"speed x{speed} scales the end-detection wait (the gate needs x1)")
     if GATE_RETRIEVER not in set(retrievers):
         reasons.append(f"the {GATE_RETRIEVER} retriever was not run")
-    if len(samples) < GATE_MIN_SAMPLES:
-        reasons.append(f"{len(samples)} samples (D2 needs at least {GATE_MIN_SAMPLES})")
-    stats = summarize(samples)
+    figures = buckets(samples)
+    single, multi = figures["single"], figures["multi"]
+    n_single, n_multi = single["close"]["n"], multi["close"]["n"]
+    if n_single < GATE_SINGLE_MIN_SAMPLES:
+        reasons.append(f"{n_single} single-part samples (the gate needs at least {GATE_SINGLE_MIN_SAMPLES})")
+    if n_multi < GATE_MULTI_MIN_SAMPLES:
+        reasons.append("no multi-part samples (an empty multi-part bucket is not valid, never a pass)")
+    unclosed = sum(not s["closed"] for s in samples)
+    if unclosed:
+        reasons.append(
+            f"{unclosed} sample(s) without a question.closed event (the gate is timed from the close)"
+        )
+
+    def within(bucket: dict[str, Any], target: int) -> bool | None:
+        p95 = bucket["close"]["p95"]
+        return None if p95 is None else p95 <= target
+
+    single_ok = within(single, GATE_SINGLE_TARGET_MS)
+    multi_ok = within(multi, GATE_MULTI_TARGET_MS)
     valid = not reasons
     return {
         "metric": GATE_METRIC,
+        "timed_from": "question.closed",
         "retriever": GATE_RETRIEVER,
-        "target_p95_ms": GATE_TARGET_MS,
-        "min_samples": GATE_MIN_SAMPLES,
-        **stats,
+        "single": {
+            "target_p95_ms": GATE_SINGLE_TARGET_MS,
+            "min_samples": GATE_SINGLE_MIN_SAMPLES,
+            **single,
+            "passed": single_ok,
+        },
+        "multi": {
+            "target_p95_ms": GATE_MULTI_TARGET_MS,
+            "min_samples": GATE_MULTI_MIN_SAMPLES,
+            "provisional_below": GATE_MULTI_PROVISIONAL_BELOW,
+            **multi,
+            "provisional": n_multi < GATE_MULTI_PROVISIONAL_BELOW,
+            "passed": multi_ok,
+        },
+        "question_end_ms": figures["question_end_ms"],
+        "close_by_label": figures["close_by_label"],
+        "mismatches": figures["mismatches"],
         "valid": valid,
         "invalid_reasons": reasons,
-        "passed": (stats["p95"] <= GATE_TARGET_MS) if valid else None,
+        "passed": bool(single_ok and multi_ok) if valid else None,
     }
 
 
@@ -435,13 +512,19 @@ def metrics(run: Run, script: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def latency(run: Run) -> tuple[dict[str, list[float]], list[float]]:
+def latency(
+    run: Run, script: dict[str, Any] | None = None
+) -> tuple[dict[str, list[float]], list[dict[str, Any]]]:
     """Per-stage samples (session stages from `latency.sample`, retrieval stages from each part's timings) and
-    the D2 gate samples: per question, question_end_ms + candidates_emit_ms of part 1."""
+    the §3.7 gate samples: one per detected question whose part 0 was published, in detection order, with
+    part 0's `candidates_emit_ms` from the close (`close_ms`), `question_end_ms`, their sum (`last_word_ms`),
+    the published part count and, given the script, the labelled part count."""
     stages: dict[str, list[float]] = {}
     end: dict[str, float] = {}
     first: dict[str, float] = {}
-    for frame in run.stream("ir"):
+    closed: set[str] = set()
+    ir = run.stream("ir")
+    for frame in ir:
         data = frame["data"]
         if frame["type"] == "latency.sample":
             stages.setdefault(data["stage"], []).append(data["value_ms"])
@@ -449,10 +532,37 @@ def latency(run: Run) -> tuple[dict[str, list[float]], list[float]]:
                 end[data["question_id"]] = data["value_ms"]
             elif data["stage"] == "candidates_emit_ms" and data["part"] == 0:
                 first[data["question_id"]] = data["value_ms"]
+        elif frame["type"] == "question.closed":
+            closed.add(data["question_id"])
         elif frame["type"] == "candidates.updated":
             for key, value in (data["result"].get("timings") or {}).items():
                 stages.setdefault(f"retrieval.{key}", []).append(value)
-    return stages, [end[q] + first[q] for q in end if q in first]
+    segments = _expected(script) if script else None
+    samples = []
+    for segment, question in _questions(ir).items():
+        question_id = question["question_id"]
+        if question_id not in first:
+            continue
+        labelled = None
+        if segments is not None:
+            expected = (segments.get(segment) or {}).get("expected") or {}
+            labelled = len(expected.get("parts") or []) if expected.get("is_question") else 0
+        wait = end.get(question_id)
+        samples.append(
+            {
+                "script": run.script_id,
+                "run": run.run,
+                "segment": segment,
+                "question_id": question_id,
+                "labelled_parts": labelled,
+                "published_parts": len(question["parts"]),
+                "closed": question_id in closed,
+                "close_ms": first[question_id],
+                "question_end_ms": wait,
+                "last_word_ms": None if wait is None else wait + first[question_id],
+            }
+        )
+    return stages, samples
 
 
 # --------------------------------------------------------------------------- the whole evaluation
@@ -483,7 +593,7 @@ async def evaluate(
     _ensure_collateral(adapters, settings)
     loaded = {s: load_script(settings.data_path, s) for s in scripts}
     detail: dict[str, Any] = {}
-    gate_samples: list[float] = []
+    gate_samples: list[dict[str, Any]] = []
     for retriever in retrievers:
         behaviours = {
             b: {"title": BEHAVIOURS[b], "runs": 0, "passed_runs": 0, "failures": []}
@@ -492,7 +602,7 @@ async def evaluate(
         }
         totals: dict[str, int] = {}
         stages: dict[str, list[float]] = {}
-        samples: list[float] = []
+        samples: list[dict[str, Any]] = []
         for n in range(1, runs + 1):
             for script_id in scripts:
                 run = await replay(
@@ -511,7 +621,7 @@ async def evaluate(
                     row["failures"] += [{"run": n, "script": script_id, "problem": p} for p in problems]
                 for key, value in metrics(run, loaded[script_id]).items():
                     totals[key] = totals.get(key, 0) + value
-                run_stages, run_gate = latency(run)
+                run_stages, run_gate = latency(run, loaded[script_id])
                 for stage, values in run_stages.items():
                     stages.setdefault(stage, []).extend(values)
                 samples += run_gate
@@ -526,7 +636,7 @@ async def evaluate(
             "behaviours": behaviours,
             "metrics": totals,
             "stages": stage_report,
-            GATE_METRIC: summarize(samples),
+            "latency": buckets(samples),
         }
         if retriever == GATE_RETRIEVER:
             gate_samples = samples
@@ -560,6 +670,48 @@ def _ms(value: Any) -> str:
     return "-" if value is None else f"{value:.0f}"
 
 
+def _bucket_rows(figures: dict[str, Any], *, gated: bool) -> list[str]:
+    head = "| Bucket (published parts) | n | Close p50 ms | Close p95 ms | Close max ms |"
+    head += " Last-word p95 ms | Last-word max ms |"
+    rule = "|---|---|---|---|---|---|---|"
+    if gated:
+        head += " Budget (close p95) | Result |"
+        rule += "---|---|"
+    lines = [head, rule]
+    for name, title in (("single", "Single-part"), ("multi", "Multi-part")):
+        b = figures[name]
+        c, w = b["close"], b["last_word"]
+        row = (
+            f"| {title} | {c['n']} | {_ms(c['p50'])} | {_ms(c['p95'])} | {_ms(c['max'])} |"
+            f" {_ms(w['p95'])} | {_ms(w['max'])} |"
+        )
+        if gated:
+            result = {True: "within", False: "OVER", None: "no samples"}[b["passed"]]
+            if name == "multi" and b["provisional"] and c["n"]:
+                result += f", PROVISIONAL (n < {b['provisional_below']})"
+            row += f" <= {b['target_p95_ms']} ms (n >= {b['min_samples']}) | {result} |"
+        lines.append(row)
+    q, by_label = figures["question_end_ms"], figures["close_by_label"]
+    lines += [
+        "",
+        f"End-of-question wait (`question_end_ms`, not in the gate): n={q['n']}, p50 {_ms(q['p50'])} ms,"
+        f" p95 {_ms(q['p95'])} ms, max {_ms(q['max'])} ms.",
+        f"Close p95 by script label: single-part {_ms(by_label['single']['p95'])} ms"
+        f" (n={by_label['single']['n']}), multi-part {_ms(by_label['multi']['p95'])} ms"
+        f" (n={by_label['multi']['n']}).",
+    ]
+    if figures["mismatches"]:
+        lines.append("Published part count differs from the label:")
+        lines += [
+            f"- {m['script']} {m['segment']}: labelled {m['labelled_parts']},"
+            f" published {m['published_parts']} ({m['runs']} run(s))"
+            for m in figures["mismatches"]
+        ]
+    else:
+        lines.append("Published part counts match the labels.")
+    return lines
+
+
 def markdown(report: dict[str, Any]) -> str:
     g = report["gate"]
     verdict = {True: "PASS", False: "FAIL", None: "NOT VALID"}[g["passed"]]
@@ -570,13 +722,16 @@ def markdown(report: dict[str, Any]) -> str:
         f" clock {report['clock']};"
         f" speed x{report['speed']}; {report['runs']} run(s) of {', '.join(report['scripts'])}.",
         "",
-        "## D2 gate",
+        "## Latency gate (§3.7 split gate)",
         "",
-        f"**{verdict}**: {g['metric']} on `{g['retriever']}`, n={g['n']}, p50 {_ms(g['p50'])} ms,"
-        f" p95 {_ms(g['p95'])} ms (target p95 <= {g['target_p95_ms']} ms, n >= {g['min_samples']}).",
+        f"**{verdict}** on `{g['retriever']}`: one sample per question, part 0's `{g['metric']}` timed from"
+        " `question.closed` (the end-of-question wait is not in it), bucketed by the part count published in"
+        " `question.detected`. Last-word latency (`question_end_ms` + the sample) is what users perceive.",
+        "",
+        *_bucket_rows(g, gated=True),
     ]
     if g["invalid_reasons"]:
-        lines.append("Not valid because: " + "; ".join(g["invalid_reasons"]) + ".")
+        lines += ["", "Not valid because: " + "; ".join(g["invalid_reasons"]) + "."]
     for retriever, r in report["retrievers"].items():
         lines += [
             "",
@@ -606,12 +761,14 @@ def markdown(report: dict[str, Any]) -> str:
             "| Stage | n | p50 ms | p95 ms | max ms |",
             "|---|---|---|---|---|",
         ]
-        rows = {**r["stages"], GATE_METRIC: r[GATE_METRIC]}
+        rows = r["stages"]
         for stage, s in rows.items():
             note = f" ({s['not_measured']})" if s.get("not_measured") else ""
             lines.append(
                 f"| {stage}{note} | {s['n']} | {_ms(s['p50'])} | {_ms(s['p95'])} | {_ms(s['max'])} |"
             )
+        gated = " (the gate figures above)" if retriever == g["retriever"] else " (reported, not gated)"
+        lines += ["", f"Latency by bucket{gated}:", "", *_bucket_rows(r["latency"], gated=False)]
     return "\n".join(lines) + "\n"
 
 
@@ -646,9 +803,14 @@ def run_cli(args: Any) -> int:
     json_path, md_path = write_report(report, out)
     g = report["gate"]
     holds = all(row["holds"] for r in report["retrievers"].values() for row in r["behaviours"].values())
+    single, multi = g["single"]["close"], g["multi"]["close"]
+    provisional = " PROVISIONAL" if g["multi"]["provisional"] and multi["n"] else ""
     print(
         f"live eval: behaviours {'hold' if holds else 'FAIL'};"
-        f" gate {g['metric']} n={g['n']} p95={_ms(g['p95'])} ms valid={g['valid']} passed={g['passed']}"
+        " split gate (section 3.7, from question.closed):"
+        f" single-part n={single['n']} p95={_ms(single['p95'])} ms max={_ms(single['max'])} ms;"
+        f" multi-part n={multi['n']} p95={_ms(multi['p95'])} ms max={_ms(multi['max'])} ms{provisional};"
+        f" valid={g['valid']} passed={g['passed']}"
     )
     print(f"report: {json_path} and {md_path}")
     return 0 if passed(report) else 1

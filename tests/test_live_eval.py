@@ -44,19 +44,88 @@ def test_percentile_is_nearest_rank(values, p, want):
     assert live.percentile(values, p) == want
 
 
+def _q(published: int, close: float, *, end: float = 700.0, labelled: int | None = None) -> dict:
+    """One gate sample: part 0's candidates_emit_ms from the question close, plus the end-of-question wait."""
+    return {
+        "script": "SIM-A",
+        "run": 1,
+        "segment": "S-1",
+        "question_id": "Q-1",
+        "labelled_parts": published if labelled is None else labelled,
+        "published_parts": published,
+        "closed": True,
+        "close_ms": close,
+        "question_end_ms": end,
+        "last_word_ms": end + close,
+    }
+
+
+def _gate(samples: list[dict], **kw) -> dict:
+    args = {"mock_azure": False, "clock": "real", "speed": 1, "retrievers": ["search"], **kw}
+    return live.gate(samples, **args)
+
+
 @pytest.mark.parametrize(("worst", "passed"), [(2500, True), (2501, False)])
-def test_gate_passes_at_p95_2500_ms_and_fails_above(worst, passed):
-    samples = [1000.0] * 94 + [worst] * 6
-    g = live.gate(samples, mock_azure=False, clock="real", speed=1, retrievers=["search"])
-    assert (g["valid"], g["invalid_reasons"], g["p95"], g["passed"]) == (True, [], worst, passed)
+def test_single_part_bucket_passes_at_p95_2500_ms_and_fails_above(worst, passed):
+    samples = [_q(1, 1000.0)] * 94 + [_q(1, worst)] * 6 + [_q(2, 3000.0)] * 30
+    g = _gate(samples)
+    assert (g["valid"], g["invalid_reasons"], g["single"]["close"]["p95"]) == (True, [], worst)
+    assert (g["single"]["passed"], g["multi"]["passed"], g["passed"]) == (passed, True, passed)
 
 
-def test_gate_is_not_valid_off_azure_off_the_wall_clock_off_x1_without_search_or_under_100_samples():
-    g = live.gate([1.0] * 99, mock_azure=True, clock="virtual", speed=2, retrievers=["pgvector"])
+@pytest.mark.parametrize(("worst", "passed"), [(3500, True), (3501, False)])
+def test_multi_part_bucket_has_its_own_3500_ms_budget(worst, passed):
+    # Old combined bucket: p95 over all 130 samples would be 3000+ ms and fail 2500 ms.
+    samples = [_q(1, 1000.0)] * 100 + [_q(2, 3000.0)] * 28 + [_q(3, worst)] * 2
+    g = _gate(samples)
+    assert g["valid"] is True and g["multi"]["close"]["n"] == 30 and g["multi"]["close"]["p95"] == worst
+    assert (g["single"]["passed"], g["multi"]["passed"], g["passed"]) == (True, passed, passed)
+
+
+def test_gate_is_timed_from_the_close_and_reports_last_word_and_max_beside_it():
+    # The ~700 ms wait would push single-part p95 to 2900 ms on the old wait-inclusive formula.
+    samples = [_q(1, 2200.0)] * 99 + [_q(1, 2400.0, end=900.0)] + [_q(2, 3100.0)]
+    g = _gate(samples)
+    single, multi = g["single"], g["multi"]
+    assert single["close"] == {"n": 100, "p50": 2200.0, "p95": 2200.0, "max": 2400.0}
+    assert single["last_word"] == {"n": 100, "p50": 2900.0, "p95": 2900.0, "max": 3300.0}
+    assert multi["last_word"]["max"] == 3800.0 and g["question_end_ms"]["max"] == 900.0
+    assert g["passed"] is True
+
+
+def test_an_empty_multi_part_bucket_is_not_valid_never_a_pass():
+    g = _gate([_q(1, 1000.0)] * 200)
+    assert g["multi"]["close"]["n"] == 0 and g["multi"]["passed"] is None
+    assert (g["valid"], g["passed"]) == (False, None)
+    assert any("multi-part" in r for r in g["invalid_reasons"])
+
+
+@pytest.mark.parametrize(("n", "provisional"), [(1, True), (29, True), (30, False)])
+def test_multi_part_result_is_provisional_while_n_is_under_30(n, provisional):
+    g = _gate([_q(1, 1000.0)] * 100 + [_q(2, 3000.0)] * n)
+    assert (g["valid"], g["passed"], g["multi"]["provisional"]) == (True, True, provisional)
+
+
+def test_buckets_follow_the_published_part_count_and_list_label_mismatches():
+    samples = [_q(1, 1000.0)] * 100 + [_q(2, 3400.0, labelled=1)] + [_q(1, 1100.0, labelled=2)]
+    g = _gate(samples)
+    assert (g["single"]["close"]["n"], g["multi"]["close"]["n"]) == (101, 1)
+    assert g["close_by_label"]["single"]["max"] == 3400.0 and g["close_by_label"]["multi"]["n"] == 1
+    assert g["mismatches"] == [
+        {"script": "SIM-A", "segment": "S-1", "labelled_parts": 1, "published_parts": 2, "runs": 1},
+        {"script": "SIM-A", "segment": "S-1", "labelled_parts": 2, "published_parts": 1, "runs": 1},
+    ]
+
+
+def test_gate_is_not_valid_off_azure_off_the_wall_clock_off_x1_without_search_or_under_100_single_part():
+    samples = [_q(1, 1.0)] * 99 + [_q(2, 1.0)]
+    g = _gate(samples, mock_azure=True, clock="virtual", speed=2, retrievers=["pgvector"])
     assert g["valid"] is False and g["passed"] is None
     assert len(g["invalid_reasons"]) == 5
-    ok = live.gate([1.0] * 100, mock_azure=False, clock="real", speed=1, retrievers=["search", "pgvector"])
+    ok = _gate([_q(1, 1.0)] * 100 + [_q(2, 1.0)], retrievers=["search", "pgvector"])
     assert ok["valid"] is True and ok["passed"] is True
+    unclosed = _gate([_q(1, 1.0)] * 100 + [{**_q(2, 1.0), "closed": False}])
+    assert unclosed["valid"] is False and any("question.closed" in r for r in unclosed["invalid_reasons"])
 
 
 def test_mock_replay_holds_every_behaviour_except_the_three_known_mock_misses_on_both_retrievers():
@@ -74,28 +143,42 @@ def test_mock_replay_holds_every_behaviour_except_the_three_known_mock_misses_on
     assert live.passed(report) is False
 
 
-def test_gate_samples_are_question_end_plus_first_part_emit_per_question():
+def test_gate_samples_are_first_part_emit_from_the_close_with_the_wait_reported_beside_it():
     adapters, settings = ingested()
     run = asyncio.run(
-        live.replay("SIM-B", "search", adapters=adapters, settings=settings, clock=live._clock("virtual"))
+        live.replay("SIM-A", "search", adapters=adapters, settings=settings, clock=live._clock("virtual"))
     )
-    stages, samples = live.latency(run)
-    detected = [f["data"]["question_id"] for f in run.stream("ir") if f["type"] == "question.detected"]
-    by_q = {}
-    for f in run.stream("ir"):
+    script = load_script(DATA_DIR, "SIM-A")
+    stages, samples = live.latency(run, script)
+    ir = run.stream("ir")
+    detected = [f["data"] for f in ir if f["type"] == "question.detected"]
+    end, emit = {}, {}
+    for f in ir:
         d = f["data"]
-        if f["type"] == "latency.sample" and (d["stage"] == "question_end_ms" or d["part"] == 0):
-            by_q.setdefault(d["question_id"], []).append(d["value_ms"])
-    assert len(samples) == len(detected) == 9
-    assert samples == [sum(by_q[q]) for q in detected]
-    assert all(s >= 700 for s in samples), "the end-detection silence window is part of the gate metric"
-    assert len(stages["question_end_ms"]) == 9 and "retrieval.total_ms" in stages
+        if f["type"] == "latency.sample" and d["stage"] == "question_end_ms":
+            end[d["question_id"]] = d["value_ms"]
+        elif f["type"] == "latency.sample" and d["stage"] == "candidates_emit_ms" and d["part"] == 0:
+            emit[d["question_id"]] = d["value_ms"]
+    assert [s["question_id"] for s in samples] == [d["question_id"] for d in detected]
+    assert [s["published_parts"] for s in samples] == [len(d["parts"]) for d in detected]
+    assert {s["published_parts"] > 1 for s in samples} == {True, False}, "SIM-A has both buckets"
+    for s in samples:
+        q = s["question_id"]
+        assert s["closed"] is True
+        assert s["close_ms"] == emit[q], "the gate sample is part 0's candidates_emit_ms, from the close"
+        assert s["question_end_ms"] == end[q] >= 700
+        assert s["last_word_ms"] == end[q] + emit[q]
+    s11 = next(s for s in samples if s["segment"] == "S-11")
+    assert s11["labelled_parts"] == 2
+    assert len(stages["question_end_ms"]) == len(detected) and "retrieval.total_ms" in stages
 
 
 def test_mock_report_has_every_stage_a_placeholder_for_mic_latency_and_an_invalid_gate():
     report = _report()
     g = report["gate"]
-    assert (g["valid"], g["passed"], g["n"]) == (False, None, 2 * 17)
+    assert (g["valid"], g["passed"]) == (False, None)
+    assert g["single"]["close"]["n"] + g["multi"]["close"]["n"] == 2 * 17 and g["multi"]["close"]["n"] > 0
+    assert report["retrievers"]["pgvector"]["latency"]["single"]["close"]["n"] > 0
     stages = report["retrievers"]["search"]["stages"]
     assert stages["asr_final_ms"]["n"] == 0 and "S4" in stages["asr_final_ms"]["not_measured"]
     assert stages["question_end_ms"]["n"] == 2 * 17 and stages["candidates_emit_ms"]["n"] == 2 * 21
@@ -230,7 +313,8 @@ def test_cli_writes_json_and_markdown_without_transcript_text_and_exits_1_in_moc
     report = json.loads(out.with_suffix(".json").read_text("utf-8"))
     md = out.with_suffix(".md").read_text("utf-8")
     assert set(report["retrievers"]) == {"search"} and report["gate"]["valid"] is False
-    assert "NOT VALID" in md and "| question_end_to_first_candidate_ms |" in md
+    assert "NOT VALID" in md and "question_end_to_first_candidate_ms" not in md
+    assert "| Single-part | " in md and "| Multi-part | " in md and "Last-word p95" in md
     m = report["retrievers"]["search"]["metrics"]
     assert (
         f"{m['sub_questions_matched_strict']}/{m['sub_questions_labelled']} strict (expected_id only)" in md
@@ -240,4 +324,5 @@ def test_cli_writes_json_and_markdown_without_transcript_text_and_exits_1_in_moc
     texts = [g["text"] for s in script["sessions"] for g in s["segments"]]
     for text in texts:
         assert text not in md and json.dumps(text)[1:-1] not in json.dumps(report)
-    assert "gate question_end_to_first_candidate_ms" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "split gate (section 3.7" in out and "single-part n=" in out and "multi-part n=" in out
