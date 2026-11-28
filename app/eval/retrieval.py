@@ -646,8 +646,8 @@ def rerun_item(
     adapters: Any,
     item_id: str,
     *,
+    repeats: int,
     retriever: str = "pgvector",
-    repeats: int = 1,
     suite_factory: Callable[[Settings, Any], RetrievalSuite] = retrieval_suite,
     **overrides: Any,
 ) -> list[list[dict[str, Any]]]:
@@ -663,25 +663,67 @@ def rerun_item(
     return out
 
 
-def margin_caused_wrong(
+def margin_revert_check(
     settings: Settings,
     adapters: Any,
+    s8_run: Mapping[str, Any],
     item_id: str,
     *,
-    repeats: int = 1,
     suite_factory: Callable[[Settings, Any], RetrievalSuite] = retrieval_suite,
-) -> bool:
-    """METRICS.md §8: a confident-wrong on a `pgvector` part is caused by `FAMILY_MARGIN_PGVECTOR` iff the
-    item is wrong at the current margin and the wrong answer disappears when it is rerun at the previous
-    margin."""
+) -> dict[str, Any]:
+    """METRICS.md §8, rule G (Rob, #154): is an S8 `pgvector` wrong answer on `item_id` caused by
+    `FAMILY_MARGIN_PGVECTOR`?
 
-    def wrong(**overrides: Any) -> bool:
-        runs = rerun_item(
-            settings, adapters, item_id, repeats=repeats, suite_factory=suite_factory, **overrides
-        )
-        return any(r["actual"]["outcome"] == "wrong" for rows in runs for r in rows)
-
-    return wrong() and not wrong(family_margin_pgvector=PREVIOUS_FAMILY_MARGIN_PGVECTOR)
+    `s8_run` is the S8 run detail (eval.run.detail.json; its `items.rows` must include the item's rows). The
+    evidence is the S8 wrong answer itself; the item is not rerun at the current margin. It is rerun at 0.02
+    as many times as S8 repeated it, and is caused by the margin only if no repeat at 0.02 is wrong (a
+    different wrong block still counts). Either way the S8 verdict stays `fail`: a caused wrong answer means
+    revert the margin to 0.02 (a §8 settings change for Rob; nothing here changes it), any other needs its own
+    root-cause issue."""
+    repeats = s8_run.get("repeats")
+    if not isinstance(repeats, int) or isinstance(repeats, bool) or repeats < 1:
+        raise ValueError("s8_repeats")
+    evidence = [
+        {
+            "repeat": r["repeat"],
+            "part": r["part"],
+            "block_id": r["actual"].get("block_id"),
+            "expected_id": (r.get("expected") or {}).get("expected_id"),
+        }
+        for r in (s8_run.get("items") or {}).get("rows") or []
+        if r["item_id"] == item_id and r["retriever"] == "pgvector" and r["actual"]["outcome"] == "wrong"
+    ]
+    if not evidence:
+        raise ValueError("no_s8_wrong_answer")
+    runs = rerun_item(
+        settings,
+        adapters,
+        item_id,
+        repeats=repeats,
+        retriever="pgvector",
+        suite_factory=suite_factory,
+        family_margin_pgvector=PREVIOUS_FAMILY_MARGIN_PGVECTOR,
+    )
+    wrong_at_margin = [
+        {"repeat": k, "part": r["part"], "block_id": r["actual"]["block_id"]}
+        for k, rows in enumerate(runs, 1)
+        for r in rows
+        if r["actual"]["outcome"] == "wrong"
+    ]
+    caused = not wrong_at_margin
+    return {
+        "item_id": item_id,
+        "s8_run_id": s8_run.get("run_id"),
+        "repeats": repeats,
+        "margin": PREVIOUS_FAMILY_MARGIN_PGVECTOR,
+        "s8_wrong": evidence,
+        "wrong_at_margin": wrong_at_margin,
+        "caused_by_margin": caused,
+        "action": "revert_margin" if caused else "root_cause_issue",
+        "revert_family_margin_pgvector_to": PREVIOUS_FAMILY_MARGIN_PGVECTOR if caused else None,
+        "needs_root_cause_issue": not caused,
+        "s8_verdict": "fail",
+    }
 
 
 register_suite(SUITE, retrieval_suite)

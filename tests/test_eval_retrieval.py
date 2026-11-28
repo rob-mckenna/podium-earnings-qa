@@ -627,18 +627,134 @@ def test_an_item_can_be_rerun_at_an_overridden_margin_without_changing_the_defau
     assert rs.PREVIOUS_FAMILY_MARGIN_PGVECTOR == 0.02
 
 
+def _rule_g_suite(blocks_at_002: list[str], seen: list):
+    """E-049 (expects FQ-020) answers `blocks_at_002[k]` on the k-th ask; any ask at another margin fails the
+    test, so rule G can never rerun the item at the current margin."""
+
+    def factory(settings, adapters):
+        def core_factory(a, s):
+            seen.append(s.family_margin_pgvector)
+            assert s.family_margin_pgvector == 0.02, "rule G reruns at 0.02 only"
+            return ScriptedCore(a, {"E-049": [answer(blocks_at_002[len(seen) - 1])]}, [])
+
+        return rs.RetrievalSuite(settings, items=ITEMS, core_factory=core_factory)
+
+    return factory
+
+
+def _s8_detail(repeats: int, wrong: dict[int, str]) -> dict[str, Any]:
+    """An S8 run detail (eval.run.detail.json) for E-049 on pgvector: `wrong` = {repeat: wrong block}."""
+    rows = []
+    for k in range(1, repeats + 1):
+        block = wrong.get(k, "FQ-020")
+        outcome = "wrong" if k in wrong else "correct"
+        for retriever in ("search", "pgvector"):
+            rows.append(
+                {
+                    "run_id": "s8",
+                    "suite": "retrieval",
+                    "retriever": retriever,
+                    "repeat": k,
+                    "item_id": "E-049",
+                    "part": 0,
+                    "expected": {"expected_id": "FQ-020"},
+                    "actual": {
+                        "block_id": block if retriever == "pgvector" else "FQ-020",
+                        "outcome": outcome if retriever == "pgvector" else "correct",
+                    },
+                }
+            )
+    return {"run_id": "s8", "repeats": repeats, "items": {"rows": rows}}
+
+
+def _rule_g(detail, blocks_at_002, seen=None):
+    seen = [] if seen is None else seen
+    factory = _rule_g_suite(blocks_at_002, seen)
+    return rs.margin_revert_check(make_settings(), fake_adapters(), detail, "E-049", suite_factory=factory)
+
+
+def test_rule_g_reverts_when_no_repeat_at_002_is_wrong():
+    seen: list = []
+    out = _rule_g(_s8_detail(3, {2: "FQ-001"}), ["FQ-020"] * 3, seen)
+    assert seen == [0.02] * 3  # S8's repeats, all at 0.02, none at the current margin
+    assert out["caused_by_margin"] is True
+    assert out["action"] == "revert_margin"
+    assert out["revert_family_margin_pgvector_to"] == 0.02
+    assert out["needs_root_cause_issue"] is False
+    assert out["s8_wrong"] == [{"repeat": 2, "part": 0, "block_id": "FQ-001", "expected_id": "FQ-020"}]
+    assert out["wrong_at_margin"] == []
+    assert out["s8_verdict"] == "fail"  # the S8 wrong answer itself is never waived
+
+
 @pytest.mark.parametrize(
-    ("current", "previous", "caused"),
+    "at_002",
     [
-        ("FQ-001", "FQ-020", True),  # wrong now, gone at 0.02: caused by the margin (METRICS.md §8)
-        ("FQ-001", "FQ-001", False),  # wrong at 0.02 too: not caused
-        ("FQ-001", "FQ-002", False),  # a different wrong answer at 0.02 is still wrong
-        ("FQ-020", "FQ-001", False),  # not wrong now: nothing to revert
+        ["FQ-001", "FQ-001", "FQ-001"],  # the same wrong answer at 0.02
+        ["FQ-002", "FQ-002", "FQ-002"],  # a different wrong answer at 0.02 still counts as wrong
+        ["FQ-020", "FQ-020", "FQ-002"],  # one wrong repeat among several is enough
     ],
+    ids=["same-wrong", "different-wrong", "one-of-three"],
 )
-def test_a_revert_needs_the_wrong_answer_to_disappear_at_the_previous_margin(current, previous, caused):
-    factory = _margin_suite({0.005: current, 0.02: previous}, [])
-    assert rs.margin_caused_wrong(make_settings(), fake_adapters(), "E-049", suite_factory=factory) is caused
+def test_rule_g_any_wrong_repeat_at_002_means_not_caused_and_s8_fails(at_002):
+    out = _rule_g(_s8_detail(3, {1: "FQ-001"}), at_002)
+    assert out["caused_by_margin"] is False
+    assert out["action"] == "root_cause_issue"
+    assert out["needs_root_cause_issue"] is True
+    assert out["revert_family_margin_pgvector_to"] is None
+    assert out["s8_verdict"] == "fail"
+    assert out["wrong_at_margin"] == [
+        {"repeat": k, "part": 0, "block_id": b} for k, b in enumerate(at_002, 1) if b != "FQ-020"
+    ]
+
+
+@pytest.mark.parametrize("repeats", [1, 2, 5])
+def test_rule_g_reruns_with_s8s_repeat_count(repeats):
+    seen: list = []
+    out = _rule_g(_s8_detail(repeats, {1: "FQ-001"}), ["FQ-020"] * repeats, seen)
+    assert len(seen) == repeats and out["repeats"] == repeats
+
+
+@pytest.mark.parametrize("repeats", [None, 0, True, "3"])
+def test_rule_g_has_no_default_repeat_count(repeats):
+    detail = _s8_detail(2, {1: "FQ-001"})
+    detail["repeats"] = repeats
+    with pytest.raises(ValueError, match="s8_repeats"):
+        _rule_g(detail, ["FQ-020"] * 3)
+    del detail["repeats"]
+    with pytest.raises(ValueError, match="s8_repeats"):
+        _rule_g(detail, ["FQ-020"] * 3)
+
+
+def test_rule_g_needs_an_s8_wrong_answer_on_pgvector_as_evidence():
+    detail = _s8_detail(2, {})
+    detail["items"]["rows"][0]["actual"]["outcome"] = "wrong"  # a search-side wrong is not margin evidence
+    with pytest.raises(ValueError, match="no_s8_wrong_answer"):
+        _rule_g(detail, ["FQ-020"] * 2)
+
+
+def test_rule_g_never_ends_a_wrong_answer_as_pass():
+    """Exhaustive over 2 repeats x {clean, same wrong, different wrong} at 0.02: every outcome is a fail."""
+    choices = ["FQ-020", "FQ-001", "FQ-002"]
+    for a in choices:
+        for b in choices:
+            out = _rule_g(_s8_detail(2, {1: "FQ-001"}), [a, b])
+            assert out["s8_verdict"] == "fail"
+            assert out["caused_by_margin"] is (a == b == "FQ-020")
+            assert out["caused_by_margin"] is not out["needs_root_cause_issue"]
+
+
+def test_metrics_md_states_rule_g():
+    section = " ".join(rs_metrics_section("## 8. S8 procedure", "## 9.").split())
+    for phrase in (
+        "SQUAD_BOOTSTRAP.md §8",
+        "the S8 wrong answer itself",
+        "same number of repeats",
+        "no repeat at 0.02 gives a wrong answer",
+        "different wrong answer at 0.02 still counts as wrong",
+        "own root-cause issue",
+        "never passes silently",
+    ):
+        assert phrase in section, phrase
 
 
 def test_metrics_rows_and_the_run_detail_match_the_contract():

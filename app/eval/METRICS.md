@@ -146,15 +146,27 @@ eval set. The Azure target stays 0.
 Everything else is `report`. Pre-registered rules (D5f): no tuning during or between S8 runs; misses go to Rob for a
 waiver; **wrong answers are never waived**.
 
-## 8. S8 procedure: the `FAMILY_MARGIN_PGVECTOR` revert rule (Rob, #8, option B)
+## 8. S8 procedure: the `FAMILY_MARGIN_PGVECTOR` revert rule (Rob, #8 option B; rule G, #154)
 
-`FAMILY_MARGIN_PGVECTOR` stays at its §8 default (0.005). It is reverted to the previous margin, **0.02**, only if
-an S8 confident-wrong on a `pgvector` part is **caused** by the margin. *Caused* means: the wrong answer disappears
-when that item is rerun at the previous margin (0.02) with everything else unchanged. A confident-wrong that also
-happens at 0.02 is not caused by the margin and does not trigger a revert (it is reported as usual and is never
-waived). The check is a diagnostic rerun of the named item, not a new eval run: `rerun_item(...,
-family_margin_pgvector=0.02)` / `margin_caused_wrong(...)` in `app/eval/retrieval.py`. A revert is a §8 settings
-change for Rob; nothing changes the default automatically.
+`FAMILY_MARGIN_PGVECTOR` stays at its SQUAD_BOOTSTRAP.md §8 default (0.005). Every S8 confident-wrong on a `pgvector`
+part is checked with rule G (Rob, 2026-11-28,
+[#154](https://github.com/rob-mckenna/podium-earnings-qa/issues/154#issuecomment-7246140702)):
+
+- **Evidence:** the S8 wrong answer itself. The item is **not** rerun at the current margin first.
+- **Rerun:** the item is rerun at the previous margin, **0.02**, with everything else unchanged and the **same
+  number of repeats** S8 used (taken from the S8 run; there is no default).
+- **Caused by the margin** only if no repeat at 0.02 gives a wrong answer on any of the item's parts. A different
+  wrong answer at 0.02 still counts as wrong, and so does one wrong repeat among several. If caused, the margin
+  is reverted to 0.02.
+- **Not caused:** S8 still fails the Azure target of 0 confident-wrong, and the item gets its own root-cause
+  issue.
+
+Either way the S8 wrong answer is never waived and never passes silently: the check reports `s8_verdict: "fail"`
+with `action` `revert_margin` (and `revert_family_margin_pgvector_to: 0.02`) or `root_cause_issue` (and
+`needs_root_cause_issue: true`). The check is a diagnostic rerun of the named item, not a new eval run:
+`margin_revert_check(settings, adapters, s8_run_detail, item_id)` (built on `rerun_item(...,
+family_margin_pgvector=0.02)`) in `app/eval/retrieval.py`. A revert is a SQUAD_BOOTSTRAP.md §8 settings change
+for Rob; nothing changes the default automatically.
 
 ## 9. Eval API notes (S5)
 
