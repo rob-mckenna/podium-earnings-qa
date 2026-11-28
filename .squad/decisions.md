@@ -1638,6 +1638,7 @@ web app (in-place app settings update) and needs Rob's approval of the saved pla
 
 ### 2026-11-25: Speculative part-0 pick during the model split (M6 latency option D, PR I)
 **Source:** inbox note `retrieval-m6-spec-pick.md` (merged by Scribe).
+**Superseded by:** "2026-11-26: Option D off — `LIVE_SPECULATIVE_PART0=false` (decided by Rob McKenna)". The `LIVE_SPECULATIVE_PART0` default `true` in this entry no longer applies; the default is `false`.
 **By:** Retrieval (requested by Rob McKenna; plan "J + D + warm-up/Searching" approved by Rob)
 **What:**
 - In live mode only, when `_split` falls through to the chat model splitter, part 0 is answered on daemon
@@ -1983,6 +1984,7 @@ Azure eval. Option C (raise `CANDIDATE_TOP_K` to ~10) stays rejected: FQ-003 wou
 
 ### 2026-11-26: M6 live latency, pipeline-only (PR D) (Retrieval)
 **Source:** inbox note `retrieval-m6-latency.md` (merged by Scribe).
+**Superseded in part by:** "2026-11-25: M6 live early start (J) + session warm-up (Backend)" (#111). The "no warm-up ping at session start" point in this entry no longer applies; sessions now warm up at start.
 - **Date:** 2026-11-26
 - **Owner:** Retrieval
 - **Context:** M6 Azure eval D2 gate failed (search p95 6941 ms vs ≤ 2500 ms). Rob approved the pipeline-only
