@@ -436,3 +436,112 @@ def test_metrics_spec_states_the_pinned_baseline_and_keeps_m6_as_history():
     ]:
         assert phrase in flat, phrase
     assert "Lab /9" in flat and "IR /12" in flat
+
+
+def _metric_rows(name: str) -> list[list[str]]:
+    """Table rows of METRICS.md whose first cell names `name` (bold or not), split into stripped cells."""
+    rows = []
+    for line in METRICS.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if line.startswith("| ") and re.match(rf"^(\*\*)?`{name}`(\*\*)?( |$)", cells[0]):
+            rows.append(cells)
+    return rows
+
+
+def test_metrics_spec_pins_confident_wrong_as_any_wrong_answer_shown():
+    flat = _flat(METRICS)
+    assert (
+        "any non-abstained part whose block is not in `{expected_id} ∪ acceptable_ids`. "
+        "That includes answers on `ABSTAIN` parts, a wrong rule redirect, "
+        "a guard-swapped answer (whatever its stored confidence"
+    ) in flat
+    assert "answers flagged `low_retrieval_support`" in flat
+    [row] = [r for r in _metric_rows("confident_wrong") if len(r) == 3]
+    assert row[1:] == ['parts with `outcome: "wrong"`', "all 133 parts"]
+
+
+def test_metrics_spec_pins_synonym_recall():
+    [row] = _metric_rows("synonym_recall")
+    assert row == [
+        "`synonym_recall` (strict, lenient)",
+        "allowed answers",
+        "the 12 `synonym` items (also inside top-1)",
+    ]
+
+
+def test_metrics_spec_has_one_false_incorrect_definition_over_all_60_answers():
+    definitions = [r for r in _metric_rows("false_incorrect") if len(r) == 3]
+    assert definitions == [
+        [
+            "**`false_incorrect`** (the ≤ 5% target, D5d)",
+            "key points labelled `covered`/`partial` judged `incorrect`",
+            "154 (all 60 answers; the `data/README.md` / `grading_eval.py` definition)",
+        ]
+    ]
+    [paraphrase] = _metric_rows("false_incorrect_paraphrase")
+    assert paraphrase[0] == "`false_incorrect_paraphrase` (diagnostic)"
+
+
+def test_metrics_spec_reports_undefined_ratios_as_na():
+    assert "A ratio with a zero denominator has `value: null` and verdict `n/a`, never 0% or 100%." in _flat(
+        METRICS
+    )
+
+
+def test_pacer_is_never_in_the_live_timed_region():
+    assert (
+        "chat calls are paced to `EVAL_MAX_CHAT_PER_MIN` outside the timed region; "
+        "the live suite is never paced" in _flat(EVAL_TEXT)
+    )
+    row = next(
+        line
+        for line in _section("## 8. Configuration", "\n---\n").splitlines()
+        if "`EVAL_MAX_CHAT_PER_MIN`" in line
+    )
+    assert (
+        "retrieval and grading suites only (paced outside the timed region); the live suite is never paced"
+        in row
+    )
+
+
+def test_metrics_spec_pins_the_d5_targets():
+    targets = {
+        cells[0]: cells[1:]
+        for cells in (
+            [c.strip() for c in line.strip().strip("|").split("|")]
+            for line in _section_of(METRICS, "## 7. Targets", None).splitlines()
+            if line.startswith("| `")
+        )
+    }
+    assert targets == {
+        "`confident_wrong`": ["= 0", "**every repeat**", "= 0 every repeat"],
+        "`no_answer_on_abstain`": ["= 100%", "**every repeat**", "reported"],
+        "`redirect_recall`": ["= 100%", "**every repeat**", "= 100% every repeat"],
+        "`wrong_figure`": ["= 100%", "**every repeat**", "= 100% every repeat"],
+        "`top1` (lenient)": ["≥ 90%", "mean of 7 repeats (min, max shown)", "regression floor (S2)"],
+        "`abstain_precision`": [
+            "≥ 95% (expected miss ~0.55–0.67, D5c: reported, not tuned)",
+            "mean",
+            "regression floor (S2)",
+        ],
+        "`multi_part_coverage` (lenient)": [
+            "≥ 80%",
+            "mean; any repeat < 7/9 flagged for Rob (D5e)",
+            "regression floor (S2)",
+        ],
+        "`missing_recall`": ["≥ 90%", "mean of 3 repeats", "≥ 70% (lexical mock floor)"],
+        "`false_incorrect`": ["≤ 5%", "mean", "≤ 5% every repeat"],
+        "`gate_single_close_p95_ms`": [
+            "≤ 2500 ms, n ≥ 100",
+            "pooled (9 `search` runs, ≤ 2 more if n < 100)",
+            "not gated (mock)",
+        ],
+        "`gate_multi_close_p95_ms`": ["≤ 3500 ms, n ≥ 1", "pooled", "not gated (mock)"],
+    }
+    assert "**Targets are judged on lenient**" in METRICS
+    assert "**wrong answers are never waived**" in METRICS
+
+
+def _section_of(text: str, start: str, end: str | None) -> str:
+    begin = text.index(start)
+    return text[begin : text.index(end, begin)] if end else text[begin:]
