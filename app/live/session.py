@@ -81,6 +81,9 @@ class SessionConfig:
     speed: int = 1
     gate: str = "ir"  # "ir" | "exec"
     retriever: str = "search"
+    # Server-side only (never from a request body): "eval" marks the eval live harness's own sessions, which
+    # neither block nor pause an eval run (D6). Kept in memory; not a §6 column.
+    origin: str = "user"
 
 
 Subscriber = Callable[[str, dict[str, Any]], None]

@@ -3,6 +3,11 @@
 The in-memory store serves mock runs and tests; `PostgresEvalStore` creates its tables on first use under
 its own advisory lock (like the live tables) and is never purged. Status changes are conditional, so a run
 can only move `queued` -> `running` -> `succeeded` | `failed` | `interrupted` (or `queued` -> `interrupted`).
+
+One run at a time is enforced where a run is created (S5, Lead #147 item 1): the in-memory store checks and
+inserts under one lock, and PostgreSQL checks and inserts in one transaction that first takes the eval
+advisory lock, so two concurrent starts (API or `--store` CLI, any process) cannot both create a run; the
+loser gets `EvalBusy`.
 """
 
 from __future__ import annotations
@@ -38,6 +43,15 @@ RESULT_COLUMNS = (
 )
 
 
+class EvalBusy(Exception):
+    """Another eval run is `queued` or `running` (`eval_busy`). A 4xx: `app.resilience` never retries it."""
+
+    status_code = 409
+
+    def __init__(self) -> None:
+        super().__init__("eval_busy")
+
+
 def sources_for(to: str) -> tuple[str, ...]:
     """The statuses a run may move to `to` from."""
     return tuple(src for src, targets in TRANSITIONS.items() if to in targets)
@@ -52,7 +66,9 @@ def utc_now() -> datetime:
 
 
 class EvalStore(Protocol):
-    def create_run(self, record: Mapping[str, Any]) -> None: ...
+    def create_run(self, record: Mapping[str, Any]) -> None:
+        """Insert a `queued` run; `EvalBusy` (atomically, no insert) while another run is unfinished."""
+        ...
 
     def transition(self, run_id: str, to: str, **fields: Any) -> bool:
         """Move the run to `to` if its current status allows it; False (and no change) otherwise."""
@@ -63,6 +79,10 @@ class EvalStore(Protocol):
     def add_results(self, run_id: str, rows: Sequence[Mapping[str, Any]]) -> None: ...
 
     def get_run(self, run_id: str) -> dict[str, Any] | None: ...
+
+    def status(self, run_id: str) -> str | None:
+        """The run's current status (re-read between items, so a run interrupted elsewhere stops)."""
+        ...
 
     def list_runs(self, limit: int = 50) -> list[dict[str, Any]]: ...
 
@@ -106,6 +126,8 @@ class InMemoryEvalStore:
         with self._lock:
             if row["id"] in self._runs:
                 raise ValueError("duplicate eval run id")
+            if any(r["status"] in UNFINISHED for r in self._runs.values()):
+                raise EvalBusy
             self._runs[row["id"]] = row
             self._results[row["id"]] = []
 
@@ -134,6 +156,11 @@ class InMemoryEvalStore:
         with self._lock:
             run = self._runs.get(run_id)
             return copy.deepcopy(run) if run else None
+
+    def status(self, run_id: str) -> str | None:
+        with self._lock:
+            run = self._runs.get(run_id)
+            return run["status"] if run else None
 
     def list_runs(self, limit: int = 50) -> list[dict[str, Any]]:
         with self._lock:
@@ -191,6 +218,14 @@ class PostgresEvalStore:
         r = record
 
         def work(conn: Any) -> None:
+            # Check and insert under one transaction-scoped lock: concurrent creates serialise here, and
+            # each sees the run the one before it committed.
+            conn.execute("SELECT pg_advisory_xact_lock(%s)", [EVAL_LOCK_KEY])
+            busy = conn.execute(
+                "SELECT id FROM eval_run WHERE status = ANY(%s) LIMIT 1", [list(UNFINISHED)]
+            ).fetchone()
+            if busy is not None:
+                raise EvalBusy
             conn.execute(
                 "INSERT INTO eval_run (id, suite, retriever, status, repeats, item_ids, created_at, git_sha, "
                 "config, progress_total) VALUES (%s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
@@ -286,6 +321,14 @@ class PostgresEvalStore:
             lambda conn: conn.execute("SELECT * FROM eval_run WHERE id = %s::uuid", [run_id]).fetchone(),
         )
         return self._run(row)
+
+    def status(self, run_id: str) -> str | None:
+        self._ensure()
+        row = self.db.run(
+            "eval_run_status",
+            lambda conn: conn.execute("SELECT status FROM eval_run WHERE id = %s::uuid", [run_id]).fetchone(),
+        )
+        return row["status"] if row else None
 
     def list_runs(self, limit: int = 50) -> list[dict[str, Any]]:
         self._ensure()

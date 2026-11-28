@@ -371,27 +371,23 @@ def run_record(run_id: str, status: str = "queued") -> dict:
     }
 
 
-def test_running_and_queued_runs_become_interrupted_at_startup():
+@pytest.mark.parametrize("path", [[], ["running"]])
+def test_running_and_queued_runs_become_interrupted_at_startup(path):
     store = InMemoryEvalStore()
-    for run_id, path in (
-        ("q", []),
-        ("r", ["running"]),
-        ("s", ["running", "succeeded"]),
-        ("f", ["running", "failed"]),
-    ):
-        store.create_run(run_record(run_id))
-        for to in path:
+    for run_id, done in (("s", ["running", "succeeded"]), ("f", ["running", "failed"]), ("u", path)):
+        store.create_run(run_record(run_id))  # one unfinished run at most (the store refuses a second)
+        for to in done:
             assert store.transition(run_id, to)
     now = utc_now()
-    assert store.interrupt_unfinished(now) == 2
+    assert store.interrupt_unfinished(now) == 1
     status = {r["id"]: (r["status"], r["ended_at"]) for r in store.list_runs()}
     assert status == {
-        "q": ("interrupted", now),
-        "r": ("interrupted", now),
+        "u": ("interrupted", now),
         "s": ("succeeded", None),
         "f": ("failed", None),
     }
-    assert store.transition("r", "succeeded") is False  # an interrupted run never comes back
+    assert store.transition("u", "succeeded") is False  # an interrupted run never comes back
+    assert store.interrupt_unfinished(now) == 0
 
 
 class RecoveryConn:
@@ -901,8 +897,6 @@ def cli_env(monkeypatch, tmp_path):
 
 def test_cli_runs_a_registered_suite_and_writes_the_report(cli_env, monkeypatch):
     store = InMemoryEvalStore()
-    store.create_run(run_record("crashed"))
-    assert store.transition("crashed", "running")
     monkeypatch.setattr(cli, "eval_store", lambda settings, adapters, persist: store)
     out = cli_env / "r"
     argv = ["--suite", "retrieval", "--retriever", "search", "--repeats", "2", "--items", "E-001,E-003"]
@@ -913,7 +907,6 @@ def test_cli_runs_a_registered_suite_and_writes_the_report(cli_env, monkeypatch)
     assert detail["items"]["total"] == 4 and detail["baseline"] is None
     assert errors(detail, "eval.run.detail.json") == []
     assert "| retrieval | search | top1 |" in out.with_suffix(".md").read_text("utf-8")
-    assert store.get_run("crashed")["status"] == "running"  # recovery only runs behind --recover
 
 
 @pytest.mark.parametrize("path", [[], ["running"]])
@@ -926,16 +919,19 @@ def test_a_second_store_run_is_refused_while_another_is_unfinished(cli_env, monk
     monkeypatch.setattr(cli, "eval_store", lambda settings, adapters, persist: store)
     code = cli.main(["--suite", "retrieval", "--store", "--out", str(cli_env / "r")])
     assert code == 2 and capsys.readouterr().err.strip() == "eval_busy"
-    assert store.get_run("first") == before and len(store.list_runs()) == 1
+    assert (
+        store.get_run("first") == before and len(store.list_runs()) == 1
+    )  # and no recovery without --recover
     assert not cli_env.joinpath("r.json").exists()
     assert store.transition("first", "running" if not path else "succeeded")  # the first run carries on
 
 
-def test_recover_moves_queued_and_running_runs_to_interrupted(cli_env, monkeypatch, capsys):
+@pytest.mark.parametrize("path", [[], ["running"]])
+def test_recover_moves_queued_and_running_runs_to_interrupted(cli_env, monkeypatch, capsys, path):
     store = InMemoryEvalStore()
-    for run_id, path in (("q", []), ("r", ["running"]), ("s", ["running", "succeeded"])):
+    for run_id, done in (("s", ["running", "succeeded"]), ("u", path)):
         store.create_run(run_record(run_id))
-        for to in path:
+        for to in done:
             assert store.transition(run_id, to)
     persisted = []
 
@@ -946,12 +942,8 @@ def test_recover_moves_queued_and_running_runs_to_interrupted(cli_env, monkeypat
     monkeypatch.setattr(cli, "eval_store", fake_store)
     assert cli.main(["--recover"]) == 0
     assert persisted == [True]  # recovery acts on the app store, never a throwaway one
-    assert {r["id"]: r["status"] for r in store.list_runs()} == {
-        "q": "interrupted",
-        "r": "interrupted",
-        "s": "succeeded",
-    }
-    assert "2" in capsys.readouterr().out
+    assert {r["id"]: r["status"] for r in store.list_runs()} == {"u": "interrupted", "s": "succeeded"}
+    assert "1 run(s)" in capsys.readouterr().out
 
 
 class InterruptedElsewhereStore(InMemoryEvalStore):

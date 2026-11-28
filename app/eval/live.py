@@ -275,7 +275,9 @@ async def replay(
         result.frames.append((stream, json.loads(json.dumps(frame))))
 
     session = LiveSession.create(
-        SessionConfig(source="script", script_id=script_id, speed=speed, gate="ir", retriever=retriever),
+        SessionConfig(
+            source="script", script_id=script_id, speed=speed, gate="ir", retriever=retriever, origin="eval"
+        ),
         store=adapters.store,
         retrieve=RetrievalCore(adapters, settings).ask,
         settings=settings,

@@ -15,6 +15,7 @@ milliseconds only.
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import contextvars
 import copy
 import hashlib
@@ -535,6 +536,15 @@ class RunInterrupted(Exception):
         self.error_class = error_class
 
 
+class EvalStartError(RuntimeError):
+    """`queued -> running` failed (rejected, or the store raised): the run never started. Carries the
+    exception class only; the run is left `interrupted` (Lead #147 item 3)."""
+
+    def __init__(self, error_class: str) -> None:
+        super().__init__(error_class)
+        self.error_class = error_class
+
+
 def _ts(value: Any) -> str | None:
     if value is None:
         return None
@@ -563,11 +573,14 @@ class EvalRunner:
         now: Callable[[], datetime] = utc_now,
         item_timeout_s: float = ITEM_TIMEOUT_S,
         git_sha: str | None = None,
+        pause: Callable[[], bool] | None = None,
+        pause_poll_s: float = 1.0,
     ) -> None:
         self.settings, self.adapters, self.store, self.suites = settings, adapters, store, dict(suites)
         self.clock, self.sleep, self.now = clock, sleep, now
         self.item_timeout_s = item_timeout_s
         self.git_sha = git_sha
+        self.pause, self.pause_poll_s = pause, pause_poll_s  # D6: hold between items while this is true
         self.pacer = ChatPacer(settings.eval_max_chat_per_min, clock=clock, sleep=sleep)
         self._stop = threading.Event()
         self._executor: concurrent.futures.ThreadPoolExecutor | None = None
@@ -615,8 +628,15 @@ class EvalRunner:
         return self.execute(self.create(options), options)
 
     def execute(self, run_id: str, options: RunOptions) -> dict[str, Any]:
-        if not self.store.transition(run_id, "running", started_at=self.now()):
-            raise RuntimeError("eval run is not queued")
+        try:
+            started = self.store.transition(run_id, "running", started_at=self.now())
+        except Exception as exc:  # the class only; leave the run finished so it never blocks the next one
+            error_class = type(exc).__name__
+            with contextlib.suppress(Exception):  # else startup recovery (`--recover`, app start) finishes it
+                self.store.transition(run_id, "interrupted", ended_at=self.now(), error_class=error_class)
+            raise EvalStartError(error_class) from None
+        if not started:
+            raise EvalStartError("EvalTransitionRejected")
         start = self.clock()
         rows_by_suite: dict[str, list[dict[str, Any]]] = {n: [] for n in options.suites}
         status, error_class = "succeeded", None
@@ -671,10 +691,7 @@ class EvalRunner:
         units = self._units(options)
         paced = paced_adapters(self.adapters, self.pacer)
         for done, (suite, retriever, repeat, item_id) in enumerate(units):
-            if self._stop.is_set():
-                raise RunInterrupted(None)
-            if self.clock() - start > self.settings.eval_run_timeout_s:
-                raise RunInterrupted("TimeoutError")
+            self._gate(run_id, start)
             ctx = ItemContext(
                 settings=self.settings,
                 adapters=paced if suite.paced else self.adapters,
@@ -686,11 +703,33 @@ class EvalRunner:
             )
             if suite.paced:
                 self.pacer.admit(suite.max_chat_calls(item_id))  # before the item: never timed or budgeted
+                self._gate(run_id, start)  # the pacer may have waited: look again before starting the item
             raw = self._run_item(suite, ctx, item_id)
             rows = [sanitize_row(r, suite=suite.name, retriever=retriever, repeat=repeat) for r in raw]
             self.store.add_results(run_id, rows)
             rows_by_suite[suite.name].extend(rows)
             self.store.update_progress(run_id, done + 1, len(units))
+
+    def _gate(self, run_id: str, start: float) -> None:
+        """Between items: stop on a stop request, the run timeout, or when the run is no longer `running`
+        in the store (another process's recovery marked it `interrupted`, Lead #147 item 2); hold while
+        `pause` says a live session is active (D6), the run staying `running`."""
+        paused = False
+        while True:
+            if self._stop.is_set():
+                raise RunInterrupted(None)
+            if self.clock() - start > self.settings.eval_run_timeout_s:
+                raise RunInterrupted("TimeoutError")
+            if self.store.status(run_id) != "running":
+                raise RunInterrupted(None)
+            if self.pause is None or not self.pause():
+                if paused:
+                    _log.info("eval run resumed")
+                return
+            if not paused:
+                _log.info("eval run paused (live session active)")
+                paused = True
+            self.sleep(self.pause_poll_s)
 
     def _executor_for(self) -> concurrent.futures.ThreadPoolExecutor:
         if self._executor is None:
