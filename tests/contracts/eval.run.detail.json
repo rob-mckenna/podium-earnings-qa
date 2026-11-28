@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "eval.run.detail.json",
+  "title": "GET /api/eval/runs/{id}: the run, its config snapshot, metrics and one page of result rows",
+  "type": "object",
+  "required": [
+    "baseline",
+    "confident_wrong",
+    "config",
+    "created_at",
+    "ended_at",
+    "error_class",
+    "git_sha",
+    "item_ids",
+    "items",
+    "metrics",
+    "mock_azure",
+    "progress",
+    "repeats",
+    "retriever",
+    "run_id",
+    "started_at",
+    "status",
+    "suite",
+    "verdict"
+  ],
+  "properties": {
+    "run_id": {
+      "$ref": "eval.common.json#/$defs/run_id"
+    },
+    "suite": {
+      "$ref": "eval.common.json#/$defs/suite"
+    },
+    "retriever": {
+      "$ref": "eval.common.json#/$defs/retriever_choice"
+    },
+    "status": {
+      "$ref": "eval.common.json#/$defs/status"
+    },
+    "repeats": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10
+    },
+    "item_ids": {
+      "anyOf": [
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "eval.common.json#/$defs/eval_item_id"
+              },
+              {
+                "$ref": "eval.common.json#/$defs/practice_item_id"
+              }
+            ]
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "baseline": {
+      "description": "`m7-v1` when the run used the full pinned item set on data matching app/eval/baseline.json, else null (not comparable to the baseline).",
+      "enum": [
+        "m7-v1",
+        null
+      ]
+    },
+    "mock_azure": {
+      "type": "boolean"
+    },
+    "created_at": {
+      "$ref": "common.json#/$defs/ts"
+    },
+    "started_at": {
+      "anyOf": [
+        {
+          "$ref": "common.json#/$defs/ts"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "ended_at": {
+      "anyOf": [
+        {
+          "$ref": "common.json#/$defs/ts"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "git_sha": {
+      "anyOf": [
+        {
+          "$ref": "eval.common.json#/$defs/git_sha"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "progress": {
+      "$ref": "eval.common.json#/$defs/progress"
+    },
+    "confident_wrong": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "verdict": {
+      "anyOf": [
+        {
+          "$ref": "eval.common.json#/$defs/verdict"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "error_class": {
+      "anyOf": [
+        {
+          "$ref": "eval.common.json#/$defs/error_class"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "config": {
+      "$ref": "eval.common.json#/$defs/config"
+    },
+    "metrics": {
+      "anyOf": [
+        {
+          "$ref": "eval.common.json#/$defs/metrics"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "items": {
+      "type": "object",
+      "description": "Paged with ?offset=&limit= (default 0 / 100, limit at most 500).",
+      "required": [
+        "limit",
+        "offset",
+        "rows",
+        "total"
+      ],
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rows": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "eval.result.json"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

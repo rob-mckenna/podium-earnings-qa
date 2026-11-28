@@ -1,0 +1,1299 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "eval.common.json",
+  "title": "Shared definitions for the M7 eval contract (SQUAD_BOOTSTRAP.md §7 Eval contract; app/eval/METRICS.md)",
+  "$defs": {
+    "ab_diff": {
+      "type": "object",
+      "description": "A part on which the retrievers disagree (different block sets or k).",
+      "required": [
+        "item_id",
+        "part",
+        "pgvector",
+        "search"
+      ],
+      "properties": {
+        "item_id": {
+          "$ref": "eval.common.json#/$defs/eval_item_id"
+        },
+        "part": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "search": {
+          "$ref": "eval.common.json#/$defs/stability_summary"
+        },
+        "pgvector": {
+          "$ref": "eval.common.json#/$defs/stability_summary"
+        }
+      },
+      "additionalProperties": false
+    },
+    "config": {
+      "type": "object",
+      "description": "eval_run.config (jsonb): an ALLOWLIST snapshot (S1). Nothing else may be added: no endpoints, hosts, keys, tokens, connection strings or PG settings.",
+      "required": [
+        "candidate_top_k",
+        "chat_deployment",
+        "embedding_deployment",
+        "embedding_dimensions",
+        "eval_max_chat_per_min",
+        "eval_run_timeout_s",
+        "eval_set_sha256",
+        "live_clock",
+        "live_partial_min_interval_ms",
+        "live_question_end_silence_ms",
+        "live_script_sha256",
+        "live_speculative_part0",
+        "live_speed",
+        "low_retrieval_floor_pgvector",
+        "low_retrieval_floor_search",
+        "match_confidence_threshold",
+        "mock_azure",
+        "pick_reasoning_effort",
+        "practice_answers_sha256",
+        "retriever_default",
+        "topic_carry_part0"
+      ],
+      "properties": {
+        "mock_azure": {
+          "type": "boolean"
+        },
+        "retriever_default": {
+          "$ref": "common.json#/$defs/retriever"
+        },
+        "chat_deployment": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "embedding_deployment": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "embedding_dimensions": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "match_confidence_threshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "candidate_top_k": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "low_retrieval_floor_search": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "low_retrieval_floor_pgvector": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "topic_carry_part0": {
+          "type": "boolean"
+        },
+        "pick_reasoning_effort": {
+          "enum": [
+            "",
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "live_speculative_part0": {
+          "type": "boolean"
+        },
+        "live_question_end_silence_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "live_partial_min_interval_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "live_speed": {
+          "enum": [
+            1,
+            2,
+            4,
+            null
+          ]
+        },
+        "live_clock": {
+          "enum": [
+            "real",
+            "virtual",
+            null
+          ]
+        },
+        "eval_max_chat_per_min": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "eval_run_timeout_s": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "eval_set_sha256": {
+          "$ref": "eval.common.json#/$defs/sha256"
+        },
+        "practice_answers_sha256": {
+          "$ref": "eval.common.json#/$defs/sha256"
+        },
+        "live_script_sha256": {
+          "$ref": "eval.common.json#/$defs/sha256"
+        }
+      },
+      "additionalProperties": false
+    },
+    "error_class": {
+      "description": "Exception class name only (S5): never the message.",
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_.]{0,127}$"
+    },
+    "eval_item_id": {
+      "type": "string",
+      "pattern": "^E-[0-9]{3}$",
+      "maxLength": 5
+    },
+    "expected_block": {
+      "anyOf": [
+        {
+          "$ref": "common.json#/$defs/block_id"
+        },
+        {
+          "const": "ABSTAIN"
+        }
+      ]
+    },
+    "flag": {
+      "type": "object",
+      "description": "Escalation flags (plan v2 S4/F, D5e): codes only, never text.",
+      "required": [
+        "code",
+        "item_id",
+        "k",
+        "n",
+        "part",
+        "retriever"
+      ],
+      "properties": {
+        "code": {
+          "enum": [
+            "confident_wrong",
+            "e018_confident_wrong",
+            "issue_123_abstain",
+            "issue_122_unmatched",
+            "multi_part_below_7_of_9",
+            "gate_invalid"
+          ]
+        },
+        "retriever": {
+          "anyOf": [
+            {
+              "$ref": "common.json#/$defs/retriever"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "item_id": {
+          "anyOf": [
+            {
+              "$ref": "eval.common.json#/$defs/item_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "part": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "k": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "n": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "floor_row": {
+      "type": "object",
+      "description": "#84 floor sweep (advisory, in-sample): positive = the top candidate is not acceptable.",
+      "required": [
+        "flagged",
+        "floor",
+        "in_sample",
+        "positives",
+        "precision",
+        "recall",
+        "retriever",
+        "true_positives"
+      ],
+      "properties": {
+        "retriever": {
+          "$ref": "common.json#/$defs/retriever"
+        },
+        "floor": {
+          "type": "number",
+          "minimum": 0.3,
+          "maximum": 0.8
+        },
+        "flagged": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "positives": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "true_positives": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "precision": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "recall": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "in_sample": {
+          "const": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "git_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{7,40}$"
+    },
+    "grading_actual": {
+      "type": "object",
+      "description": "Grader verdicts per key point: never evidence quotes, coaching or answer text.",
+      "required": [
+        "error_class",
+        "points"
+      ],
+      "properties": {
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "figure_result",
+              "key_point_id",
+              "verdict"
+            ],
+            "properties": {
+              "key_point_id": {
+                "$ref": "eval.common.json#/$defs/key_point_id"
+              },
+              "verdict": {
+                "$ref": "eval.common.json#/$defs/kp_verdict"
+              },
+              "figure_result": {
+                "enum": [
+                  "match",
+                  "mismatch",
+                  "none",
+                  null
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "error_class": {
+          "anyOf": [
+            {
+              "$ref": "eval.common.json#/$defs/error_class"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "grading_expected": {
+      "type": "object",
+      "required": [
+        "category",
+        "points",
+        "wrong_figure_key_point_id"
+      ],
+      "properties": {
+        "category": {
+          "enum": [
+            "paraphrase_correct",
+            "wrong_figure",
+            "omission",
+            "mixed"
+          ]
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "key_point_id",
+              "verdict"
+            ],
+            "properties": {
+              "key_point_id": {
+                "$ref": "eval.common.json#/$defs/key_point_id"
+              },
+              "verdict": {
+                "$ref": "eval.common.json#/$defs/kp_verdict"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "wrong_figure_key_point_id": {
+          "anyOf": [
+            {
+              "$ref": "eval.common.json#/$defs/key_point_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "item_id": {
+      "anyOf": [
+        {
+          "$ref": "eval.common.json#/$defs/eval_item_id"
+        },
+        {
+          "$ref": "eval.common.json#/$defs/practice_item_id"
+        },
+        {
+          "$ref": "eval.common.json#/$defs/live_item_id"
+        }
+      ]
+    },
+    "key_point_id": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9]*(-[A-Z0-9]+)+-KP[1-9][0-9]*$"
+    },
+    "kp_verdict": {
+      "enum": [
+        "covered",
+        "partial",
+        "missing",
+        "incorrect"
+      ]
+    },
+    "live_item_id": {
+      "description": "Live suite row: <script id>:<segment>, e.g. SIM-A:S-19.",
+      "type": "string",
+      "pattern": "^SIM-[A-Z]:S-[1-9][0-9]{0,3}$"
+    },
+    "metric_name": {
+      "enum": [
+        "top1",
+        "top3",
+        "synonym_recall",
+        "follow_up_accuracy",
+        "redirect_recall",
+        "abstain_precision",
+        "no_answer_on_abstain",
+        "multi_part_coverage",
+        "confident_wrong",
+        "unlabelled_parts",
+        "stage_p50_ms",
+        "stage_p95_ms",
+        "missing_precision",
+        "missing_recall",
+        "incorrect_precision",
+        "incorrect_recall",
+        "false_incorrect",
+        "false_incorrect_paraphrase",
+        "wrong_figure",
+        "detection_precision",
+        "detection_recall",
+        "sub_question_match",
+        "reminder_recall",
+        "answered_non_question",
+        "gate_single_close_p95_ms",
+        "gate_multi_close_p95_ms",
+        "last_word_single_p95_ms",
+        "last_word_multi_p95_ms"
+      ]
+    },
+    "metric_row": {
+      "type": "object",
+      "description": "One metric for one retriever (null for grading) across repeats: mean/min/max over repeats where it is defined (null when it is defined in none); `pooled` for metrics judged on pooled samples (live gate).",
+      "required": [
+        "bucket",
+        "max",
+        "mean",
+        "min",
+        "name",
+        "per_repeat",
+        "pooled",
+        "retriever",
+        "stage",
+        "suite",
+        "target",
+        "unit",
+        "variant",
+        "verdict"
+      ],
+      "properties": {
+        "suite": {
+          "$ref": "eval.common.json#/$defs/row_suite"
+        },
+        "retriever": {
+          "anyOf": [
+            {
+              "$ref": "common.json#/$defs/retriever"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "$ref": "eval.common.json#/$defs/metric_name"
+        },
+        "variant": {
+          "enum": [
+            "strict",
+            "lenient",
+            null
+          ]
+        },
+        "stage": {
+          "anyOf": [
+            {
+              "$ref": "eval.common.json#/$defs/stage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bucket": {
+          "enum": [
+            "single",
+            "multi",
+            null
+          ]
+        },
+        "unit": {
+          "enum": [
+            "ratio",
+            "count",
+            "ms"
+          ]
+        },
+        "per_repeat": {
+          "type": "array",
+          "items": {
+            "$ref": "eval.common.json#/$defs/sample"
+          },
+          "minItems": 1
+        },
+        "pooled": {
+          "anyOf": [
+            {
+              "$ref": "eval.common.json#/$defs/sample"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mean": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "min": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "max": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "eval.common.json#/$defs/target"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "verdict": {
+          "$ref": "eval.common.json#/$defs/verdict"
+        }
+      },
+      "additionalProperties": false
+    },
+    "metrics": {
+      "type": "object",
+      "description": "eval_run.metrics (jsonb).",
+      "required": [
+        "ab_diffs",
+        "flags",
+        "floor_sweep",
+        "live_gate",
+        "rows",
+        "stability"
+      ],
+      "properties": {
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "eval.common.json#/$defs/metric_row"
+          }
+        },
+        "live_gate": {
+          "anyOf": [
+            {
+              "type": "object",
+              "description": "Per retriever, exactly app.eval.live.gate() output (S4 stores it as-is).",
+              "propertyNames": {
+                "enum": [
+                  "search",
+                  "pgvector"
+                ]
+              },
+              "additionalProperties": {
+                "type": "object"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stability": {
+          "type": "array",
+          "items": {
+            "$ref": "eval.common.json#/$defs/stability_row"
+          }
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "$ref": "eval.common.json#/$defs/flag"
+          }
+        },
+        "ab_diffs": {
+          "type": "array",
+          "items": {
+            "$ref": "eval.common.json#/$defs/ab_diff"
+          }
+        },
+        "floor_sweep": {
+          "type": "array",
+          "items": {
+            "$ref": "eval.common.json#/$defs/floor_row"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "part_actual": {
+      "type": "object",
+      "description": "Retrieval/live part result: IDs, scores, flags only. top_score = the post-guard top candidate's score, stored for every retrieved part including abstains (null only for rule redirects and errors).",
+      "required": [
+        "abstained",
+        "block_id",
+        "candidates",
+        "confidence",
+        "detected",
+        "deterministic",
+        "error_class",
+        "guard_swapped",
+        "low_retrieval_support",
+        "missing_part",
+        "outcome",
+        "picked_block_id",
+        "published_parts",
+        "rule_id",
+        "top_block_id",
+        "top_score"
+      ],
+      "properties": {
+        "outcome": {
+          "enum": [
+            "correct",
+            "abstain",
+            "wrong",
+            "unlabelled",
+            "error"
+          ]
+        },
+        "abstained": {
+          "type": "boolean"
+        },
+        "block_id": {
+          "anyOf": [
+            {
+              "$ref": "common.json#/$defs/block_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "confidence": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "deterministic": {
+          "type": "boolean"
+        },
+        "rule_id": {
+          "anyOf": [
+            {
+              "$ref": "eval.common.json#/$defs/rule_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "guard_swapped": {
+          "type": "boolean"
+        },
+        "picked_block_id": {
+          "anyOf": [
+            {
+              "$ref": "common.json#/$defs/block_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "low_retrieval_support": {
+          "type": "boolean"
+        },
+        "top_block_id": {
+          "anyOf": [
+            {
+              "$ref": "common.json#/$defs/block_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "top_score": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "candidates": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "required": [
+              "block_id",
+              "score"
+            ],
+            "properties": {
+              "block_id": {
+                "$ref": "common.json#/$defs/block_id"
+              },
+              "score": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "missing_part": {
+          "type": "boolean"
+        },
+        "detected": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "published_parts": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error_class": {
+          "anyOf": [
+            {
+              "$ref": "eval.common.json#/$defs/error_class"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "part_expected": {
+      "type": "object",
+      "description": "Labels copied from data/ (IDs only; the question text stays in data/). expected_id null = a published part with no label (unlabelled).",
+      "required": [
+        "acceptable_ids",
+        "context_id",
+        "expected_id",
+        "kind"
+      ],
+      "properties": {
+        "expected_id": {
+          "anyOf": [
+            {
+              "$ref": "eval.common.json#/$defs/expected_block"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "acceptable_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "common.json#/$defs/block_id"
+          },
+          "uniqueItems": true
+        },
+        "kind": {
+          "enum": [
+            "paraphrase",
+            "synonym",
+            "follow_up",
+            "redirect",
+            "out_of_scope",
+            "multi_part",
+            "live",
+            null
+          ]
+        },
+        "context_id": {
+          "anyOf": [
+            {
+              "$ref": "common.json#/$defs/block_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "practice_item_id": {
+      "type": "string",
+      "pattern": "^PA-[0-9]{3}$",
+      "maxLength": 6
+    },
+    "progress": {
+      "type": "object",
+      "required": [
+        "done",
+        "total"
+      ],
+      "properties": {
+        "done": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "retriever_choice": {
+      "enum": [
+        "search",
+        "pgvector",
+        "both"
+      ]
+    },
+    "row_suite": {
+      "enum": [
+        "retrieval",
+        "grading",
+        "live"
+      ]
+    },
+    "rule_id": {
+      "type": "string",
+      "pattern": "^RULE-[0-9]{2,3}$"
+    },
+    "run_id": {
+      "description": "Server-generated UUID v4 (lower case).",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "run_summary": {
+      "type": "object",
+      "description": "One eval_run row as listed (GET /api/eval/runs).",
+      "required": [
+        "baseline",
+        "confident_wrong",
+        "created_at",
+        "ended_at",
+        "error_class",
+        "git_sha",
+        "item_ids",
+        "mock_azure",
+        "progress",
+        "repeats",
+        "retriever",
+        "run_id",
+        "started_at",
+        "status",
+        "suite",
+        "verdict"
+      ],
+      "properties": {
+        "run_id": {
+          "$ref": "eval.common.json#/$defs/run_id"
+        },
+        "suite": {
+          "$ref": "eval.common.json#/$defs/suite"
+        },
+        "retriever": {
+          "$ref": "eval.common.json#/$defs/retriever_choice"
+        },
+        "status": {
+          "$ref": "eval.common.json#/$defs/status"
+        },
+        "repeats": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "item_ids": {
+          "anyOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "eval.common.json#/$defs/eval_item_id"
+                  },
+                  {
+                    "$ref": "eval.common.json#/$defs/practice_item_id"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "baseline": {
+          "description": "`m7-v1` when the run used the full pinned item set on data matching app/eval/baseline.json, else null (not comparable to the baseline).",
+          "enum": [
+            "m7-v1",
+            null
+          ]
+        },
+        "mock_azure": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "$ref": "common.json#/$defs/ts"
+        },
+        "started_at": {
+          "anyOf": [
+            {
+              "$ref": "common.json#/$defs/ts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "$ref": "common.json#/$defs/ts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "git_sha": {
+          "anyOf": [
+            {
+              "$ref": "eval.common.json#/$defs/git_sha"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "progress": {
+          "$ref": "eval.common.json#/$defs/progress"
+        },
+        "confident_wrong": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "verdict": {
+          "anyOf": [
+            {
+              "$ref": "eval.common.json#/$defs/verdict"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error_class": {
+          "anyOf": [
+            {
+              "$ref": "eval.common.json#/$defs/error_class"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "sample": {
+      "description": "One repeat's (or the pooled) value. Ratio: value = num/den, null when den = 0 (n/a). Count: value = num, den = parts judged. ms: value = the percentile, num null, den = n samples.",
+      "type": "object",
+      "required": [
+        "den",
+        "num",
+        "value"
+      ],
+      "properties": {
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "num": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "den": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "den"
+            ],
+            "properties": {
+              "den": {
+                "const": 0
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "den"
+            ],
+            "properties": {
+              "den": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "stability_row": {
+      "type": "object",
+      "description": "Per-item / per-part k/N across repeats (live: across runs).",
+      "required": [
+        "abstain_k",
+        "correct_k",
+        "correct_strict_k",
+        "item_id",
+        "n",
+        "part",
+        "retriever",
+        "wrong_k"
+      ],
+      "properties": {
+        "retriever": {
+          "anyOf": [
+            {
+              "$ref": "common.json#/$defs/retriever"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "item_id": {
+          "$ref": "eval.common.json#/$defs/item_id"
+        },
+        "part": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "n": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "correct_k": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "correct_strict_k": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "abstain_k": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "wrong_k": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "stability_summary": {
+      "type": "object",
+      "description": "k/N of one part on one retriever across repeats; block_ids = every answer seen (ABSTAIN for abstains).",
+      "required": [
+        "abstain_k",
+        "block_ids",
+        "correct_k",
+        "n",
+        "wrong_k"
+      ],
+      "properties": {
+        "n": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "correct_k": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "abstain_k": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "wrong_k": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "block_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "eval.common.json#/$defs/expected_block"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "stage": {
+      "enum": [
+        "rules_ms",
+        "split_ms",
+        "embed_ms",
+        "search_ms",
+        "pick_ms",
+        "pg_ms",
+        "total_ms"
+      ]
+    },
+    "status": {
+      "enum": [
+        "queued",
+        "running",
+        "succeeded",
+        "failed",
+        "interrupted"
+      ]
+    },
+    "suite": {
+      "enum": [
+        "retrieval",
+        "grading",
+        "live",
+        "all"
+      ]
+    },
+    "target": {
+      "type": "object",
+      "description": "Pre-registered target (METRICS.md, D5); `scope` says which mode it binds.",
+      "required": [
+        "judged_on",
+        "op",
+        "scope",
+        "value"
+      ],
+      "properties": {
+        "op": {
+          "enum": [
+            ">=",
+            "<=",
+            "=="
+          ]
+        },
+        "value": {
+          "type": "number"
+        },
+        "judged_on": {
+          "enum": [
+            "mean",
+            "every_repeat",
+            "pooled"
+          ]
+        },
+        "scope": {
+          "enum": [
+            "azure",
+            "mock"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "verdict": {
+      "description": "pass/fail against the METRICS.md target; n/a = undefined (zero denominator); invalid = the sample is too small to judge (e.g. live gate n < 100), never shown as fail; report = no target.",
+      "enum": [
+        "pass",
+        "fail",
+        "n/a",
+        "invalid",
+        "report"
+      ]
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "eval.error.json",
+  "title": "Error body for /api/eval/* (a code; never echoes the submitted values, #82)",
+  "type": "object",
+  "required": [
+    "detail"
+  ],
+  "properties": {
+    "detail": {
+      "enum": [
+        "eval_busy",
+        "live_active",
+        "unknown_item",
+        "invalid_request",
+        "run_not_found"
+      ]
+    }
+  },
+  "additionalProperties": false
+}

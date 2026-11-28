@@ -428,7 +428,11 @@ Admin page + CLI (`python -m app.eval --suite retrieval|grading|live|all --retri
 | Live | `live_simulation_script.json` | question detection precision/recall, sub-question match, reminder trigger recall, p50/p95/max question close → first candidate (the gate) and analyst's last word → first candidate, by single-/multi-part bucket (§3.7), `question_end_ms` |
 | A/B | retrieval suite on both retrievers | side-by-side table and per-item diffs |
 
-Results are stored (`eval_run`, `eval_result`). Where useful, use the Foundry project (`azure-ai-projects`
+Results are stored (`eval_run`, `eval_result`; §6, API in §7 "Eval contract"). **Metric definitions, pinned
+denominators and targets: `app/eval/METRICS.md` (M7 S0).** M7 starts a new baseline, `m7-v1` (D9), on the committed
+data only: 123 eval items (133 parts), 60 practice answers, 2 live scripts, pinned with their hashes in
+`app/eval/baseline.json`; the M6 static figures are kept as history and not compared. Eval asks use `mode='eval'`
+(ask semantics). Where useful, use the Foundry project (`azure-ai-projects`
 2.x, `FOUNDRY_PROJECT_ENDPOINT`) for tracing and evaluation runs; local results remain the source of truth.
 
 ### 3.9 Offline mock mode (`MOCK_AZURE=true`)
@@ -543,7 +547,7 @@ analyst names, section names, synonym terms.
 | `live_session` | `id` (the unguessable session ID), `created_at`, `started_at`, `ended_at`, `status` (`created`/`running`/`stopped`/`ended`), `ended_reason` (`stopped`/`max_duration`/`error`, null while open), `source` (`script`/`microphone`), `script_id`, `speed`, `gate` (`ir`/`exec`), `retriever`, `created_by_oid`, `created_by_role`; created on first live use. A socket closed by the WebSocket guard (1009/1013, §7) never ends a session |
 | `live_event` | `id` (bigserial), `session_id`, `seq` (the `ir`-stream seq; unique per session), `exec_seq` (the `exec`-stream seq of this event's Executive projection (§7) when one was sent, else null: only on `session.state`, `exec.display` and `reminder.shown` rows — the `reminder.shown` row (IR's tap) carries the Executive `reminder.triggered`, never the keyword-triggered `reminder.triggered` row), `ts`, `type`, `data` (jsonb, exactly the `ir` frame's `data`). Every broadcast event, for replay and latency analysis — **including `transcript.partial` (D8)**; connect snapshots and heartbeats are not stored. Index (`session_id`, `seq`) |
 | `selection_audit` | `id`, `ts`, `session_id`, `question_id`, `part`, `proposed_block_id`, `proposed_confidence`, `selected_block_id`, `action` (`confirm`/`override`/`clear`/`offline`), `source` (`podium`/`ir`), `gate`, `display_id` (null for `clear`/`offline`), `actor_oid` (server side only), `actor_name`, `actor_role`, `latency_ms` (`ir_action_ms`: first `candidates.updated` for the part → action) — one row per accepted `/select`, except an idempotent re-confirm of the block on display (Security, #85); the proposal is taken from server state, never from the request |
-| `eval_run` / `eval_result` | suite, retriever, config snapshot, metrics (jsonb); per-item results |
+| `eval_run` / `eval_result` | M7 S0 (D3; shapes in §7 "Eval contract"): `eval_run(id, suite, retriever, status, repeats, item_ids, created_at, started_at, ended_at, git_sha, config jsonb, metrics jsonb, error_class)` and `eval_result(id, run_id, suite, retriever, repeat, item_id, part, expected jsonb, actual jsonb, ok, ok_strict, timings jsonb)`; `id` of `eval_run` is a server-generated UUID v4, `item_ids` null = the full pinned set (`app/eval/baseline.json`); `config` is an allowlist snapshot (no endpoints, hosts, keys or connection strings); one `eval_result` row per part per repeat (retrieval, live) or per answer per repeat (grading), holding IDs, scores (the top score for every part, #84), flags and timings only — no question, transcript, approved, internal, rationale or coaching text; `error_class` is an exception class name only. Synthetic data only, so both tables are **never purged** (like `match_log` rows with `mode = 'eval'`) |
 
 **Retention:** the app deletes `practice_attempt`, `rehearsal_session` and `rehearsal_turn` rows older than
 `ATTEMPT_RETENTION_DAYS` (default 90) at startup and then daily, from an in-app background task (single
@@ -614,7 +618,8 @@ PostgreSQL.
 | GET | `/api/live/sessions/{id}/tracker` · `/audit` | IR, Admin | Open questions (`tracker.updated` data); `/audit` → `{rows, audit_write_failures}`: selection audit rows (§6) with `actor_name` and `actor_role`, never `actor_oid` (the OID stays server side), and the number of `selection_audit` writes that failed in this session (non-zero means the audit may be incomplete; Security, #85; Rob, S3) |
 | WS | `/ws/live/{session_id}?role=ir|exec` | `ir`: IR, Admin · `exec`: Executive, IR, Admin | Live events, filtered per stream on the server (below) |
 | WS | `/ws/live/{session_id}/audio` | IR, Admin | Microphone audio. Frame format (S4-1, frozen; Rob, 2026-11-24): binary frames only, each raw PCM16 little endian, mono, 24 kHz, no header, non-empty and of even length; about 100 ms per frame (4,800 bytes) is recommended; a text, empty or odd-length frame closes 1008 `session_unavailable`, a frame over `LIVE_AUDIO_MAX_FRAME_BYTES` (64 KiB) closes 1009 `too_big`; audio is forwarded to transcription, never stored or logged; one per session: a second gets 1008, only the same user's reconnect after a guard close gets 1013 (Rob, #75 Lead Q3) |
-| POST | `/api/eval/run` | Admin | `{suite, retriever}` → run ID; `GET /api/eval/runs`, `/api/eval/runs/{id}` |
+| POST | `/api/eval/run` | Admin | `{suite, retriever, repeats?, item_ids?}` (committed IDs only) → 202 `{run_id, status}`; 409 `eval_busy` / `live_active`; 422 (M7 S0, D1; "Eval contract" below) |
+| GET | `/api/eval/runs` · `/api/eval/runs/{id}` | Admin | Newest 50 run summaries · one run with config snapshot, metrics and paged result rows (`?offset=&limit=`); 404 `run_not_found` |
 
 `AskResult`:
 ```json
@@ -1009,6 +1014,385 @@ rehearsal included. 1009 and 1013 close only that socket; they never end a sessi
 session keeps running and any permitted viewer reconnects with the same URL; a rehearsal session stays
 resumable by its owner within `REHEARSAL_RESUME_GRACE_S`. Only 1008 tells the page to stop reconnecting; after 1009 or 1013 it reconnects with the backoff above.
 
+### Eval contract (M7, frozen in S0)
+
+Frozen by M7 S0 (#8 plan v2; Rob approved D1–D9 on 2026-11-28). The JSON Schemas are
+`tests/contracts/eval.*.json` (shared definitions in `eval.common.json`, which reuses `common.json`); every
+example below is validated against them by `tests/test_eval_contract.py`. How each figure is computed, its pinned
+denominator and its target are in `app/eval/METRICS.md`; the pinned item lists are in `app/eval/baseline.json` (D9).
+
+**Routes (D1), Admin only** (Executive and IR get 403 `insufficient role`, as every Admin route):
+
+- `POST /api/eval/run` `{suite, retriever, repeats?, item_ids?}` → **202** `{run_id, status: "queued"}`.
+  `suite` is `retrieval` | `grading` | `live` | `all`; `retriever` is `search` | `pgvector` | `both`; `repeats`
+  1–10 (default `EVAL_DEFAULT_REPEATS`); `item_ids` (optional; null or absent = the full pinned set) lists committed
+  IDs only: `E-nnn` for `retrieval`, `PA-nnn` for `grading`, either for `all`, never for `live` (the live suite always
+  plays both scripts). No question text, context block, `origin` or other field is accepted (#82; the schema is
+  closed). The run is a background task off the event loop; the call returns as soon as the run is queued.
+- `GET /api/eval/runs` → `{runs}`: the newest 50 run summaries.
+- `GET /api/eval/runs/{id}?offset=&limit=` → the run, its allowlisted `config` snapshot, `metrics` and one page of
+  result rows (`limit` default 100, at most 500).
+
+**Errors** are `{"detail": "<code>"}` with a code only; they **never echo** submitted values, IDs or question text
+(a custom 422 handler replaces FastAPI's default body, S5):
+
+| Status | `detail` | When |
+|---|---|---|
+| 409 | `eval_busy` | A run is already `queued` or `running` (one run at a time) |
+| 409 | `live_active` | A live session not created by the eval runner is running (D6) |
+| 422 | `invalid_request` | Body fails `eval.run.request` (unknown field, bad ID shape, duplicate, `repeats` out of range) |
+| 422 | `unknown_item` | A well-formed ID that is not in the committed data (server-side membership check, S5) |
+| 404 | `run_not_found` | No run with that ID |
+
+So `POST /api/eval/run` answers 409 `eval_busy` or 409 `live_active` before anything is queued.
+
+**Eval vs. demo (D6).** While a run is in progress, creating an IR/exec live session pauses the run at the next item
+(status stays `running`; it resumes when no such session runs). Live sessions the eval runner creates carry a
+server-side `origin='eval'` attribute that exempts them from the interlock; no client request can set it, and a
+session named like the harness gets no exemption.
+
+**Lifecycle.** `queued` → `running` → `succeeded` | `failed` | `interrupted`. A run still `running` at startup, or
+over `EVAL_RUN_TIMEOUT_S`, becomes `interrupted`; a failure stores the exception class only (`error_class`), never a
+message. Retrieval and grading chat calls are paced to `EVAL_MAX_CHAT_PER_MIN` outside the timed region; the live
+suite is never paced.
+
+**Rows (D3).** One `eval_result` row per part per repeat (retrieval, live) or per answer per repeat (grading), with
+IDs, scores, flags and timings only: no question, transcript, approved, internal, rationale, evidence or coaching
+text, in the stored rows, the API or traces. `actual.top_score` is the post-guard top candidate's score for every
+retrieved part, abstains included (#84). `ok` is the lenient result and `ok_strict` the strict one (null for
+grading). A run is labelled `baseline: "m7-v1"` only for the full item set on data matching `app/eval/baseline.json`.
+
+```json eval.run.request
+{"suite": "retrieval", "retriever": "both", "repeats": 7, "item_ids": ["E-018", "E-116", "E-122"]}
+```
+
+```json eval.run.response
+{"run_id": "3f1c9a2e-7b4d-4e8a-9c31-5d2e8f6a0b17", "status": "queued"}
+```
+
+```json eval.runs.response
+{
+  "runs": [
+    {
+      "run_id": "3f1c9a2e-7b4d-4e8a-9c31-5d2e8f6a0b17",
+      "suite": "all",
+      "retriever": "search",
+      "status": "succeeded",
+      "repeats": 1,
+      "item_ids": null,
+      "baseline": "m7-v1",
+      "mock_azure": true,
+      "created_at": "2026-12-02T15:04:05.120Z",
+      "started_at": "2026-12-02T15:04:05.310Z",
+      "ended_at": "2026-12-02T15:09:41.870Z",
+      "git_sha": "1b36c92",
+      "progress": {"done": 213, "total": 213},
+      "confident_wrong": 0,
+      "verdict": "pass",
+      "error_class": null
+    }
+  ]
+}
+```
+
+```json eval.result
+{
+  "run_id": "3f1c9a2e-7b4d-4e8a-9c31-5d2e8f6a0b17",
+  "suite": "retrieval",
+  "retriever": "search",
+  "repeat": 1,
+  "item_id": "E-018",
+  "part": 0,
+  "expected": {"expected_id": "FQ-016", "acceptable_ids": [], "kind": "paraphrase", "context_id": null},
+  "actual": {
+    "outcome": "correct",
+    "abstained": false,
+    "block_id": "FQ-016",
+    "confidence": 0.91,
+    "deterministic": false,
+    "rule_id": null,
+    "guard_swapped": false,
+    "picked_block_id": "FQ-016",
+    "low_retrieval_support": false,
+    "top_block_id": "FQ-016",
+    "top_score": 0.87,
+    "candidates": [{"block_id": "FQ-016", "score": 0.87}, {"block_id": "FQ-013", "score": 0.62}],
+    "missing_part": false,
+    "detected": null,
+    "published_parts": 1,
+    "error_class": null
+  },
+  "ok": true,
+  "ok_strict": true,
+  "timings": {"rules_ms": 1, "embed_ms": 38, "search_ms": 112, "pick_ms": 640, "pg_ms": 9, "total_ms": 806}
+}
+```
+
+`GET /api/eval/runs/{id}` for a mock `all` run (rows abridged; `live_gate.search` is `app.eval.live.gate()` output
+as-is; the single-part gate bucket has n < 100, so its verdict is `invalid`, never `fail`):
+
+```json eval.run.detail
+{
+  "run_id": "3f1c9a2e-7b4d-4e8a-9c31-5d2e8f6a0b17",
+  "suite": "all",
+  "retriever": "search",
+  "status": "succeeded",
+  "repeats": 1,
+  "item_ids": null,
+  "baseline": "m7-v1",
+  "mock_azure": true,
+  "created_at": "2026-12-02T15:04:05.120Z",
+  "started_at": "2026-12-02T15:04:05.310Z",
+  "ended_at": "2026-12-02T15:09:41.870Z",
+  "git_sha": "1b36c92",
+  "progress": {"done": 213, "total": 213},
+  "confident_wrong": 0,
+  "verdict": "pass",
+  "error_class": null,
+  "config": {
+    "mock_azure": true,
+    "retriever_default": "search",
+    "chat_deployment": null,
+    "embedding_deployment": null,
+    "embedding_dimensions": 1536,
+    "match_confidence_threshold": 0.7,
+    "candidate_top_k": 5,
+    "low_retrieval_floor_search": 0.5,
+    "low_retrieval_floor_pgvector": 0.6,
+    "topic_carry_part0": true,
+    "pick_reasoning_effort": "",
+    "live_speculative_part0": false,
+    "live_question_end_silence_ms": 700,
+    "live_partial_min_interval_ms": 250,
+    "live_speed": 4,
+    "live_clock": "virtual",
+    "eval_max_chat_per_min": 40,
+    "eval_run_timeout_s": 14400,
+    "eval_set_sha256": "ca0687c892acc687d0561ddc0f5fa50d94d25d367fbd5d26c1d8e0ec18dc9601",
+    "practice_answers_sha256": "45c667d4e9527463ec964d7cf76c9a948ea47f3de88715e4bf5b9229fff811bf",
+    "live_script_sha256": "375c63a317d819efb5978429291c59502ced3729b369799a70bec210fc5e27cc"
+  },
+  "metrics": {
+    "rows": [
+      {
+        "suite": "retrieval",
+        "retriever": "search",
+        "name": "confident_wrong",
+        "variant": null,
+        "stage": null,
+        "bucket": null,
+        "unit": "count",
+        "per_repeat": [{"value": 0, "num": 0, "den": 133}],
+        "pooled": null,
+        "mean": 0,
+        "min": 0,
+        "max": 0,
+        "target": {"op": "==", "value": 0, "judged_on": "every_repeat", "scope": "mock"},
+        "verdict": "pass"
+      },
+      {
+        "suite": "retrieval",
+        "retriever": "search",
+        "name": "top1",
+        "variant": "lenient",
+        "stage": null,
+        "bucket": null,
+        "unit": "ratio",
+        "per_repeat": [{"value": 0.9712, "num": 101, "den": 104}],
+        "pooled": null,
+        "mean": 0.9712,
+        "min": 0.9712,
+        "max": 0.9712,
+        "target": null,
+        "verdict": "report"
+      },
+      {
+        "suite": "retrieval",
+        "retriever": "search",
+        "name": "top1",
+        "variant": "strict",
+        "stage": null,
+        "bucket": null,
+        "unit": "ratio",
+        "per_repeat": [{"value": 0.9519, "num": 99, "den": 104}],
+        "pooled": null,
+        "mean": 0.9519,
+        "min": 0.9519,
+        "max": 0.9519,
+        "target": null,
+        "verdict": "report"
+      },
+      {
+        "suite": "grading",
+        "retriever": null,
+        "name": "wrong_figure",
+        "variant": null,
+        "stage": null,
+        "bucket": null,
+        "unit": "ratio",
+        "per_repeat": [{"value": 1.0, "num": 15, "den": 15}],
+        "pooled": null,
+        "mean": 1.0,
+        "min": 1.0,
+        "max": 1.0,
+        "target": {"op": "==", "value": 1.0, "judged_on": "every_repeat", "scope": "mock"},
+        "verdict": "pass"
+      },
+      {
+        "suite": "live",
+        "retriever": "search",
+        "name": "gate_single_close_p95_ms",
+        "variant": null,
+        "stage": null,
+        "bucket": "single",
+        "unit": "ms",
+        "per_repeat": [{"value": 1380, "num": null, "den": 3}],
+        "pooled": {"value": 1380, "num": null, "den": 3},
+        "mean": null,
+        "min": null,
+        "max": null,
+        "target": {"op": "<=", "value": 2500, "judged_on": "pooled", "scope": "azure"},
+        "verdict": "invalid"
+      }
+    ],
+    "live_gate": {
+      "search": {
+        "metric": "candidates_emit_ms",
+        "timed_from": "question.closed",
+        "retriever": "search",
+        "single": {
+          "target_p95_ms": 2500,
+          "min_samples": 100,
+          "close": {"n": 3, "p50": 1295, "p95": 1380, "max": 1380},
+          "last_word": {"n": 3, "p50": 1995, "p95": 2080, "max": 2080},
+          "passed": true
+        },
+        "multi": {
+          "target_p95_ms": 3500,
+          "min_samples": 1,
+          "provisional_below": 30,
+          "close": {"n": 1, "p50": 2140, "p95": 2140, "max": 2140},
+          "last_word": {"n": 1, "p50": 2840, "p95": 2840, "max": 2840},
+          "provisional": true,
+          "passed": true
+        },
+        "question_end_ms": {"n": 4, "p50": 700, "p95": 700, "max": 700},
+        "close_by_label": {
+          "single": {"n": 3, "p50": 1295, "p95": 1380, "max": 1380},
+          "multi": {"n": 1, "p50": 2140, "p95": 2140, "max": 2140}
+        },
+        "mismatches": [],
+        "valid": false,
+        "invalid_reasons": [
+          "MOCK_AZURE=true (the gate is measured on Azure)",
+          "virtual clock (the gate needs wall-clock timing)",
+          "speed x4 scales the end-detection wait (the gate needs x1)",
+          "3 single-part samples (the gate needs at least 100)"
+        ],
+        "passed": null
+      }
+    },
+    "stability": [
+      {
+        "retriever": "search",
+        "item_id": "E-018",
+        "part": 0,
+        "n": 1,
+        "correct_k": 1,
+        "correct_strict_k": 1,
+        "abstain_k": 0,
+        "wrong_k": 0
+      }
+    ],
+    "flags": [{"code": "gate_invalid", "retriever": "search", "item_id": null, "part": null, "k": null, "n": null}],
+    "ab_diffs": [],
+    "floor_sweep": [
+      {
+        "retriever": "search",
+        "floor": 0.5,
+        "flagged": 9,
+        "positives": 12,
+        "true_positives": 7,
+        "precision": 0.7778,
+        "recall": 0.5833,
+        "in_sample": true
+      }
+    ]
+  },
+  "items": {
+    "offset": 0,
+    "limit": 100,
+    "total": 213,
+    "rows": [
+      {
+        "run_id": "3f1c9a2e-7b4d-4e8a-9c31-5d2e8f6a0b17",
+        "suite": "live",
+        "retriever": "search",
+        "repeat": 1,
+        "item_id": "SIM-A:S-19",
+        "part": 0,
+        "expected": {"expected_id": "FQ-019", "acceptable_ids": [], "kind": "live", "context_id": null},
+        "actual": {
+          "outcome": "correct",
+          "abstained": false,
+          "block_id": "FQ-019",
+          "confidence": 0.88,
+          "deterministic": false,
+          "rule_id": null,
+          "guard_swapped": true,
+          "picked_block_id": "FQ-019-P1",
+          "low_retrieval_support": false,
+          "top_block_id": "FQ-019",
+          "top_score": 0.9,
+          "candidates": [{"block_id": "FQ-019", "score": 0.9}, {"block_id": "FQ-019-P1", "score": 0.89}],
+          "missing_part": false,
+          "detected": true,
+          "published_parts": 2,
+          "error_class": null
+        },
+        "ok": true,
+        "ok_strict": true,
+        "timings": {"split_ms": 420, "embed_ms": 35, "search_ms": 98, "pick_ms": 610, "total_ms": 1180}
+      },
+      {
+        "run_id": "3f1c9a2e-7b4d-4e8a-9c31-5d2e8f6a0b17",
+        "suite": "grading",
+        "retriever": null,
+        "repeat": 1,
+        "item_id": "PA-006",
+        "part": null,
+        "expected": {
+          "category": "wrong_figure",
+          "wrong_figure_key_point_id": "FQ-003-KP1",
+          "points": [
+            {"key_point_id": "FQ-003-KP1", "verdict": "incorrect"},
+            {"key_point_id": "FQ-003-KP2", "verdict": "covered"},
+            {"key_point_id": "FQ-003-KP3", "verdict": "covered"},
+            {"key_point_id": "FQ-003-KP4", "verdict": "covered"}
+          ]
+        },
+        "actual": {
+          "error_class": null,
+          "points": [
+            {"key_point_id": "FQ-003-KP1", "verdict": "incorrect", "figure_result": "mismatch"},
+            {"key_point_id": "FQ-003-KP2", "verdict": "covered", "figure_result": "none"},
+            {"key_point_id": "FQ-003-KP3", "verdict": "covered", "figure_result": "none"},
+            {"key_point_id": "FQ-003-KP4", "verdict": "covered", "figure_result": "none"}
+          ]
+        },
+        "ok": true,
+        "ok_strict": null,
+        "timings": {"total_ms": 4}
+      }
+    ]
+  }
+}
+```
+
+```json eval.error
+{"detail": "eval_busy"}
+```
+
 ---
 
 ## 8. Configuration (env vars — set on App Service by the squad's Terraform)
@@ -1050,6 +1434,9 @@ resumable by its owner within `REHEARSAL_RESUME_GRACE_S`. Only 1008 tells the pa
 | `LIVE_WS_MAX_FRAME_BYTES` / `LIVE_WS_MAX_FRAMES_PER_S` | `4096` / `10` | Per-endpoint caps on `/ws/live/{id}` passed to the guard (`max_frame_bytes` / `max_frames_per_s`; 1009 / 1013); they can only lower the `WS_*` values; burst = `WS_FRAME_BURST` × rate / `WS_MAX_FRAMES_PER_S` (20) |
 | `LIVE_AUDIO_MAX_FRAME_BYTES` / `LIVE_AUDIO_MAX_FRAMES_PER_S` | `65536` / `50` | Per-endpoint caps on `/ws/live/{id}/audio` passed to the guard (1009 / 1013); they can only lower the `WS_*` values (burst 100); `WS_MAX_BYTES_PER_S` still applies |
 | `LOW_RETRIEVAL_FLOOR_SEARCH` / `LOW_RETRIEVAL_FLOOR_PGVECTOR` | `0.50` / `0.60` | D3 indicator floors for `low_retrieval_support` (S7 #76). Search 0.50 = semantic reranker 2.0 ("somewhat relevant" in Learn's scoring table); the pgvector floor is **kept after the #76 R2 Azure eval; re-derived from labelled data in M7**. Never changes confidence or abstain |
+| `EVAL_MAX_CHAT_PER_MIN` | `40` | M7 (D2): chat calls per minute an eval run may make, retrieval and grading suites only (paced outside the timed region); the live suite is never paced |
+| `EVAL_RUN_TIMEOUT_S` | `14400` | M7 (D2): a run still going after this many seconds becomes `interrupted` |
+| `EVAL_DEFAULT_REPEATS` | `1` | M7 (D2): `repeats` when `POST /api/eval/run` omits it (1–10) |
 | `SPEECH_DIARIZATION_ENABLED` / `SPEECH_RESOURCE_ID` | `false` / resource ID | Optional diarization (§3.11) |
 | `SEARCH_ENDPOINT` / `SEARCH_INDEX` / `SEARCH_SYNONYM_MAP` | — / `podium-collateral` / `podium-synonyms` | |
 | `PGHOST` / `PGDATABASE` / `PGUSER` / `PGPORT` / `PGSSLMODE` | `<server>.postgres.database.azure.com` / `podium` / app name / `5432` / `require` | Entra token as password (scope `https://ossrdbms-aad.database.windows.net/.default`), refreshed per new connection |

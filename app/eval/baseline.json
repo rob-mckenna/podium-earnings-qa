@@ -1,0 +1,72 @@
+{
+  "$comment": "M7 baseline (D9, #8 plan v2): pinned item lists and denominators on the committed data. sha256 = SHA-256 of the canonical JSON (json.dumps(sort_keys=True, ensure_ascii=False, separators=(',', ':')), UTF-8); a JSONL file hashes its records joined by '\\n'. A run is labelled with this baseline only when the hashes match and item_ids is null. tests/test_eval_contract.py recomputes everything here from data/. Changing this file is a metric-contract change (Rob).",
+  "baseline": "m7-v1",
+  "eval_set": {
+    "file": "data/eval_set.jsonl",
+    "sha256": "ca0687c892acc687d0561ddc0f5fa50d94d25d367fbd5d26c1d8e0ec18dc9601",
+    "items": 123,
+    "parts": 133,
+    "kinds": {
+      "follow_up": 28,
+      "multi_part": 9,
+      "out_of_scope": 10,
+      "paraphrase": 52,
+      "redirect": 12,
+      "synonym": 12
+    },
+    "top1_items": ["E-001", "E-002", "E-003", "E-004", "E-005", "E-006", "E-007", "E-008", "E-009", "E-010", "E-011", "E-012", "E-013", "E-014", "E-015", "E-016", "E-017", "E-018", "E-019", "E-020", "E-021", "E-022", "E-023", "E-024", "E-025", "E-026", "E-027", "E-028", "E-029", "E-030", "E-031", "E-032", "E-033", "E-034", "E-035", "E-036", "E-037", "E-038", "E-039", "E-040", "E-041", "E-042", "E-043", "E-044", "E-045", "E-046", "E-047", "E-048", "E-049", "E-050", "E-051", "E-052", "E-053", "E-054", "E-055", "E-056", "E-057", "E-058", "E-059", "E-060", "E-061", "E-062", "E-063", "E-064", "E-065", "E-066", "E-067", "E-068", "E-069", "E-070", "E-071", "E-072", "E-073", "E-074", "E-075", "E-076", "E-077", "E-078", "E-079", "E-080", "E-081", "E-082", "E-083", "E-084", "E-085", "E-086", "E-087", "E-088", "E-089", "E-090", "E-091", "E-092", "E-093", "E-094", "E-095", "E-096", "E-097", "E-098", "E-099", "E-100", "E-101", "E-102", "E-103", "E-104"],
+    "synonym_items": ["E-093", "E-094", "E-095", "E-096", "E-097", "E-098", "E-099", "E-100", "E-101", "E-102", "E-103", "E-104"],
+    "follow_up_items": ["E-001", "E-002", "E-005", "E-008", "E-011", "E-014", "E-017", "E-020", "E-023", "E-026", "E-031", "E-032", "E-035", "E-038", "E-039", "E-042", "E-045", "E-048", "E-051", "E-054", "E-055", "E-058", "E-061", "E-064", "E-067", "E-070", "E-073", "E-076"],
+    "multi_part_items": ["E-115", "E-116", "E-117", "E-118", "E-119", "E-120", "E-121", "E-122", "E-123"],
+    "multi_part_parts": 19,
+    "redirect_parts": [
+      ["E-081", 0],
+      ["E-082", 0],
+      ["E-083", 0],
+      ["E-084", 0],
+      ["E-085", 0],
+      ["E-086", 0],
+      ["E-087", 0],
+      ["E-088", 0],
+      ["E-089", 0],
+      ["E-090", 0],
+      ["E-091", 0],
+      ["E-092", 0],
+      ["E-122", 0]
+    ],
+    "abstain_parts": [
+      ["E-105", 0],
+      ["E-106", 0],
+      ["E-107", 0],
+      ["E-108", 0],
+      ["E-109", 0],
+      ["E-110", 0],
+      ["E-111", 0],
+      ["E-112", 0],
+      ["E-113", 0],
+      ["E-114", 0]
+    ]
+  },
+  "practice_answers": {
+    "file": "data/practice_answers.jsonl",
+    "sha256": "45c667d4e9527463ec964d7cf76c9a948ea47f3de88715e4bf5b9229fff811bf",
+    "answers": 60,
+    "key_points": 196,
+    "missing_key_points": 24,
+    "incorrect_key_points": 18,
+    "covered_or_partial_key_points": 154,
+    "paraphrase_answers": 15,
+    "paraphrase_key_points": 49,
+    "wrong_figure_items": ["PA-002", "PA-006", "PA-010", "PA-014", "PA-018", "PA-022", "PA-026", "PA-030", "PA-034", "PA-038", "PA-042", "PA-046", "PA-050", "PA-054", "PA-058"]
+  },
+  "live_script": {
+    "file": "data/live_simulation_script.json",
+    "sha256": "375c63a317d819efb5978429291c59502ced3729b369799a70bec210fc5e27cc",
+    "scripts": ["SIM-A", "SIM-B"],
+    "segments": 51,
+    "questions": 17,
+    "sub_questions": 20,
+    "multi_part_questions": 3,
+    "reminders": 9
+  }
+}

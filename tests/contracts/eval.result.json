@@ -1,0 +1,186 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "eval.result.json",
+  "title": "One eval_result row (public shape, GET /api/eval/runs/{id} items): one row per part per repeat (retrieval/live) or per answer per repeat (grading)",
+  "type": "object",
+  "required": [
+    "actual",
+    "expected",
+    "item_id",
+    "ok",
+    "ok_strict",
+    "part",
+    "repeat",
+    "retriever",
+    "run_id",
+    "suite",
+    "timings"
+  ],
+  "properties": {
+    "run_id": {
+      "$ref": "eval.common.json#/$defs/run_id"
+    },
+    "suite": {
+      "$ref": "eval.common.json#/$defs/row_suite"
+    },
+    "retriever": {
+      "anyOf": [
+        {
+          "$ref": "common.json#/$defs/retriever"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "repeat": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10
+    },
+    "item_id": {
+      "$ref": "eval.common.json#/$defs/item_id"
+    },
+    "part": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "expected": {
+      "anyOf": [
+        {
+          "$ref": "eval.common.json#/$defs/part_expected"
+        },
+        {
+          "$ref": "eval.common.json#/$defs/grading_expected"
+        }
+      ]
+    },
+    "actual": {
+      "anyOf": [
+        {
+          "$ref": "eval.common.json#/$defs/part_actual"
+        },
+        {
+          "$ref": "eval.common.json#/$defs/grading_actual"
+        }
+      ]
+    },
+    "ok": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "ok_strict": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "timings": {
+      "$ref": "common.json#/$defs/timings"
+    }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "suite": {
+            "enum": [
+              "retrieval",
+              "live"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "retriever": {
+            "$ref": "common.json#/$defs/retriever"
+          },
+          "part": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "expected": {
+            "$ref": "eval.common.json#/$defs/part_expected"
+          },
+          "actual": {
+            "$ref": "eval.common.json#/$defs/part_actual"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "suite": {
+            "const": "retrieval"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "item_id": {
+            "$ref": "eval.common.json#/$defs/eval_item_id"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "suite": {
+            "const": "live"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "item_id": {
+            "$ref": "eval.common.json#/$defs/live_item_id"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "suite": {
+            "const": "grading"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "retriever": {
+            "type": "null"
+          },
+          "part": {
+            "type": "null"
+          },
+          "item_id": {
+            "$ref": "eval.common.json#/$defs/practice_item_id"
+          },
+          "expected": {
+            "$ref": "eval.common.json#/$defs/grading_expected"
+          },
+          "actual": {
+            "$ref": "eval.common.json#/$defs/grading_actual"
+          },
+          "ok_strict": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  ]
+}
