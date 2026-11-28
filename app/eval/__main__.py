@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import app.eval.retrieval  # noqa: F401  (registers the retrieval suite with the core)
 from app.eval.core import REQUEST_ITEM_ID, RETRIEVER_CHOICES, ROW_SUITES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

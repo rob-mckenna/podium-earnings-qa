@@ -839,6 +839,8 @@ def _fmt(value: float | None, unit: str) -> str:
 
 
 _VERDICT_TEXT = {"invalid": "invalid (sample too small)", "n/a": "n/a"}
+# Suite-specific report sections (S2: A/B and #84 floor sweep): each returns Markdown lines for a run detail.
+REPORT_SECTIONS: list[Callable[[Mapping[str, Any]], list[str]]] = []
 
 
 def markdown(detail: Mapping[str, Any]) -> str:
@@ -882,6 +884,8 @@ def markdown(detail: Mapping[str, Any]) -> str:
             if f.get("k") is not None:
                 where += f" ({f['k']}/{f['n']})"
             lines.append(f"- `{f['code']}` {where}".rstrip())
+    for section in REPORT_SECTIONS:
+        lines += section(detail)
     return "\n".join(lines) + "\n"
 
 
