@@ -882,3 +882,105 @@ def test_eval_routes_are_documented_in_section_7():
     }
     for path in ("POST /api/eval/run", "GET /api/eval/runs", "GET /api/eval/runs/{id}"):
         assert path in text
+
+
+# ------------------------------------------------------ #151 Security follow-ups, Rob's item_ids decision
+
+_FRESH_API_RUN = """
+import sys, time
+import app.eval.api
+from app.eval import core
+assert "retrieval" in core.SUITE_FACTORIES, "not registered by importing the API"
+from fastapi.testclient import TestClient
+from app.config import Settings
+from app.main import create_app
+app = create_app(Settings(_env_file=None, mock_azure=True, auth_mode="mock", mock_role="Admin"))
+with TestClient(app, headers={"X-Mock-Role": "Admin", "Origin": "http://testserver"}) as c:
+    r = c.post("/api/eval/run", json={"suite": "retrieval", "retriever": "search", "item_ids": ["E-001"]})
+    assert r.status_code == 202, (r.status_code, r.text)
+    run_id = r.json()["run_id"]
+    end = time.monotonic() + 60
+    while (d := c.get(f"/api/eval/runs/{run_id}").json())["status"] in ("queued", "running"):
+        assert time.monotonic() < end, d["status"]
+        time.sleep(0.05)
+print(d["status"], d["progress"]["done"], "app.eval.__main__" in sys.modules)
+"""
+
+
+def test_a_retrieval_run_starts_through_the_api_with_no_test_registration():
+    """#151 Security 1: the API registers the retrieval suite itself, not through `app/eval/__main__.py`."""
+    import os
+    import subprocess
+    import sys
+
+    root = Path(__file__).resolve().parents[1]
+    env = {**os.environ, "MOCK_AZURE": "true", "AUTH_MODE": "mock", "PYTHONPATH": str(root)}
+    out = subprocess.run(
+        [sys.executable, "-c", _FRESH_API_RUN], cwd=root, env=env, capture_output=True, text=True, timeout=180
+    )
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert out.stdout.split()[-3:] == ["succeeded", "1", "False"]
+
+
+class BrokenStartStore(InMemoryEvalStore):
+    """The database fails during the start path with a message that quotes text."""
+
+    def __init__(self, failing: str) -> None:
+        super().__init__()
+        self.failing = failing
+
+    def _fail(self, name: str) -> None:
+        if name == self.failing:
+            raise ConnectionError(f"server closed the connection: {QUESTION} {INTERNAL}")
+
+    def has_unfinished(self):
+        self._fail("has_unfinished")
+        return super().has_unfinished()
+
+    def create_run(self, run):
+        self._fail("create_run")
+        return super().create_run(run)
+
+
+@pytest.mark.parametrize("failing", ["has_unfinished", "create_run"])
+def test_a_database_failure_on_start_is_a_generic_500_and_logs_the_class_only(
+    monkeypatch, ingested, caplog, failing
+):
+    """#151 Security 2: no message or traceback in the log, no stack in the response."""
+    register(monkeypatch, SleepSuite())
+    app = make_app(ingested[0])
+    app.state.eval_store = BrokenStartStore(failing)
+    with caplog.at_level(logging.DEBUG), client(app) as c:
+        r = c.post(RUN, json=VALID)
+        assert (r.status_code, r.text) == (500, "Internal Server Error")
+        assert r.headers.get("x-content-type-options") == "nosniff"
+        assert app.state.eval._thread is None  # nothing started
+    logged = "\n".join(r.getMessage() for r in caplog.records)
+    assert "eval run start failed (ConnectionError)" in logged
+    assert QUESTION not in logged and INTERNAL not in logged and "Traceback" not in logged
+    assert not any(r.exc_info for r in caplog.records)
+
+
+def test_clients_treat_an_absent_item_ids_as_all_items(monkeypatch, ingested):
+    """Rob (#8): `item_ids` is omitted for the full set (null is rejected); absent means all items."""
+    from tests.test_eval_contract import _example
+
+    example = _example("eval.run.detail")
+    assert example["item_ids"] is None
+    del example["item_ids"]
+    assert "- Items: all (pinned set)" in core.markdown(example)  # the report renderer
+    stored = run_record("3f1c9a2e-7b4d-4e8a-9c31-5d2e8f6a0b17", "succeeded")
+    del stored["item_ids"]
+    summary = core.run_summary(stored)
+    assert summary["item_ids"] is None and errors(summary, "eval.common.json", "/$defs/run_summary") == []
+    assert cli.parse(["--suite", "retrieval"]).items is None  # the CLI omits it by default
+
+    suite = SleepSuite()
+    register(monkeypatch, suite)
+    with client(make_app(ingested[0])) as c:
+        r = c.post(RUN, json={"suite": "retrieval", "retriever": "search"})
+        d = finished(c, r.json()["run_id"])
+        assert d["item_ids"] is None and d["progress"]["total"] == len(suite.items) == 3
+        assert suite.executed == list(suite.items)
+        r = c.post(RUN, json={"suite": "retrieval", "retriever": "search", "item_ids": None})
+        assert (r.status_code, r.json()) == (422, {"detail": "invalid_request"})

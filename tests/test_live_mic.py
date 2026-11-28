@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import json
 import logging
 import random
 import struct
@@ -42,7 +43,7 @@ from app.live.mic import (
 )
 from app.models import VoiceEvent
 from tests.conftest import make_settings
-from tests.live_fakes import FakeRetrieve, assert_ir_frame
+from tests.live_fakes import FakeRetrieve, assert_exec_frame, assert_ir_frame
 from tests.rehearsal_fakes import FakeSocket, settle
 from tests.test_live_api import (
     SCRIPT,
@@ -1204,6 +1205,56 @@ def test_input_state_follows_the_transcription_upstream():
             )
     for frame in states:
         assert_ir_frame(frame)
+
+
+def test_a_renewal_that_gives_up_never_shows_degraded_to_the_ir_console_or_the_executive_view(
+    fast_renewal_poll, monkeypatch
+):
+    """Rob, #8: `degraded` (renewal gave up) is internal only. Driving the renewal-failure path end to end,
+    every `session.state` input sent to IR and the Executive view, and the tracker/audit over HTTP, stay
+    within the §7 enum; the expiry shows only the S4-5 `reconnecting`, then `ok`."""
+    monkeypatch.setattr(mic, "RENEW_MIN_AGE_S", 0)
+    monkeypatch.setattr(mic, "RENEW_RETRY_S", 0)
+    s1, s3 = FakeSocket(), FakeSocket()
+    made: list[Any] = []
+
+    def factory(settings: Any, clock: Any) -> Any:
+        failures = [OSError("down")] * (3 * RENEW_ATTEMPTS)
+        made.append(realtime(s1, *failures, s3, clock=clock, sleeps=[])[0])
+        return made[-1]
+
+    with live_app() as client:
+        clock = client.app.state.live_clock
+        client.app.state.live_transcriber_factory = factory
+        sid = mic_session(client)
+        with (
+            client.websocket_connect(f"/ws/live/{sid}?role=ir") as ir,
+            client.websocket_connect(f"/ws/live/{sid}?role=exec", headers=as_role("Executive")) as ex,
+        ):
+            with client.websocket_connect(audio_url(sid)):
+                client.post(f"/api/live/sessions/{sid}/start")
+                seen = recv_until(ir, lambda f: f["type"] == "session.state" and f["data"]["input"] == "ok")
+                client.portal.call(s1.push, session_event(clock, RENEW_MARGIN_S, "session.updated"))
+                wait_for(lambda: made[0].degraded)
+                client.portal.call(s1._in.put_nowait, ConnectionClosedOK(None, None))  # expiry
+                seen += recv_until(
+                    ir, lambda f: f["type"] == "session.state" and f["data"]["input"] == "reconnecting"
+                )
+                seen += recv_until(ir, lambda f: f["type"] == "session.state" and f["data"]["input"] == "ok")
+            client.post(f"/api/live/sessions/{sid}/stop")
+            ir_rest, _, _ = drain_to_close(ir)
+            ex_frames, _, _ = drain_to_close(ex)
+        responses = [client.get(f"/api/live/sessions/{sid}/{part}") for part in ("tracker", "audit")]
+    ir_frames = seen + ir_rest
+    states = [f["data"]["input"] for f in of_type(ir_frames + ex_frames, "session.state")]
+    assert set(states) <= {"ok", "reconnecting", "unavailable"}
+    assert {"reconnecting", "ok"} <= set(states) and made[0].degraded is False  # the reconnect cleared it
+    assert of_type(ex_frames, "session.state")
+    for frame in ir_frames:
+        assert_ir_frame(frame)
+    for frame in ex_frames:
+        assert_exec_frame(frame)
+    assert "degraded" not in json.dumps(ir_frames + ex_frames) + "".join(r.text for r in responses)
 
 
 def test_no_audio_or_transcript_text_reaches_the_logs(caplog):

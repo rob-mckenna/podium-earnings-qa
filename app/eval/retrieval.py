@@ -29,6 +29,13 @@ STAGES = ("rules_ms", "split_ms", "embed_ms", "search_ms", "pick_ms", "pg_ms", "
 FLOORS = tuple(round(0.30 + 0.05 * i, 2) for i in range(11))
 MULTI_PART_FLAG_RATIO = 7 / 9  # D5e: any repeat below 7/9 multi-part coverage is flagged for Rob
 MAX_CANDIDATES = 10
+# METRICS.md §7 (Rob, #8): the only items a mock retrieval run may answer wrongly (lexical-mock artefacts).
+# A mock run passes `confident_wrong` only if its wrong items are a subset of these; the list never grows
+# without Rob's approval, and the mocks are never tuned to the eval set. The Azure target stays 0.
+MOCK_CONFIDENT_WRONG_CEILING = frozenset({"E-032", "E-049", "E-059", "E-094", "E-095", "E-101"})
+PREVIOUS_FAMILY_MARGIN_PGVECTOR = 0.02  # METRICS.md §8: the value a margin-caused wrong answer reverts to
+# Stages a part did not run are left out of its stage percentiles (RetrievalCore reports them as 0 ms).
+_RULE_SKIPPED_STAGES = frozenset({"embed_ms", "search_ms", "pick_ms"})
 E018 = "E-018"  # #68
 
 CoreFactory = Callable[[Any, Settings], Any]
@@ -71,7 +78,12 @@ def _lenient(expected: Mapping[str, Any]) -> set[str]:
 
 
 def _post_guard(entries: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
-    """The final (post-guard) block first, then the rest by retrieval score."""
+    """The final (post-guard) block first, then the rest by retrieval score.
+
+    When the guards left no final block (the picker's choice was rejected or retrieval abstained before the
+    guards), nothing is promoted, so the top candidate, and `top_score`, is the highest-scoring candidate
+    (METRICS.md §3).
+    """
     ranked = sorted(entries, key=lambda e: -float(e["score"]))
     return [e for e in ranked if e.get("final")] + [e for e in ranked if not e.get("final")]
 
@@ -281,14 +293,14 @@ def targets(*, mock_azure: bool) -> dict[tuple[str, str | None], dict[str, Any]]
     def t(op: str, value: float, on: str) -> dict[str, Any]:
         return {"op": op, "value": value, "judged_on": on, "scope": scope}
 
-    hard = {
+    if mock_azure:  # the count bound; `_metric_rows` also fails any wrong item outside the named ceiling
+        return {
+            ("confident_wrong", None): t("<=", len(MOCK_CONFIDENT_WRONG_CEILING), "every_repeat"),
+            ("redirect_recall", None): t("==", 1, "every_repeat"),
+        }
+    return {
         ("confident_wrong", None): t("==", 0, "every_repeat"),
         ("redirect_recall", None): t("==", 1, "every_repeat"),
-    }
-    if mock_azure:
-        return hard
-    return {
-        **hard,
         ("no_answer_on_abstain", None): t("==", 1, "every_repeat"),
         ("top1", "lenient"): t(">=", 0.9, "mean"),
         ("abstain_precision", None): t(">=", 0.95, "mean"),
@@ -332,11 +344,20 @@ def _coverage(rows: Sequence[Mapping[str, Any]], ok: Callable[[Mapping[str, Any]
     return sample(sum(1 for parts in items.values() if all(ok(p) for p in parts)), len(items))
 
 
+def _ran(actual: Mapping[str, Any], stage: str) -> bool:
+    """A rule redirect runs no embed, search or pick; a part retrieval found nothing for runs no pick."""
+    if actual.get("deterministic"):
+        return stage not in _RULE_SKIPPED_STAGES
+    return stage != "pick_ms" or bool(actual.get("candidates"))
+
+
 def _stage_values(rows: Sequence[Mapping[str, Any]], stage: str) -> list[float]:
     return [
         r["timings"][stage]
         for r in rows
-        if r["actual"].get("outcome") != "error" and stage in (r.get("timings") or {})
+        if r["actual"].get("outcome") != "error"
+        and stage in (r.get("timings") or {})
+        and _ran(r["actual"], stage)
     ]
 
 
@@ -371,6 +392,10 @@ def _metric_rows(
     add(
         "confident_wrong", "count", [sample(w, len(rows), w) for w, rows in zip(wrong, labelled, strict=True)]
     )
+    if (out[-1]["target"] or {}).get("scope") == "mock" and out[-1]["verdict"] == "pass":
+        wrong_items = {r["item_id"] for rows in labelled for r in rows if r["actual"]["outcome"] == "wrong"}
+        if wrong_items - MOCK_CONFIDENT_WRONG_CEILING:
+            out[-1]["verdict"] = "fail"
     top1 = single(TOP1_KINDS)
     for variant, ok in (("lenient", _lenient_ok), ("strict", _strict_ok)):
         add("top1", "ratio", [_ratio(p, ok) for p in top1], variant=variant)
@@ -587,7 +612,8 @@ def _floor_section(detail: Mapping[str, Any]) -> list[str]:
         return []
     lines = [
         "",
-        "## #84 floor sweep (advisory, in-sample; D8: low_retrieval_support stays indicator-only)",
+        f"## #84 floor sweep (advisory, in-sample, pooled across all {detail.get('repeats')} repeats; "
+        "D8: low_retrieval_support stays indicator-only)",
         "",
         "| Retriever | Floor | Flagged | Positives | True positives | Precision | Recall |",
         "|---|---|---|---|---|---|---|",
@@ -613,6 +639,49 @@ def retrieval_suite(settings: Settings, adapters: Any) -> RetrievalSuite:
         items=load_items(settings.data_path),
         core_factory=lambda a, s: RetrievalCore(a, s, rules=rules),
     )
+
+
+def rerun_item(
+    settings: Settings,
+    adapters: Any,
+    item_id: str,
+    *,
+    retriever: str = "pgvector",
+    repeats: int = 1,
+    suite_factory: Callable[[Settings, Any], RetrievalSuite] = retrieval_suite,
+    **overrides: Any,
+) -> list[list[dict[str, Any]]]:
+    """Ask one item `repeats` times with settings overridden (e.g. `family_margin_pgvector=0.02`): the scored
+    rows of each repeat. A diagnostic for the METRICS.md §8 revert rule; it changes no default."""
+    patched = settings.model_copy(update=overrides)
+    suite = suite_factory(patched, adapters)
+    item = suite.items[item_id]
+    out = []
+    for _ in range(repeats):
+        result, records = suite.ask(adapters, patched, item, retriever)
+        out.append(score_item(item, result.to_dict(), records))
+    return out
+
+
+def margin_caused_wrong(
+    settings: Settings,
+    adapters: Any,
+    item_id: str,
+    *,
+    repeats: int = 1,
+    suite_factory: Callable[[Settings, Any], RetrievalSuite] = retrieval_suite,
+) -> bool:
+    """METRICS.md §8: a confident-wrong on a `pgvector` part is caused by `FAMILY_MARGIN_PGVECTOR` iff the
+    item is wrong at the current margin and the wrong answer disappears when it is rerun at the previous
+    margin."""
+
+    def wrong(**overrides: Any) -> bool:
+        runs = rerun_item(
+            settings, adapters, item_id, repeats=repeats, suite_factory=suite_factory, **overrides
+        )
+        return any(r["actual"]["outcome"] == "wrong" for rows in runs for r in rows)
+
+    return wrong() and not wrong(family_margin_pgvector=PREVIOUS_FAMILY_MARGIN_PGVECTOR)
 
 
 register_suite(SUITE, retrieval_suite)

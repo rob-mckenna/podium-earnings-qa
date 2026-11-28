@@ -469,6 +469,45 @@ def test_pacer_still_holds_the_limit_when_a_suite_under_declares():
         for _ in range(3):  # three calls on a one-call reservation
             pacer.charge()
     assert _max_in_any_window(pacer.times) <= 40 and pacer.in_call_waits > 0
+    assert pacer.unreserved_calls == 100
+
+
+def test_an_unenforced_pacer_skips_the_waits_but_keeps_the_accounting():
+    clock = FakeClock()
+    pacer = ChatPacer(40, clock=clock, sleep=clock.sleep, enforce=False)
+    for _ in range(50):
+        pacer.admit(1)
+        for _ in range(3):  # under-declared, as above
+            pacer.charge()
+    assert clock.slept == [] and pacer.waits == 0 and pacer.waited_s == 0
+    assert pacer.calls == len(pacer.times) == 150 and set(pacer.times) == {clock.now}
+    assert pacer.unreserved_calls == 100 and pacer.in_call_waits > 0 and pacer.skipped_waits > 0
+    honest = ChatPacer(40, clock=clock, sleep=clock.sleep, enforce=False)
+    for _ in range(50):
+        honest.admit(2)
+        honest.charge()
+        honest.charge()
+    assert honest.calls == 100 and honest.unreserved_calls == honest.in_call_waits == 0
+    assert honest.skipped_waits > 0 and clock.slept == []
+
+
+@pytest.mark.parametrize(("mock_azure", "pace_waits", "enforced"), [(True, None, False), (True, True, True)])
+def test_the_runner_skips_pacer_waits_in_mock_mode_only(mock_azure, pace_waits, enforced):
+    clock = FakeClock()
+    items = tuple(f"E-{i:03d}" for i in range(1, 31))
+    suite = FakeSuite(items=items, calls=CHAT_ADAPTERS, per_call=2)
+    runner = runner_for([suite], clock=clock, pace_waits=pace_waits)
+    detail = runner.run(RunOptions(suite="retrieval", retriever="search"))
+    assert detail["status"] == "succeeded" and runner.pacer.enforce is enforced
+    assert runner.pacer.calls == 300 and runner.pacer.unreserved_calls == runner.pacer.in_call_waits == 0
+    assert (runner.pacer.waits > 0) is enforced and (runner.pacer.skipped_waits > 0) is not enforced
+    assert (_max_in_any_window(runner.pacer.times) <= 40) is enforced
+
+
+def test_the_runner_enforces_pacer_waits_on_azure():
+    settings = make_settings(mock_azure=False, auth_mode="easyauth")
+    runner = runner_for([FakeSuite()], settings=settings)
+    assert runner.pacer.enforce is True
 
 
 def test_every_chat_adapter_call_of_a_paced_suite_is_paced():
@@ -476,7 +515,7 @@ def test_every_chat_adapter_call_of_a_paced_suite_is_paced():
     adapters = fake_adapters(clock)
     items = tuple(f"E-{i:03d}" for i in range(1, 31))
     suite = FakeSuite(items=items, calls=CHAT_ADAPTERS, per_call=2)
-    runner = runner_for([suite], clock=clock, adapters=adapters)
+    runner = runner_for([suite], clock=clock, adapters=adapters, pace_waits=True)
     detail = runner.run(RunOptions(suite="retrieval", retriever="search"))
     made = {name: getattr(adapters, name).calls for name in CHAT_ADAPTERS}
     assert made == {name: 60 for name in CHAT_ADAPTERS}
@@ -506,7 +545,7 @@ def test_a_30_s_pacer_wait_is_outside_the_timed_and_budgeted_region():
     clock = FakeClock()
     adapters = fake_adapters(clock, call_s=0.1)
     suite = FakeSuite(items=("E-001",), pick_budget_s=5.0)
-    runner = runner_for([suite], clock=clock, adapters=adapters, item_timeout_s=20.0)
+    runner = runner_for([suite], clock=clock, adapters=adapters, item_timeout_s=20.0, pace_waits=True)
     runner.pacer.admit(40)  # the window is full ...
     for _ in range(40):
         runner.pacer.charge()
@@ -644,7 +683,7 @@ def test_rows_and_spans_hold_ids_scores_and_timings_only(monkeypatch):
     clock = FakeClock()
     retrieval = FakeSuite(leak=True)
     grading = FakeSuite("grading", items=("PA-001", "PA-002"), calls=("grader", "coach"), leak=True)
-    runner = runner_for([retrieval, grading], clock=clock)
+    runner = runner_for([retrieval, grading], clock=clock, pace_waits=True)
     runner.pacer.admit(40)
     for _ in range(40):
         runner.pacer.charge()  # force one pacer wait span

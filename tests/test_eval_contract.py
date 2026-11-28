@@ -528,7 +528,11 @@ def test_metrics_spec_pins_the_d5_targets():
         )
     }
     assert targets == {
-        "`confident_wrong`": ["= 0", "**every repeat**", "= 0 every repeat"],
+        "`confident_wrong`": [
+            "= 0",
+            "**every repeat**",
+            "retrieval: the named ceiling below, every repeat; live: = 0 every repeat",
+        ],
         "`no_answer_on_abstain`": ["= 100%", "**every repeat**", "reported"],
         "`redirect_recall`": ["= 100%", "**every repeat**", "= 100% every repeat"],
         "`wrong_figure`": ["= 100%", "**every repeat**", "= 100% every repeat"],

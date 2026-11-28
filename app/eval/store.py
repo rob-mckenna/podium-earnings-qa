@@ -387,3 +387,11 @@ class PostgresEvalStore:
             return len(cur.fetchall())
 
         return self.db.run("interrupt_eval_runs", work)
+
+
+def eval_store(settings: Any, adapters: Any, persist: bool) -> EvalStore:
+    """PostgreSQL over the app's pool when persisting on Azure, else an in-memory store."""
+    db = getattr(adapters.store, "db", None)
+    if persist and not settings.mock_azure and db is not None:
+        return PostgresEvalStore(db)
+    return InMemoryEvalStore()

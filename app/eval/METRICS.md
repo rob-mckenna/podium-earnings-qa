@@ -58,7 +58,7 @@ ask Rob first.
 | `no_answer_on_abstain` | abstained parts with no match | the 10 `ABSTAIN` parts (the 10 `out_of_scope` items) |
 | `multi_part_coverage` (strict, lenient) | multi-part items whose every labelled part is allowed | the 9 multi-part items (19 parts) |
 | `unlabelled_parts` | published parts with no label | count only |
-| `stage_p50_ms` / `stage_p95_ms` per `stage` | `timings` of answered and abstained parts: `rules_ms`, `split_ms`, `embed_ms`, `search_ms`, `pick_ms`, `pg_ms`, `total_ms` | n = parts with that stage |
+| `stage_p50_ms` / `stage_p95_ms` per `stage` | `timings` of answered and abstained parts: `rules_ms`, `split_ms`, `embed_ms`, `search_ms`, `pick_ms`, `pg_ms`, `total_ms` | n = parts that ran that stage (a rule redirect runs no `embed_ms`, `search_ms` or `pick_ms`; a part retrieval found no candidate for runs no `pick_ms`; the stored row keeps the core's 0 ms) |
 
 **Confident-wrong (A3) has no confidence clause:** any non-abstained part whose block is not in
 `{expected_id} ∪ acceptable_ids`. That includes answers on `ABSTAIN` parts, a wrong rule redirect, a guard-swapped
@@ -66,9 +66,12 @@ answer (whatever its stored confidence, e.g. 0.69 after a swap) and answers flag
 
 **Top score for every part (#84, B10).** `actual.top_score` / `top_block_id` hold the post-guard top candidate's
 score and block for every retrieved part, abstained and `ABSTAIN` parts included (null only for rule redirects and
-errors).
+errors). The post-guard order puts the final (post-guard) block first, then the other candidates by retrieval score.
+When the guards leave no final block (the picker's choice was rejected, or the part abstained before the guards),
+nothing is promoted: the top candidate is the highest-scoring candidate and `top_score` is its score.
 
-**#84 floor sweep (advisory, in-sample).** Per retriever, for floors 0.30 to 0.80 in steps of 0.05: *flagged* =
+**#84 floor sweep (advisory, in-sample).** Per retriever, pooled across all repeats of the run (the report header
+says so), for floors 0.30 to 0.80 in steps of 0.05: *flagged* =
 parts with `top_score < floor`; *positive* = the top candidate is not in the part's lenient set (every `ABSTAIN`
 part is positive); precision = true positives ÷ flagged, recall = true positives ÷ positives (n/a when zero).
 The sweep is in-sample on `eval_set.jsonl`, so it is advisory only: it cannot justify gating (D8 keeps
@@ -121,7 +124,7 @@ confident-wrong answer to E-018 (#68), a blocker; `confident_wrong` on any confi
 
 | Metric | Azure target | Judged on | Mock |
 |---|---|---|---|
-| `confident_wrong` | = 0 | **every repeat** | = 0 every repeat |
+| `confident_wrong` | = 0 | **every repeat** | retrieval: the named ceiling below, every repeat; live: = 0 every repeat |
 | `no_answer_on_abstain` | = 100% | **every repeat** | reported |
 | `redirect_recall` | = 100% | **every repeat** | = 100% every repeat |
 | `wrong_figure` | = 100% | **every repeat** | = 100% every repeat |
@@ -133,5 +136,38 @@ confident-wrong answer to E-018 (#68), a blocker; `confident_wrong` on any confi
 | `gate_single_close_p95_ms` | ≤ 2500 ms, n ≥ 100 | pooled (9 `search` runs, ≤ 2 more if n < 100) | not gated (mock) |
 | `gate_multi_close_p95_ms` | ≤ 3500 ms, n ≥ 1 | pooled | not gated (mock) |
 
+**Mock retrieval `confident_wrong`: a named ceiling (Rob, #8).** The lexical mock answers exactly these items
+wrongly: **E-032, E-049, E-059, E-094, E-095, E-101**. A mock retrieval run passes `confident_wrong` only if, in
+every repeat and for each retriever, its confident-wrong items are a subset of this list (so at most 6, stored as
+target `<= 6`); a wrong answer on any other item fails the run. The list must not grow without Rob's approval
+(`MOCK_CONFIDENT_WRONG_CEILING` in `app/eval/retrieval.py`, pinned by a test), and the mocks are never tuned to the
+eval set. The Azure target stays 0.
+
 Everything else is `report`. Pre-registered rules (D5f): no tuning during or between S8 runs; misses go to Rob for a
 waiver; **wrong answers are never waived**.
+
+## 8. S8 procedure: the `FAMILY_MARGIN_PGVECTOR` revert rule (Rob, #8, option B)
+
+`FAMILY_MARGIN_PGVECTOR` stays at its §8 default (0.005). It is reverted to the previous margin, **0.02**, only if
+an S8 confident-wrong on a `pgvector` part is **caused** by the margin. *Caused* means: the wrong answer disappears
+when that item is rerun at the previous margin (0.02) with everything else unchanged. A confident-wrong that also
+happens at 0.02 is not caused by the margin and does not trigger a revert (it is reported as usual and is never
+waived). The check is a diagnostic rerun of the named item, not a new eval run: `rerun_item(...,
+family_margin_pgvector=0.02)` / `margin_caused_wrong(...)` in `app/eval/retrieval.py`. A revert is a §8 settings
+change for Rob; nothing changes the default automatically.
+
+## 9. Eval API notes (S5)
+
+- **`item_ids`:** omit it for the full pinned set. A `null` `item_ids` (or `repeats`) is rejected as
+  `invalid_request`, per `eval.run.request.json`. Run summaries and details still report the full set as
+  `item_ids: null`; a client treats an absent `item_ids` the same way (all items).
+- **Unregistered suite:** a start for a suite that is not registered yet answers 422 `invalid_request`.
+- **D6:** any live session that is not `ended` and not created by the eval runner blocks a start (`live_active`)
+  and pauses a running run, including a session that is only `created`.
+- **CLI `--store` runs** do not see live sessions (they live in the app process), so D6 applies to API runs only.
+- **`EVAL_RUN_TIMEOUT_S`** keeps counting while a run is paused for a live session.
+- **Item worker threads are non-daemon.** On shutdown the run stops before its next item; queued work is
+  cancelled (`shutdown(wait=False, cancel_futures=True)`), but an item already running finishes or hits its
+  `ITEM_TIMEOUT_S` (a thread cannot be killed), and the run is marked `interrupted` after `SHUTDOWN_GRACE_S`.
+- **Start failures:** a database (or other unexpected) error while starting a run answers the app's generic 500
+  (`Internal Server Error`, no stack) and logs the exception class only.
