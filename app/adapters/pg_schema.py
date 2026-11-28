@@ -88,6 +88,45 @@ LIVE_DDL = [
     "CREATE INDEX IF NOT EXISTS selection_audit_session_idx ON selection_audit (session_id)",
 ]
 
+# Evaluation results (M7 S1, SQUAD_BOOTSTRAP.md §6 D3): created on first eval use, like the live tables. IDs,
+# scores, flags and timings only (no question, approved, internal or rationale text); never purged.
+EVAL_DDL = [
+    """CREATE TABLE IF NOT EXISTS eval_run (
+        id uuid PRIMARY KEY,
+        suite text NOT NULL CHECK (suite IN ('retrieval', 'grading', 'live', 'all')),
+        retriever text NOT NULL CHECK (retriever IN ('search', 'pgvector', 'both')),
+        status text NOT NULL CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'interrupted')),
+        repeats int NOT NULL CHECK (repeats BETWEEN 1 AND 10),
+        item_ids text[],
+        created_at timestamptz NOT NULL DEFAULT now(),
+        started_at timestamptz,
+        ended_at timestamptz,
+        git_sha text,
+        config jsonb NOT NULL,
+        metrics jsonb,
+        error_class text,
+        progress_done int NOT NULL DEFAULT 0 CHECK (progress_done >= 0),
+        progress_total int NOT NULL DEFAULT 0 CHECK (progress_total >= 0)
+    )""",
+    "CREATE INDEX IF NOT EXISTS eval_run_created_idx ON eval_run (created_at)",
+    "CREATE INDEX IF NOT EXISTS eval_run_status_idx ON eval_run (status)",
+    """CREATE TABLE IF NOT EXISTS eval_result (
+        id bigserial PRIMARY KEY,
+        run_id uuid NOT NULL REFERENCES eval_run (id) ON DELETE CASCADE,
+        suite text NOT NULL CHECK (suite IN ('retrieval', 'grading', 'live')),
+        retriever text CHECK (retriever IN ('search', 'pgvector')),
+        repeat int NOT NULL CHECK (repeat BETWEEN 1 AND 10),
+        item_id text NOT NULL,
+        part int,
+        expected jsonb NOT NULL,
+        actual jsonb NOT NULL,
+        ok boolean,
+        ok_strict boolean,
+        timings jsonb NOT NULL DEFAULT '{}'
+    )""",
+    "CREATE INDEX IF NOT EXISTS eval_result_run_idx ON eval_result (run_id, id)",
+]
+
 
 def ddl_statements(dimensions: int) -> list[str]:
     dims = int(dimensions)
@@ -215,6 +254,7 @@ def ddl_statements(dimensions: int) -> list[str]:
         "CREATE INDEX IF NOT EXISTS practice_attempt_user_idx ON practice_attempt (user_oid, block_id, ts)",
         *REHEARSAL_DDL,
         *LIVE_DDL,
+        *EVAL_DDL,
     ]
     stmts += [
         f"CREATE TABLE IF NOT EXISTS {t} (id text PRIMARY KEY, data jsonb NOT NULL)" for t in REFERENCE_TABLES
