@@ -11,7 +11,8 @@ Early start (M6 latency option J): the split and pick start at the last analyst 
 end-of-question wait; their results are held and published only once the question closes, and only if no
 speech, turn or follow-up change arrived in between (otherwise the close reruns on the full text).
 Logs carry counts, stages and error type names only: never transcript or question text, session IDs or object
-IDs.
+IDs. The one exception is a reference reminder ID (e.g. `REM-10`) when a reminder is withheld for
+internal-only text (#128); its text is never logged.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ from typing import Any
 
 from opentelemetry import trace
 
+from app.ingest.redact import contains_internal
 from app.live.clock import iso_ms
 from app.live.script import load_script
 from app.models import family_id
@@ -175,15 +177,27 @@ def is_question(text: str) -> bool:
     return "?" in text or bool(_INTERROGATIVE.search(text.strip()))
 
 
+def _reminder_label(reminder: Any, index: int) -> str:
+    """The reminder ID for a log line, or its position when the ID is not a plain, marker-free string."""
+    rid = reminder.get("id") if isinstance(reminder, dict) else None
+    return rid if isinstance(rid, str) and not contains_internal(rid) else f"#{index}"
+
+
 def load_reminders(data_path: Path) -> list[dict[str, Any]]:
+    """Reminders from `reminders.json`. Guardrail 4 (#128): a reminder carrying internal-only text in any
+    field is dropped whole and logged by ID only, so it can never trigger or reach the Executive."""
     path = Path(data_path) / "reminders.json"
     if not path.exists():
         return []
-    reminders = json.loads(path.read_text(encoding="utf-8"))
-    for r in reminders:
+    reminders = []
+    for i, r in enumerate(json.loads(path.read_text(encoding="utf-8"))):
+        if contains_internal(r):
+            log.warning("reminder dropped at load: internal-only text reminder=%s", _reminder_label(r, i))
+            continue
         r["_patterns"] = [
             (kw, re.compile(rf"(?<![\w]){re.escape(kw)}(?![\w])", re.I)) for kw in r.get("keywords") or []
         ]
+        reminders.append(r)
     return reminders
 
 
@@ -786,9 +800,12 @@ class LiveSession:
 
     def _reminders_for(self, text: str, speaker_id: str | None) -> None:
         now = self._clock.monotonic()
-        for reminder in self._reminders:
+        for i, reminder in enumerate(self._reminders):
             keyword = next((kw for kw, pattern in reminder["_patterns"] if pattern.search(text)), None)
             if keyword is None:
+                continue
+            if contains_internal({k: v for k, v in reminder.items() if k != "_patterns"}):
+                log.warning("reminder withheld: internal-only text reminder=%s", _reminder_label(reminder, i))
                 continue
             key = (reminder["id"], speaker_id)
             until = self._cooldown.get(key)
@@ -1184,7 +1201,11 @@ class LiveSession:
             return "exec.display", dict(data)
         if event_type == "reminder.shown":
             event = next(e for e in self._triggered if e["reminder_event_id"] == data["reminder_event_id"])
-            return "reminder.triggered", {k: event[k] for k in EXEC_REMINDER_KEYS}
+            card = {k: event[k] for k in EXEC_REMINDER_KEYS}
+            if contains_internal(card):
+                log.warning("reminder withheld from executive: internal-only text")
+                return None
+            return "reminder.triggered", card
         return None
 
     def _frame(self, stream: str, event_type: str, data: dict[str, Any], ts: str) -> dict[str, Any]:
@@ -1260,11 +1281,9 @@ class LiveSession:
                     frames.append(self._frame("exec", "exec.display", shown, ts))
                 if not ended:
                     for reid in self._cards:
-                        frames.append(
-                            self._frame(
-                                "exec", *self._project("reminder.shown", {"reminder_event_id": reid}), ts
-                            )
-                        )
+                        card = self._project("reminder.shown", {"reminder_event_id": reid})
+                        if card is not None:
+                            frames.append(self._frame("exec", *card, ts))
                 return frames
             frames = [
                 self._frame("ir", "session.state", self._state_data(display), ts),
