@@ -2,7 +2,7 @@
 
 import copy
 import json
-
+import logging
 import pytest
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -1087,7 +1087,8 @@ def test_carried_part0_swaps_as_before_when_the_bare_search_fails(adapters, sett
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
-    with provider.get_tracer("test").start_as_current_span("request"):
+    # DEBUG so the no-question-in-logs check below covers every level, not just WARNING+.
+    with caplog.at_level(logging.DEBUG), provider.get_tracer("test").start_as_current_span("request"):
         res = RetrievalCore(adapters, settings).ask(Q6_DROPPED_PREAMBLE, retriever=name)
     assert ids(res) == ["FQ-019", "FQ-019"]
     assert res.parts[0].guard_swapped is True and res.parts[0].picked_block_id == "FQ-019-P1"
