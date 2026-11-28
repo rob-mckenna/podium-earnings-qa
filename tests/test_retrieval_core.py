@@ -4,6 +4,9 @@ import copy
 import json
 
 import pytest
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from app.models import Candidate, PickResult, SearchContext, SubQuestion
 from app.retrieval.core import RetrievalCore, UnknownRetrieverError
@@ -1061,6 +1064,39 @@ def test_carried_part0_still_swaps_to_a_parent_the_bare_part_retrieves_too(adapt
     res = RetrievalCore(adapters, settings).ask(Q6_DROPPED_PREAMBLE, retriever=name)
     assert ids(res)[0] == "FQ-019"
     assert res.parts[0].guard_swapped is True and res.parts[0].picked_block_id == "FQ-019-P1"
+
+
+class S19BareFails(S19Recorded):
+    def __init__(self, name, recorded, error):
+        super().__init__(name, recorded)
+        self.error = error
+
+    def search(self, query, k, context=None, query_vector=None):
+        if query == Q6_PARTS[0]:
+            self.queries.append(query)
+            raise self.error
+        return super().search(query, k, context, query_vector)
+
+
+# #124: the bare check cannot tell where the parent came from, so guard 1 swaps as it did before #120.
+@pytest.mark.parametrize("error", [RuntimeError(f"bare search failed: {Q6_PARTS[0]}"), TimeoutError()])
+@pytest.mark.parametrize("name", ["search", "pgvector"])
+def test_carried_part0_swaps_as_before_when_the_bare_search_fails(adapters, settings, caplog, name, error):
+    _s19(adapters, name)
+    retriever = adapters.retrievers[name] = S19BareFails(name, S19_RECORDED, error)
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    with provider.get_tracer("test").start_as_current_span("request"):
+        res = RetrievalCore(adapters, settings).ask(Q6_DROPPED_PREAMBLE, retriever=name)
+    assert ids(res) == ["FQ-019", "FQ-019"]
+    assert res.parts[0].guard_swapped is True and res.parts[0].picked_block_id == "FQ-019-P1"
+    assert retriever.queries == [S19_CARRIED, Q6_PARTS[0], S19_PART1]
+    (span,) = exporter.get_finished_spans()
+    (event,) = [e for e in span.events if e.name == "carry_guard_check_failed"]
+    assert dict(event.attributes) == {"error.type": type(error).__name__}
+    assert "podium.carry_only_parent" not in span.attributes
+    assert Q6_PARTS[0] not in caplog.text
 
 
 def test_carried_part0_is_not_searched_bare_when_guard_1_does_not_swap(adapters, settings):
