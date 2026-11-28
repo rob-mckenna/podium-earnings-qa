@@ -36,6 +36,7 @@
 **By:** Rob McKenna (kickoff, via Copilot)
 **What:** No Azure Storage accounts anywhere (PDF + page images in PostgreSQL `bytea`; no blob backend for state). No Foundry Agent Service and no multi-agent runtime in the app — a fixed, testable pipeline of explicit calls.
 **Why:** Hard rule from SQUAD_BOOTSTRAP.md §2.8, §2.10. Non-negotiable; deviations need a logged decision and human approval first.
+**Superseded in part by:** "2026-11-28: Guardrail 8 revised — one network-isolated state-only storage account (#145)". The storage part is narrowed. No storage accounts for app data or features still holds.
 
 ### 2026-11-20: HR-08 — Foundry resource + project only — never hubs
 **By:** Rob McKenna (kickoff, via Copilot)
@@ -2345,6 +2346,32 @@ Both are abstains, not wrong answers, and neither is on the carry path.
 No repo commits. My scripts on the app were deleted.
 
 _Sanitized copy committed for PR #125 review (Lead item 6): resource names and local paths removed; figures unchanged._
+
+### 2026-11-28: Guardrail 8 revised — one network-isolated state-only storage account (#145) (decided by Rob McKenna)
+**Supersedes in part:** HR-07 ("no blob backend for state").
+- **Why:** guardrail 8 was overstated. Its basis is "no public network access on storage", and a network-isolated
+  account meets that.
+- **Rule:** no storage accounts for app data or features. **One** state-only account is allowed, and only if all of these hold:
+  - public network access is disabled;
+  - it has a private endpoint and a `privatelink.blob.core.windows.net` DNS zone linked to the VNet;
+  - shared key access is disabled (Entra only; backend `use_azuread_auth = true`);
+  - blob versioning and soft delete are on;
+  - it has a `CanNotDelete` lock.
+- **Where it's built:** a separate root, `bootstrap/state/`, never in `infra/`. The `scripts/preflight.sh` storage check on
+  `infra/` and guardrail 16 are unchanged.
+- **Running Terraform:** from a GitHub Actions self-hosted runner, a small Linux VM in a tools subnet with no public IP and a
+  managed identity, started on demand. Agents may trigger the plan workflow; only Rob runs the apply workflow.
+- **Migration:** run `terraform init -migrate-state` from the verified backup, then confirm the plan shows no changes. Keep
+  the backup until two plans in a row come back clean.
+- **Until then:** local state, a backup before every apply, one Terraform process at a time, and never `-lock=false`.
+- **Rejected:**
+  - `pg` backend: Postgres stops every night, state would sit alongside app data, and Terraform would still need to run inside the VNet.
+  - HCP Terraform: state would leave the tenant.
+- **Policy check (Infra, read-only, 2026-11-28): CLEAR.** No Deny policy affects the account, and there are no
+  exemptions. Three Modify policies set `publicNetworkAccess=Disabled`, `allowSharedKeyAccess=false` and
+  `allowBlobPublicAccess=false`. `bootstrap/state/` must set all three explicitly to avoid plan drift. No policy covers
+  blob private endpoints, private DNS zones or resource locks. The full table is on #145.
+- **Scheduling:** this doesn't block M7. Building it waits for Rob's go.
 
 ## Open Questions
 

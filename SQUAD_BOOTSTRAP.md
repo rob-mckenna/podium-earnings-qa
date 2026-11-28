@@ -55,10 +55,16 @@ The demo company, people and numbers are **fictional** (Contoso Health, 4Q FY202
    connection strings with secrets anywhere (App Insights connection string is not a secret and is allowed).
    All data planes are reached over private endpoints; the only public surface is the web app, behind
    Entra ID sign-in.
-8. **No Azure Storage accounts.** Subscription policy disables public network access on storage by default,
-   and the design avoids storage entirely: no blob indexers, no Functions, no Agent Service, no ARM/Bicep
-   deployment scripts, no blob Terraform backend, no Foundry features that require a storage connection.
-   The source PDF ships in the repo and, after ingestion, is stored in PostgreSQL (`bytea`).
+8. **No Azure Storage accounts for app data or features.** The basis is the subscription policy that
+   disables public network access on storage. The app avoids storage entirely: no blob indexers, no
+   Functions, no Agent Service, no ARM/Bicep deployment scripts, no Foundry features that require a storage
+   connection. The source PDF ships in the repo and, after ingestion, is stored in PostgreSQL (`bytea`).
+   **One exception (#145): a single Terraform-state-only storage account**, created from its own root
+   `bootstrap/state/` (never in `infra/`), with public network access disabled; a blob private endpoint and
+   `privatelink.blob.core.windows.net` zone linked to the VNet; shared key disabled (Entra only, backend
+   `use_azuread_auth = true`); blob versioning and soft delete on; a `CanNotDelete` lock. Terraform runs
+   from a self-hosted GitHub Actions runner (small Linux VM in a tools subnet, no public IP, managed
+   identity, started on demand); agents may trigger the plan workflow, only the human runs apply.
 9. **Foundry projects only — never hubs.** Use the current Microsoft Foundry resource model: one
    **Foundry resource** (`Microsoft.CognitiveServices/accounts`, kind `AIServices`, project management
    enabled) with a **Foundry project** as its child (`Microsoft.CognitiveServices/accounts/projects`).
@@ -1082,9 +1088,13 @@ variable and output names listed here, so keep them.
 - Terraform ≥ 1.9. `hashicorp/azurerm` at a current release that includes `azurerm_cognitive_account_project`
   (check the registry for the latest stable major before pinning); `Azure/azapi` only for settings azurerm
   cannot express; `hashicorp/random` for a name suffix. Providers come from the registry/mirror your org allows.
-- **Local state** by default (`.gitignore` covers state, `.terraform/`, `*.tfvars`). Document options that respect
-  the storage policy: a storage backend reached over a private endpoint from inside the network, or HCP
-  Terraform / the platform team's state service. Never create a storage account for state.
+- **State:** target is the `azurerm` backend on the guardrail 8 state-only storage account (`bootstrap/state/`,
+  `use_azuread_auth = true`, blob lease locking), reached from the self-hosted runner. Migrate with
+  `terraform init -migrate-state` from a verified backup, then confirm a no-change plan; keep the backup until
+  two clean plans. Until then: **local state** (`.gitignore` covers state, `.terraform/`, `*.tfvars`), a backup
+  before every apply, one Terraform process at a time, never `-lock=false`. Not used: the `pg` backend (the
+  server stops nightly, mixes state with app data, still needs the VNet) and HCP Terraform (state leaves the
+  tenant). No storage account for state or anything else is ever created in `infra/`.
 - Files: `providers.tf`, `variables.tf`, `main.tf`, `network.tf`, `ai.tf`, `search.tf`, `postgres.tf`, `app.tf`,
   `rbac.tf`, `monitoring.tf`, `outputs.tf`, `terraform.tfvars.example`, `README.md`.
 - Names: `<name_prefix>-<environment>-<suffix>` (lowercase; respect each service's length rules); default
@@ -1108,7 +1118,7 @@ variable and output names listed here, so keep them.
 | Monitoring | Log Analytics workspace + workspace-based Application Insights |
 | Optional diarization | `enable_speech_diarization` sets `SPEECH_DIARIZATION_ENABLED` and `SPEECH_RESOURCE_ID` (Speech runs on the same Foundry resource) |
 
-**Zero storage accounts. Zero hub resources. No relay or messaging service** — real time is native
+**Zero storage accounts in `infra/`. Zero hub resources. No relay or messaging service** — real time is native
 WebSockets on App Service.
 
 **RBAC (app system-assigned identity):** Foundry resource → `Cognitive Services OpenAI User` (models,
