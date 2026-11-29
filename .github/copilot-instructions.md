@@ -20,7 +20,11 @@ any deviation in `.squad/decisions.md` (or the PR description when using the cod
 7. **Keyless and private:** `DefaultAzureCredential` with the App Service system-assigned identity; local/key auth
    disabled everywhere; private endpoints for every data plane; only the web app is public, behind Entra sign-in
    (roles `Executive`, `IR`, `Admin`, enforced server side).
-8. **No Azure Storage accounts** (the PDF and page images live in PostgreSQL).
+8. **No Azure Storage accounts for app data or features** (the PDF and page images live in PostgreSQL). One
+   exception (#145): a single Terraform-state-only account from `bootstrap/state/` (never `infra/`): public
+   network access disabled, blob private endpoint + `privatelink.blob.core.windows.net` linked to the VNet,
+   shared key disabled (Entra only, `use_azuread_auth = true`), versioning + soft delete, `CanNotDelete` lock.
+   Until state is migrated: local state, backup before apply, one Terraform process at a time.
 9. **Foundry resource + Foundry project only — never hubs** (`Microsoft.CognitiveServices/accounts` kind
    `AIServices` + `accounts/projects`; no `Microsoft.MachineLearningServices/*`, no `azure-ai-ml`, no connection
    strings). **No Foundry Agent Service.**

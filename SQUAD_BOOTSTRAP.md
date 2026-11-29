@@ -55,10 +55,16 @@ The demo company, people and numbers are **fictional** (Contoso Health, 4Q FY202
    connection strings with secrets anywhere (App Insights connection string is not a secret and is allowed).
    All data planes are reached over private endpoints; the only public surface is the web app, behind
    Entra ID sign-in.
-8. **No Azure Storage accounts.** Subscription policy disables public network access on storage by default,
-   and the design avoids storage entirely: no blob indexers, no Functions, no Agent Service, no ARM/Bicep
-   deployment scripts, no blob Terraform backend, no Foundry features that require a storage connection.
-   The source PDF ships in the repo and, after ingestion, is stored in PostgreSQL (`bytea`).
+8. **No Azure Storage accounts for app data or features.** The basis is the subscription policy that
+   disables public network access on storage. The app avoids storage entirely: no blob indexers, no
+   Functions, no Agent Service, no ARM/Bicep deployment scripts, no Foundry features that require a storage
+   connection. The source PDF ships in the repo and, after ingestion, is stored in PostgreSQL (`bytea`).
+   **One exception (#145): a single Terraform-state-only storage account**, created from its own root
+   `bootstrap/state/` (never in `infra/`), with public network access disabled; a blob private endpoint and
+   `privatelink.blob.core.windows.net` zone linked to the VNet; shared key disabled (Entra only, backend
+   `use_azuread_auth = true`); blob versioning and soft delete on; a `CanNotDelete` lock. Terraform runs
+   from a self-hosted GitHub Actions runner (small Linux VM in a tools subnet, no public IP, managed
+   identity, started on demand); agents may trigger the plan workflow, only the human runs apply.
 9. **Foundry projects only — never hubs.** Use the current Microsoft Foundry resource model: one
    **Foundry resource** (`Microsoft.CognitiveServices/accounts`, kind `AIServices`, project management
    enabled) with a **Foundry project** as its child (`Microsoft.CognitiveServices/accounts/projects`).
@@ -344,7 +350,7 @@ input: scripted simulation (default, deterministic) | microphone
   speaking (**Analyst** / **Executive** / **Operator**) and **Follow-up** (`POST …/turn`); with no analyst turn open
   nothing is matched (fail closed).
 - **Persistence (D8):** every broadcast event, **including `transcript.partial`**, is stored in `live_event`
-  (§6); no audio is stored, transcript text is never logged, and live tables follow the 90-day retention. Live
+  (§6); no audio is stored, transcript text is never logged, and live tables follow the 30-day retention. Live
   mode also writes `match_log` (`question` = the detected question text); #53 purges `match_log` on the same
   `ATTEMPT_RETENTION_DAYS` and is a prerequisite for M6 (Rob, #7).
 - **Latency stages:** `asr_final_ms` (speech end → final transcript), `question_end_ms` (last analyst final →
@@ -550,9 +556,10 @@ analyst names, section names, synonym terms.
 | `eval_run` / `eval_result` | M7 S0 (D3; shapes in §7 "Eval contract"): `eval_run(id, suite, retriever, status, repeats, item_ids, created_at, started_at, ended_at, git_sha, config jsonb, metrics jsonb, error_class, progress_done int, progress_total int)` and `eval_result(id, run_id, suite, retriever, repeat, item_id, part, expected jsonb, actual jsonb, ok, ok_strict, timings jsonb)`; `id` of `eval_run` is a server-generated UUID v4, `item_ids` null = the full pinned set (`app/eval/baseline.json`); `config` is an allowlist snapshot (no endpoints, hosts, keys or connection strings); one `eval_result` row per part per repeat (retrieval, live) or per answer per repeat (grading), holding IDs, scores (the top score for every part, #84), flags and timings only — no question, transcript, approved, internal, rationale or coaching text; `error_class` is an exception class name only; `progress_done` / `progress_total` (default 0) count the items run / planned (item × retriever × repeat), so run detail reports progress without counting `eval_result` (Rob, 2026-11-28). Synthetic data only, so both tables are **never purged** (like `match_log` rows with `mode = 'eval'`) |
 
 **Retention:** the app deletes `practice_attempt`, `rehearsal_session` and `rehearsal_turn` rows older than
-`ATTEMPT_RETENTION_DAYS` (default 90) at startup and then daily, from an in-app background task (single
-instance). Each purge is one transaction with a timeout and a span; it logs counts only, and a failure logs a
-warning and waits for the next run. From M6 the same task and the same `ATTEMPT_RETENTION_DAYS` (D9) purge
+`ATTEMPT_RETENTION_DAYS` (default 30) at startup and then daily, from an in-app background task (single
+instance). 30 days is the demo default (#34 L3, Rob); production retention is set by the customer's IR/Legal.
+Each purge is one transaction with a timeout and a span; it logs counts only, and a failure logs a warning and
+waits for the next run. From M6 the same task and the same `ATTEMPT_RETENTION_DAYS` (D9) purge
 `live_session` rows by `created_at` (open or ended) together with their `live_event` and `selection_audit` rows,
 deleted explicitly as children in the same transaction (#59). With #53 — a prerequisite for M6 (Rob, #7) —
 the same task also deletes `match_log` rows older than `ATTEMPT_RETENTION_DAYS` by `ts`, except `mode = 'eval'`
@@ -1418,7 +1425,7 @@ as-is; the single-part gate bucket has n < 100, so its verdict is `invalid`, nev
 | `VOICE_PROVIDER` | `realtime` | `realtime` \| `gpt-live` |
 | `REHEARSAL_MAX_SESSION_S` | `1800` | Rehearsal session cap in seconds (30 minutes) |
 | `REHEARSAL_RESUME_GRACE_S` | `60` | Owner-only resume grace after a dropped browser socket |
-| `ATTEMPT_RETENTION_DAYS` | `90` | Days to keep practice attempts, rehearsal sessions/turns and (M6, D9) live sessions with their events — partial transcripts included (D8) — and selection audit (§6); with #53 (an M6 prerequisite) also `match_log` rows except `eval` (reason: §6 **Retention**); a whole number ≥ 1, else startup fails |
+| `ATTEMPT_RETENTION_DAYS` | `30` | Days to keep practice attempts, rehearsal sessions/turns and (M6, D9) live sessions with their events — partial transcripts included (D8) — and selection audit (§6); with #53 (an M6 prerequisite) also `match_log` rows except `eval` (reason: §6 **Retention**); a whole number ≥ 1, else startup fails; 30 is the demo default, production retention is set by the customer's IR/Legal |
 | `LIVE_QUESTION_END_SILENCE_MS` | `700` | Silence that, with interrogative cues, closes an analyst question (§3.7); script time, so a ×N replay waits window / N (Lead, #85 Q9) |
 | `LIVE_PARTIAL_MIN_INTERVAL_MS` | `250` | At most one `transcript.partial` per segment per interval; the same events are emitted and stored (D8) |
 | `LIVE_MAX_SESSION_S` | `7200` | Live session cap in seconds; then `ended` and close 1000 |
@@ -1473,9 +1480,13 @@ variable and output names listed here, so keep them.
 - Terraform ≥ 1.9. `hashicorp/azurerm` at a current release that includes `azurerm_cognitive_account_project`
   (check the registry for the latest stable major before pinning); `Azure/azapi` only for settings azurerm
   cannot express; `hashicorp/random` for a name suffix. Providers come from the registry/mirror your org allows.
-- **Local state** by default (`.gitignore` covers state, `.terraform/`, `*.tfvars`). Document options that respect
-  the storage policy: a storage backend reached over a private endpoint from inside the network, or HCP
-  Terraform / the platform team's state service. Never create a storage account for state.
+- **State:** target is the `azurerm` backend on the guardrail 8 state-only storage account (`bootstrap/state/`,
+  `use_azuread_auth = true`, blob lease locking), reached from the self-hosted runner. Migrate with
+  `terraform init -migrate-state` from a verified backup, then confirm a no-change plan; keep the backup until
+  two clean plans. Until then: **local state** (`.gitignore` covers state, `.terraform/`, `*.tfvars`), a backup
+  before every apply, one Terraform process at a time, never `-lock=false`. Not used: the `pg` backend (the
+  server stops nightly, mixes state with app data, still needs the VNet) and HCP Terraform (state leaves the
+  tenant). No storage account for state or anything else is ever created in `infra/`.
 - Files: `providers.tf`, `variables.tf`, `main.tf`, `network.tf`, `ai.tf`, `search.tf`, `postgres.tf`, `app.tf`,
   `rbac.tf`, `monitoring.tf`, `outputs.tf`, `terraform.tfvars.example`, `README.md`.
 - Names: `<name_prefix>-<environment>-<suffix>` (lowercase; respect each service's length rules); default
@@ -1499,7 +1510,7 @@ variable and output names listed here, so keep them.
 | Monitoring | Log Analytics workspace + workspace-based Application Insights |
 | Optional diarization | `enable_speech_diarization` sets `SPEECH_DIARIZATION_ENABLED` and `SPEECH_RESOURCE_ID` (Speech runs on the same Foundry resource) |
 
-**Zero storage accounts. Zero hub resources. No relay or messaging service** — real time is native
+**Zero storage accounts in `infra/`. Zero hub resources. No relay or messaging service** — real time is native
 WebSockets on App Service.
 
 **RBAC (app system-assigned identity):** Foundry resource → `Cognitive Services OpenAI User` (models,
