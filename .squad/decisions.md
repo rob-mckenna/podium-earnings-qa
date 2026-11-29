@@ -2373,6 +2373,79 @@ _Sanitized copy committed for PR #125 review (Lead item 6): resource names and l
   blob private endpoints, private DNS zones or resource locks. The full table is on #145.
 - **Scheduling:** this doesn't block M7. Building it waits for Rob's go.
 
+### 2026-11-28: M7 plan v2 approved, D1–D9 as recommended (decided by Rob McKenna)
+**By:** Rob McKenna (via Coordinator)
+**What:** Approved Lead's M7 plan v2 on #8 (issuecomment-7233808038) with every decision at Lead's recommended default:
+- **D1:** Admin-only eval API: start (202), list and detail; 409 when busy or a live session is on; 422 for bad input.
+- **D2:** New settings: pacer of 40 chat calls/min for retrieval and grading only, never live; run timeout 14400 s; default 1 repeat.
+- **D3:** Eval tables store IDs, scores, flags and timings only, no text; not purged.
+- **D4:** No Foundry cloud evaluations or datasets.
+- **D5:** "Targets met" is fixed before the Azure run. Abstain precision keeps its 95% target and the expected miss (about 0.55–0.67) is reported, not tuned.
+- **D6:** Eval returns 409 during a real live session; the eval's own sessions are exempt via a server-side origin flag.
+- **D7:** #78 and key-points metrics are out of M7; #117 is a separate PR; the #122 fix doesn't block S8.
+- **D8:** The low-support flag is indicator-only.
+- **D9:** New baseline on the committed 133 parts; M6 scores are kept as history.
+**Also:** #79 closed after the Azure soak passed; #7 (M6) closed.
+
+### 2026-11-28: Coordinator log (Rob McKenna approvals)
+- #147 (M7 S1) merged into `squad/m7-eval` as `939fcfe`. Lead approved it after Backend's fix; Tester was locked out.
+- §6 `eval_run` gains `progress_done` and `progress_total` (Rob approved; the S1 inbox note is `backend-m7-s1-progress-cols.md`).
+- S5 includes Lead's #147 items 1–3: an atomic busy check, stopping a run promptly when another process marks it interrupted, and a clean exit code when the queued→running move fails. Items 4 and 5 are tracked in #148.
+- #145: option 1 (a network-isolated, state-only storage account) chosen, and guardrail 8 revised. Details are in #145 issuecomment-7242865582.
+
+### 2026-11-28: M7 S2/S5 merged; Rob's decisions on mock ceiling, item_ids, retention, degraded, margin rule, state RG (decided by Rob McKenna)
+- **Merged into `squad/m7-eval`:** #150 (S2) as `66e3efe`, then #151 (S5) as `a2c2e0f`. #149 (guardrail 8) targets `main`, so Rob merges it.
+- **Mock confident-wrong ceiling:** on mock, only these items may be confident-wrong: **E-032, E-049, E-059, E-094, E-095, E-101**.
+  A mock run passes only if its confident-wrong items are all on that list; any other item fails it. The list does not grow
+  without Rob's approval. The Azure target stays 0, and the mock is not tuned to the eval set.
+- **§7 `item_ids`:** omitted (absent) means all items; `null` stays invalid. A test checks that clients handle the field
+  being absent.
+- **Retention (L3):** the `ATTEMPT_RETENTION_DAYS` default changes from 90 to **30** days for the demo; production retention is
+  set by the customer's IR/Legal. Code, `infra/app.tf`, §6/§8, `HANDS_ON_LAB.md` and #130 are aligned. Supersedes
+  "default 90" in the #34/#52 and #53 entries.
+- **`degraded` (transcription renewal failure):** option A. No §7 value, and the state stays internal only (warning log).
+  If the iPad or IR console ever shows it, it comes back to Rob for a §7 value.
+- **Reverting `FAMILY_MARGIN_PGVECTOR` to 0.02:** option B. Revert only if a confident-wrong on a pgvector part is *caused* by
+  the margin. "Caused" means the wrong answer disappears when that item is rerun at the previous margin (0.02).
+  This narrows the 2026-11-25 rule ("any confident wrong"). Made precise by rule G below.
+- **Terraform state resource group:** a separate group, **`rg-podium-tfstate`** (same subscription, westus3, `CanNotDelete`
+  lock), not `rg-podium-demo-ciy9j`. Infra is checking whether the nightly cost automation touches it.
+- **Backend's S5 questions, accepted as Security recommended and documented:**
+  - an unregistered suite returns 422 `invalid_request`;
+  - live sessions that are only `created` block eval runs (D6);
+  - CLI `--store` runs don't see live sessions;
+  - the per-run timeout keeps counting while a run is paused;
+  - item worker threads are non-daemon.
+- **Follow-up PR approved:** explicit S2 import in the API, log the exception class only in the start path, skip the rate-limit
+  waits in mock, and Retrieval's three S2 notes.
+
+### 2026-11-28T16:40-05:00: Margin revert rule G for S8 (Rob)
+**By:** Rob McKenna (via Copilot)
+**What:**
+- The S8 wrong answer itself is the evidence.
+- Rerun the item at margin 0.02 with the same number of repeats S8 used.
+- It counts as "caused by the margin" only if no repeat at 0.02 gives a wrong answer; then revert the margin to 0.02. A different wrong answer at 0.02 still counts as wrong.
+- If the margin didn't cause it, S8 still fails the Azure target of 0 wrong answers, and the item gets its own root-cause issue. It never passes silently.
+- Update the helper and its tests before S8.
+- Lead's view on D, E and H is accepted:
+  - D: stored as "≤ 6" plus a check that fails any item outside the six.
+  - E: §7 says requests may leave `item_ids` out and run summaries return `item_ids: null`.
+  - H: the shutdown cancellation is tracked in #154.
+**Refs:** #153 (merged into squad/m7-eval as f288551); #154; https://github.com/rob-mckenna/podium-earnings-qa/issues/154#issuecomment-7246140702
+**Merged to main:** #149 as f904886, #152 as 2f226cb.
+
+### 2026-11-28T18:27-05:00: Retention applied, #155 merged, S8 report flag, /healthz (Rob)
+**By:** Rob McKenna (via Copilot)
+**What:**
+- **Retention on Azure:** Rob approved the saved plan, and Infra applied it (0 added, 1 changed, 0 destroyed). The App Service reads `ATTEMPT_RETENTION_DAYS=30` and restarted cleanly. The state was backed up first (`terraform.tfstate.pre-152-20261128T213643Z.backup`). #130 is updated.
+- **`/healthz` check:** Rob signs in and checks it himself (option 1). `/healthz` stays behind Easy Auth; do not exclude it or make it public.
+- **#155 (rule G helper and tests):** Lead approved it, with 1704 passed and 6 xfailed. It merged into `squad/m7-eval` as `88c14fe`.
+- **S8 report:** flag every item where reverting to 0.02 turns a wrong answer into a decline (abstain). Rule G counts that abstain as "not wrong", so the flag stops the change in behaviour going unnoticed.
+- **Nightly cost automation and `rg-podium-tfstate`:** it is safe, with mitigations (#145 issuecomment-7244748557).
+  - Build the state account so it already complies with the storage Modify policies.
+  - Run no Terraform between 05:00 and 06:00 UTC.
+  - Turn on versioning and soft delete, and keep a local `terraform state pull` copy after each apply. These cover the risk that the subscription is cancelled again.
+
 ## Open Questions
 
 ### 2026-11-20: OQ-01 — Document Intelligence grey-highlight detection (internal-only text)
