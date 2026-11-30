@@ -4,7 +4,10 @@ Docs: https://learn.microsoft.com/azure/foundry/openai/gpt-live-reference. gpt-l
 delegates, and the client answers with quiet `thinking` and spoken `commentary` appends (<= 500 tokens, each
 with a `delegation_id`, null for general context). The backend therefore infers turns from the transcripts
 (`TurnDetector`), runs the tools itself, and never puts figures only in commentary: they go to the screen via
-`figures.panel`. Built and tested against a fake server only; not deployed.
+`figures.panel`. GPT-Live emits no turn-completed event
+(https://learn.microsoft.com/azure/foundry/openai/how-to/gpt-live#read-transcripts), so an analyst turn ends
+after `ANALYST_QUIET_MS` of output silence; the server then looks up the question in it (#161), and a turn
+that is only feedback changes nothing. Built and tested against a fake server only; not deployed.
 """
 
 from __future__ import annotations
@@ -247,12 +250,13 @@ class GptLiveVoiceSession(UpstreamVoiceSession):
     async def _analyst_turn(self, text: str) -> None:
         self._remember("analyst", text)
         self._emit("transcript.final", {"speaker": "analyst", "text": text})
-        result = await asyncio.to_thread(self._tools.doc_search, text)
+        result = await asyncio.to_thread(self._tools.analyst_question, text)
+        if result is None:
+            return  # feedback without a question: the current question and panel stay
         for e in result.events:
             self._emit(e.type, e.data)
-        matches = result.output.get("matches") or []
-        if matches:
-            top = matches[0]
+        if not result.output.get("abstained"):
+            top = result.output
             self._awaiting = {"block_id": top["block_id"], "topic": str(top.get("topic") or "")}
             note = (
                 f"The analyst asked about {top.get('topic')} ({top['block_id']}). Approved material is on "

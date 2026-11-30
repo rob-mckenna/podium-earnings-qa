@@ -282,13 +282,16 @@ back. The browser never receives an Azure token.
 | Session setup | `session.update` with instructions, voice, tools, server VAD | `session.start` with `model`, `instructions`, `audio.output.voice`, `delegation: {type: "client"}` |
 | Audio | PCM16 24 kHz mono, base64 | raw mono PCM16 24 kHz, base64 via `session.input_audio.append` |
 | Transcripts | input/output transcript events | `session.input_transcript.delta` / `session.output_transcript.delta`; **no authoritative turn-completed event** — the adapter infers turn end (silence + debounce) |
-| Tools / context | function tools `doc_search`, `grade_answer` | client delegation: the app runs `doc_search`/`grade_answer` and feeds results via `session.thinking.append` / `session.commentary.append` (≤ 500 tokens each; commentary may be paraphrased by the model, so never put figures only in commentary) |
+| Tools / context | function tool `grade_answer`; the app looks up each analyst question from the output transcript (`response.output_audio_transcript.done`) | client delegation: the app looks up each analyst question at the inferred turn end, runs `grade_answer` and feeds results via `session.thinking.append` / `session.commentary.append` (≤ 500 tokens each; commentary may be paraphrased by the model, so never put figures only in commentary) |
 | Regions | per model availability | includes East US 2, Sweden Central, Central US |
 
 Backend tools (the voice model never sees internal text):
 
-- `doc_search(query)` → retrieval core; returns block IDs, topics and redacted approved bullets.
-- `grade_answer(block_id, transcript)` → §3.5 grading; returns verdicts and coaching (Practice only).
+- Question lookup (server, not a model tool; #161): each analyst turn that asks a question goes through the retrieval
+  core and the app sends `figures.panel` with the matched block, or the abstain panel; a feedback-only turn changes
+  nothing. Updates are serialised in question order, and the opening question's panel is shown by its bank block ID.
+- `grade_answer()` → §3.5 grading of the captured answer against the block of the question it answered (a
+  `block_id` from the model is ignored; no current block → the grader guard declines); returns verdicts and coaching.
 
 The UI shows the persona, live transcript, the current block's approved bullets and figures (from
 PostgreSQL), and the scorecard after each answer. Rehearsal transcripts and scorecards are stored.
@@ -612,7 +615,7 @@ PostgreSQL.
 | PATCH | `/api/flashcards/{block_id}/key-points/{key_point_id}` | IR, Admin | `{text?, required?}`; an empty body approves as is. Recomputes `figures` when `text` changes and sets `reviewed_by`/`reviewed_at`; the grader reads the stored (reviewed) key points on the next grade; 404 for an unknown card or key point |
 | GET | `/api/rehearsal/personas` | any | Public rehearsal personas (`id`, `name`, `firm`, `focus_sections`) + `default_provider` |
 | POST | `/api/rehearsal/sessions` | any | `{persona_id, sections[], provider?}` → `{session_id, persona, provider, ws_url, resume_grace_s, labels, ...}`; returns 409 for an unknown or undeployed provider |
-| WS | `/ws/rehearsal/{session_id}` | owner | Inbound frames: `audio`, `text`, `end`. Outbound includes `session.started`, `transcript`, `figures.panel`, `scorecard` (with `label`), `session.resumed`, `session.closed`, `error`, and the guard's `{"type": "heartbeat"}` every `WS_HEARTBEAT_S`; owner-only resume within `REHEARSAL_RESUME_GRACE_S`, 30-minute cap (`REHEARSAL_MAX_SESSION_S`), and accept+close `1008` `session_unavailable` when unavailable. Guard closes `1009` `too_big` / `1013` `rate_limited` are drops: the session stays resumable by its owner within the grace (Rob, #75 Q7). `figures.panel` carries the approved block (`block_id`, `kind`, `topic`, `question`, `trigger`, `speaker`, `bullets`, `figures`, `pages`); when `doc_search` abstains it is `{block_id: null, abstained: true, bullets: [], figures: [], pages: []}` and the page shows "No approved answer", never the previous block (Rob, #158, 2026-11-30) |
+| WS | `/ws/rehearsal/{session_id}` | owner | Inbound frames: `audio`, `text`, `end`. Outbound includes `session.started`, `transcript`, `figures.panel`, `scorecard` (with `label`), `session.resumed`, `session.closed`, `error`, and the guard's `{"type": "heartbeat"}` every `WS_HEARTBEAT_S`; owner-only resume within `REHEARSAL_RESUME_GRACE_S`, 30-minute cap (`REHEARSAL_MAX_SESSION_S`), and accept+close `1008` `session_unavailable` when unavailable. Guard closes `1009` `too_big` / `1013` `rate_limited` are drops: the session stays resumable by its owner within the grace (Rob, #75 Q7). `figures.panel` carries the approved block (`block_id`, `kind`, `topic`, `question`, `trigger`, `speaker`, `bullets`, `figures`, `pages`); when the server's lookup of the analyst's question abstains it is `{block_id: null, abstained: true, bullets: [], figures: [], pages: []}` and the page shows "No approved answer", never the previous block (Rob, #158, 2026-11-30) |
 | POST | `/api/live/sessions` | IR, Admin | `{source: "script"|"microphone", script_id?, speed?: 1|2, gate?: "ir"|"exec"}` → `{session_id, status, source, script_id, speed, gate, ws_url, exec_ws_url, exec_link}` (`gate` defaults to `ir`; `exec_link` is the Executive view URL for D10) |
 | POST | `/api/live/sessions/{id}/start` · `/stop` | IR, Admin | Control; emits `session.state` |
 | POST | `/api/live/sessions/{id}/select` | IR, Admin; Executive only when gate=`exec` and only `confirm` (D11) | `{question_id, part, block_id|null, action}` → `{display_id|null}`; rules and errors under "Live contract" below |
@@ -645,14 +648,14 @@ guard (child → parent, topic tiebreak) answered a different block than the pic
 (always for abstains and IR-rule redirects). Only the ID is returned, never that block's text. `confidence` stays
 the picker's; the UI labels such answers "swapped by guard". Role rule: the server sends the real values only to
 callers holding `IR` or `Admin`; for everyone else (Executive) both keys are always present but forced to
-`false` / `null`, so the shape is the same for every role. Rehearsal `doc_search` never forwards them.
+`false` / `null`, so the shape is the same for every role. The rehearsal question lookup never forwards them.
 
 **`low_retrieval_support`** (bool, every part; IR/Admin only, `false` for other roles; D3, S7 #76): the answered
 block's retrieval score is below the retriever's floor (`LOW_RETRIEVAL_FLOOR_SEARCH`, default 0.50 = semantic
 reranker 2.0, "somewhat relevant" in Learn's scoring table; `LOW_RETRIEVAL_FLOOR_PGVECTOR`, default 0.60,
 kept after the #76 R2 Azure eval; re-derived from labelled data in M7). The score is the final (post-guard) block's. Advisory only: it does not change confidence, abstain,
 or the answer. It is a "check before confirming" hint, not a right/wrong split: in R2 about 1 in 7 correct search
-answers carried it and one wrong answer did not. Always `false` on abstains and IR-rule redirects. Rehearsal `doc_search` never forwards it.
+answers carried it and one wrong answer did not. Always `false` on abstains and IR-rule redirects. The rehearsal question lookup never forwards it.
 
 `Scorecard`:
 ```json
@@ -1211,7 +1214,7 @@ One PR per milestone, branch `squad/m<N>-<slug>`. **M2 runs in parallel with M0/
 | M2 | Infrastructure (Terraform) | `infra/` meets every requirement in §9; `fmt`/`validate` clean; static checks pass (no storage, no hub, no relay service); `infra/README.md` and `scripts/package-app.sh` written; **Security reviewer approves** the PR and the plan; Infra member runs `plan` + `apply` successfully (human approves the apply); `terraform output` posted in the PR |
 | M3 | Azure adapters + seed + Ask mode | DI, embeddings, chat picker/splitter, Search (index + synonym map + semantic config), PostgreSQL (Entra token auth, pgvector) adapters; ingest + seed idempotent from inside the VNet; `/readyz`; `/api/diag/network` shows private IPs; Ask UI with page highlight; exact, synonym, redirect, abstain and multi-part behaviours work on Azure |
 | M4 | Flash cards + answer grading | Card selection; voice (transcribe) and text answers; key points from ingestion; grader + deterministic figure check + false-incorrect guard; scorecard with page links and labelled AI coaching; grading targets in `data/README.md` met on Azure |
-| M5 | Rehearsal voice simulation | `VoiceSession` Protocol; `realtime` adapter (default) and `gpt-live` adapter (when deployed); server audio proxy (keyless); personas; `doc_search` + `grade_answer` tools; figures panel from PostgreSQL; fake voice coach in mock mode |
+| M5 | Rehearsal voice simulation | `VoiceSession` Protocol; `realtime` adapter (default) and `gpt-live` adapter (when deployed); server audio proxy (keyless); personas; server-side question lookup + `grade_answer` tool; figures panel from PostgreSQL; fake voice coach in mock mode |
 | M6 | Live call assist | Prerequisite: #53 (`match_log` retention). Scripted + microphone input; transcription with `turn_detection: null` and app-side silence commits (≥ 700 ms pause, forced after 3 s; Rob, S4) + reconnect, session renewal before the 60-minute expiry (#79); optional diarization; segmentation (question end, multi-part, nested follow-ups, crosstalk); IR console (confirm/override/clear/offline); executive iPad view over WebSocket; reminder cards; discussion tracker; selection audit; latency per stage; behaviours in `data/README.md` pass on the scripted sessions |
 | M7 | Evaluation + A/B retriever | `/api/eval/run`, CLI, admin dashboard (SVG charts); retrieval, grading and live suites; `search` vs `pgvector` comparison; results stored; Foundry project tracing/evaluation where useful; targets met |
 | M8 | iPad polish + lab + README | iPad Safari polish (landscape, touch targets, reconnect banners); `HANDS_ON_LAB.md` walked step by step against the deployed app and fixed; `scripts/run-eval.sh`; README updated |

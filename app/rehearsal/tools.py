@@ -1,8 +1,10 @@
 """Backend tools of the rehearsal voice session (SQUAD_BOOTSTRAP.md 3.6).
 
-`doc_search` goes through the retrieval core and `grade_answer` through the guarded grader (3.5). Both return
-a compact result for the model and events for the browser. Everything is read from PostgreSQL by block ID, so
-the model never sees internal-only text, and the figures panel shows the approved block, never what was said.
+`analyst_question` is run by the server on each analyst question transcript (#161, option B): it goes
+through the retrieval core and makes the matched block current, or abstains. The model has no lookup tool any
+more; its only tool is `grade_answer`, which goes through the guarded grader (3.5). Results are a compact dict
+plus events for the browser. Everything is read from PostgreSQL by block ID, so the model never sees
+internal-only text, and the figures panel shows the approved block, never what was said.
 """
 
 from __future__ import annotations
@@ -10,44 +12,46 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from opentelemetry import trace
+
 from app.models import KeyPoint, PointVerdict, VoiceEvent
 from app.practice.coaching import coach_with_guard
 from app.practice.figures import extract_figures
 from app.practice.flashcards import build_scorecard
 from app.practice.grading import grade_answer as run_grader
+from app.rehearsal.questions import asks_question, is_question
 
 TOOL_SPECS: list[dict[str, Any]] = [
     {
         "type": "function",
-        "name": "doc_search",
+        "name": "grade_answer",
         "description": (
-            "Find the block ID for the question you just asked. "
-            "Returns block IDs, topics and follow-up triggers only."
+            "Grade the executive's last answer. The app knows which question was answered and uses the "
+            "captured speech."
         ),
         "parameters": {
             "type": "object",
-            "properties": {"query": {"type": "string", "description": "The question text."}},
-            "required": ["query"],
-            "additionalProperties": False,
-        },
-    },
-    {
-        "type": "function",
-        "name": "grade_answer",
-        "description": "Grade the executive's last answer against the approved key points of a block.",
-        "parameters": {
-            "type": "object",
             "properties": {
-                "block_id": {"type": "string", "description": "A block ID returned by doc_search."},
-                "transcript": {"type": "string", "description": "Ignored; the app uses the captured speech."},
+                "block_id": {
+                    "type": "string",
+                    "description": "Ignored; the app grades the current question.",
+                },
             },
-            "required": ["block_id"],
+            "required": [],
             "additionalProperties": False,
         },
     },
 ]
 
 _ANSWER_KINDS = ("focus_question", "if_pressed")
+NO_ANSWER_PANEL: dict[str, Any] = {
+    "block_id": None,
+    "abstained": True,
+    "bullets": [],
+    "figures": [],
+    "pages": [],
+}
+_tracer = trace.get_tracer("podium.rehearsal")
 
 
 @dataclass
@@ -65,40 +69,49 @@ class RehearsalTools:
         self._coaching_figure_policy = coaching_figure_policy
         self._session_id = session_id
         self.candidate_ids: set[str] = set()
-        self.current_block: str | None = None
+        self.current_block: str | None = None  # the block on screen, None after an abstain (nothing to grade)
+        self._context: str | None = None  # the last matched block: retrieval context for a follow-up
         self._derived: dict[str, list[KeyPoint]] = {}
 
-    def _follow_ups(self, block_id: str) -> list[dict[str, str]]:
-        """Triggers of the block's "if pressed" children: question text for the analyst, never answers."""
-        children = [c for c in self._a.store.list_blocks(kind="if_pressed") if c.get("parent_id") == block_id]
-        return [{"block_id": c["id"], "trigger": c["trigger"]} for c in children if c.get("trigger")]
-
-    def doc_search(self, query: str) -> ToolResult:
-        result = self._core.ask(query, self.current_block, mode="rehearsal", session_id=self._session_id)
-        matches: list[dict[str, Any]] = []
-        for part in result.parts:
-            m = part.match
-            if part.abstained or not m or m["kind"] not in _ANSWER_KINDS:
-                continue
-            if any(x["block_id"] == m["block_id"] for x in matches):
-                continue
-            matches.append(
-                {
-                    "block_id": m["block_id"],
-                    "topic": m["topic"],
-                    "if_pressed": self._follow_ups(m["block_id"]),
-                }
-            )
-        if not matches:
+    def analyst_question(self, text: str) -> ToolResult | None:
+        """#161: look up the question in an analyst turn and make its block current. None for a turn with no
+        question (grading feedback): no lookup, and the panel stays. Otherwise the panel is the first matched
+        block that is not already current (a reaction about the current block can precede the new question),
+        else "No approved answer" when any question part abstained, else the current block again."""
+        if not asks_question(text):
+            return None
+        with _tracer.start_as_current_span("rehearsal.analyst_question") as span:
+            try:
+                result = self._core.ask(
+                    text, self.current_block or self._context, mode="rehearsal", session_id=self._session_id
+                )
+                parts = [p for p in result.parts if is_question(p.text)] or list(result.parts)
+            except Exception as exc:  # noqa: BLE001 - a failed lookup abstains; it never keeps the old panel
+                span.set_attribute("error.type", type(exc).__name__)
+                parts = []
+            matched: list[str] = []
+            unmatched = not parts
+            for part in parts:
+                m = part.match
+                if part.abstained or not m or m.get("kind") not in _ANSWER_KINDS:
+                    unmatched = True
+                elif m["block_id"] not in matched:
+                    matched.append(m["block_id"])
+            new = [b for b in matched if b != self.current_block]
+            chosen = new[0] if new else (None if unmatched or not matched else matched[0])
+            self.candidate_ids.update(matched)
+            span.set_attribute("podium.abstained", chosen is None)
+            if chosen is not None:
+                shown = self.select(chosen)
+                if shown.events:
+                    topic = shown.events[0].data.get("topic")
+                    return ToolResult({"abstained": False, "block_id": chosen, "topic": topic}, shown.events)
             # #158: replace the previous question's panel with a "no approved answer" state, never leave it.
-            no_answer = VoiceEvent(
-                "figures.panel",
-                {"block_id": None, "abstained": True, "bullets": [], "figures": [], "pages": []},
+            self.current_block = None
+            return ToolResult(
+                {"abstained": True, "block_id": None, "topic": None},
+                [VoiceEvent("figures.panel", dict(NO_ANSWER_PANEL))],
             )
-            return ToolResult({"abstained": True, "matches": []}, [no_answer])
-        self.candidate_ids.update(m["block_id"] for m in matches)
-        panel = self.select(matches[0]["block_id"])
-        return ToolResult({"abstained": False, "matches": matches}, panel.events)
 
     def select(self, block_id: str) -> ToolResult:
         """Make an approved block the current one (the mock persona already knows the block it asks about)."""
@@ -106,7 +119,7 @@ class RehearsalTools:
         if event is None:
             return ToolResult({"error": "unknown_block"})
         self.candidate_ids.add(block_id)
-        self.current_block = block_id
+        self.current_block = self._context = block_id
         return ToolResult({"block_id": block_id}, [event])
 
     def panel(self, block_id: str) -> VoiceEvent | None:

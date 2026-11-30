@@ -1,8 +1,15 @@
 """Realtime voice adapter: Azure OpenAI gpt-realtime over the v1 WebSocket (OQ-02).
 
 Docs: https://learn.microsoft.com/azure/foundry/openai/how-to/realtime-audio-websockets. The upstream model
-speaks the analyst persona and calls `doc_search` / `grade_answer`; this adapter runs those tools in the
-backend, so approved text stays in PostgreSQL and figures reach the screen only through `figures.panel`.
+speaks the analyst persona and calls `grade_answer`; this adapter runs it in the backend, so approved text
+stays in PostgreSQL and figures reach the screen only through `figures.panel`.
+
+#161 (option B): the server owns the panel. On each `response.output_audio_transcript.done` (the final
+transcript of the analyst's audio, also sent when a response is interrupted:
+https://learn.microsoft.com/azure/foundry/reference/voice-agent-realtime-server-events) it looks the question
+up itself; feedback without a question changes nothing. Panel updates, answer bookkeeping and tool calls run
+one at a time in arrival order under `_tool_lock`, so a late lookup for question N never lands after N+1's
+panel, and an answer is graded against the block of the question it answered (#162).
 """
 
 from __future__ import annotations
@@ -13,6 +20,7 @@ import json
 from typing import Any
 
 from app.models import VoiceConfig
+from app.rehearsal.questions import asks_question
 from app.rehearsal.tools import TOOL_SPECS, RehearsalTools, ToolResult
 from app.rehearsal.upstream import UpstreamVoiceSession, encode_model, ws_base
 
@@ -34,6 +42,9 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
         self._active_id: str | None = None
         self._spoke: set[str] = set()  # responses that produced analyst audio
         self._reply_if_silent: set[str] = set()  # active responses with a doc_search output to settle
+        self._answer_block: str | None = None  # the block the executive's pending answer belongs to
+        self._opening_pending = False
+        self._opening_id: str | None = None
 
     def _url(self) -> str:
         return f"{ws_base(self._settings)}/realtime?model={encode_model(self._settings.voice_deployment)}"
@@ -60,6 +71,7 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
     async def _after_open(self) -> None:
         self._response_active = self._response_pending = False  # a new upstream session starts idle
         self._active_id = None
+        self._opening_pending = False
         self._reply_if_silent.clear()
         for h in self._history:
             analyst = h["role"] == "analyst"
@@ -85,8 +97,50 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
         else:
             await self._send({"type": "response.create"})
 
-    async def send_text(self, text: str) -> None:
+    def _ordered(self, step: Any) -> None:
+        """Run `step()` after everything queued before it (asyncio.Lock wakes waiters in FIFO order)."""
+
+        async def run() -> None:
+            async with self._tool_lock:
+                await step()
+
+        task = asyncio.create_task(run())
+        self._tool_tasks.add(task)
+        task.add_done_callback(self._tool_tasks.discard)
+
+    def _executive_said(self, text: str) -> None:
+        if not text.strip():
+            return
+        if not self._answer:
+            # #162: the answer belongs to the question current once every earlier lookup has finished.
+            async def snapshot() -> None:
+                self._answer_block = self._tools.current_block
+
+            self._ordered(snapshot)
         self._answer.append(text)
+
+    def _analyst_said(self, response_id: Any, text: str) -> None:
+        """#161: one panel per analyst question, from the server's own lookup. The opening question was shown
+        by block ID; its transcript shows that block again and never triggers a lookup (#164)."""
+        if response_id and response_id == self._opening_id and self._cfg.bank:
+            self._ordered(self._opening_panel)
+            return
+        if not asks_question(text):
+            return  # grading feedback: no lookup, the panel stays
+
+        async def lookup() -> None:
+            # Every question gets its panel, in question order (FIFO), so question N's panel can never land
+            # after question N+1's, and a follow-up is resolved against the question before it.
+            result = await asyncio.to_thread(self._tools.analyst_question, text)
+            if result is None:
+                return
+            for e in result.events:
+                self._emit(e.type, e.data)
+
+        self._ordered(lookup)
+
+    async def send_text(self, text: str) -> None:
+        self._executive_said(text)
         self._remember("executive", text)
         self._emit("transcript.final", {"speaker": "executive", "text": text})
         await self._send(
@@ -127,11 +181,16 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
                 },
             }
         )
+        self._opening_pending = True
         await self._send({"type": "response.create"})
         if self._cfg.bank:
-            result = await asyncio.to_thread(self._tools.select, self._cfg.bank[0]["block_id"])
-            for e in result.events:
-                self._emit(e.type, e.data)
+            self._ordered(self._opening_panel)
+
+    async def _opening_panel(self) -> None:
+        """The opening question's approved panel, by the bank's block ID (no lookup)."""
+        result = await asyncio.to_thread(self._tools.select, self._cfg.bank[0]["block_id"])
+        for e in result.events:
+            self._emit(e.type, e.data)
 
     async def _handle(self, ev: dict[str, Any]) -> None:
         kind = ev.get("type")
@@ -147,22 +206,26 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
             self._mark_spoken(ev)
             self._emit("transcript.delta", {"speaker": "analyst", "text": ev.get("delta", "")})
         elif kind == "response.output_audio_transcript.done":
-            self._remember("analyst", ev.get("transcript", ""))
-            self._emit("transcript.final", {"speaker": "analyst", "text": ev.get("transcript", "")})
+            text = ev.get("transcript", "")
+            self._remember("analyst", text)
+            self._emit("transcript.final", {"speaker": "analyst", "text": text})
+            if text.strip():
+                self._analyst_said(ev.get("response_id"), text)
         elif kind == "input_audio_buffer.speech_started":
             self._emit("audio.clear")
         elif kind == "conversation.item.input_audio_transcription.completed":
             text = ev.get("transcript", "")
-            self._answer.append(text)
+            self._executive_said(text)
             self._remember("executive", text)
             self._emit("transcript.final", {"speaker": "executive", "text": text})
         elif kind == "response.function_call_arguments.done":
-            task = asyncio.create_task(self._call_tool(ev))
-            self._tool_tasks.add(task)
-            task.add_done_callback(self._tool_tasks.discard)
+            self._ordered(lambda: self._call_tool(ev))
         elif kind == "response.created":
             self._response_active = True
             self._active_id = (ev.get("response") or {}).get("id")
+            if self._opening_pending:
+                self._opening_pending = False
+                self._opening_id = self._active_id
         elif kind == "response.done":
             self._response_active = False
             done_id = (ev.get("response") or {}).get("id")
@@ -181,34 +244,35 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
             self._emit("error", {"code": err.get("code") or "upstream_error"})
 
     async def _call_tool(self, ev: dict[str, Any]) -> None:
-        async with self._tool_lock:
-            result = await asyncio.to_thread(self._run_tool, ev.get("name"), ev.get("arguments"))
-            for e in result.events:
-                self._emit(e.type, e.data)
-            await self._send(
-                {
-                    "type": "conversation.item.create",
-                    "item": {
-                        "type": "function_call_output",
-                        "call_id": ev.get("call_id"),
-                        "output": json.dumps(result.output),
-                    },
-                }
-            )
-            if ev.get("name") == "doc_search" and ev.get("response_id"):
-                await self._reply_unless_spoken(ev["response_id"])
-            else:
-                await self._request_response()
+        """Runs under `_tool_lock` (via `_ordered`), after every panel update queued before the call."""
+        result = await asyncio.to_thread(self._run_tool, ev.get("name"), ev.get("arguments"))
+        for e in result.events:
+            self._emit(e.type, e.data)
+        await self._send(
+            {
+                "type": "conversation.item.create",
+                "item": {
+                    "type": "function_call_output",
+                    "call_id": ev.get("call_id"),
+                    "output": json.dumps(result.output),
+                },
+            }
+        )
+        if ev.get("name") == "doc_search" and ev.get("response_id"):
+            await self._reply_unless_spoken(ev["response_id"])  # #159 safety net for a stray call
+        else:
+            await self._request_response()
 
     def _mark_spoken(self, ev: dict[str, Any]) -> None:
         if ev.get("response_id"):
             self._spoke.add(ev["response_id"])
 
     async def _reply_unless_spoken(self, response_id: str) -> None:
-        """#157: the model speaks the question and then calls doc_search in the same response (a response
-        holds a message and then a function call). The output is context for the next turn; asking for a reply
-        made the analyst ask the question again. Reply only when that response said nothing, so the call
-        never stalls; while it is still active, decide on its response.done."""
+        """#157: the model spoke the question and then called doc_search in the same response (a response
+        holds a message and then a function call); asking for a reply made the analyst ask the question again.
+        doc_search is no longer offered (#161), but a stray call is still answered (with an error) under this
+        rule: reply only when that response said nothing, so the call never stalls; while it is still active,
+        decide on its response.done."""
         if self._response_active and response_id == self._active_id:
             self._reply_if_silent.add(response_id)
         elif response_id not in self._spoke:
@@ -221,20 +285,14 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
             return ToolResult({"error": "invalid_arguments"})
         if not isinstance(args, dict):
             return ToolResult({"error": "invalid_arguments"})
-        if name == "doc_search":
-            if not isinstance(args.get("query"), str):
-                return ToolResult({"error": "invalid_arguments"})
-            return self._tools.doc_search(args["query"])
         if name == "grade_answer":
-            block_id = args.get("block_id")
-            if not isinstance(block_id, str):
-                return ToolResult({"error": "invalid_arguments"})
-            if block_id not in self._tools.candidate_ids:
-                return ToolResult({"error": "unknown_block"})
+            # #162: the model's block_id is ignored; the answer is graded against the block of the question it
+            # answered. None (that question abstained) is declined by the grader guard (unknown_block).
             if not self._answer:
                 return ToolResult({"error": "no_answer"})
             transcript, self._answer = " ".join(self._answer), []
-            return self._tools.grade_answer(block_id, transcript)
+            block_id, self._answer_block = self._answer_block, None
+            return self._tools.grade_answer(block_id, transcript)  # type: ignore[arg-type]
         return ToolResult({"error": "unknown_tool"})
 
     async def _shutdown(self) -> None:
