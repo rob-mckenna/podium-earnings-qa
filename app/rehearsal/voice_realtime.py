@@ -20,7 +20,6 @@ import json
 from typing import Any
 
 from app.models import VoiceConfig
-from app.rehearsal.questions import asks_question
 from app.rehearsal.tools import TOOL_SPECS, RehearsalTools, ToolResult
 from app.rehearsal.upstream import UpstreamVoiceSession, encode_model, ws_base
 
@@ -43,6 +42,8 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
         self._spoke: set[str] = set()  # responses that produced analyst audio
         self._reply_if_silent: set[str] = set()  # active responses with a doc_search output to settle
         self._answer_block: str | None = None  # the block the executive's pending answer belongs to
+        self._question_seq = 0  # analyst questions looked up so far (read and written under _tool_lock)
+        self._snap_seq: int | None = None  # the question `_answer_block` was taken for; None after grading
         self._opening_pending = False
         self._opening_id: str | None = None
 
@@ -108,16 +109,26 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
         self._tool_tasks.add(task)
         task.add_done_callback(self._tool_tasks.discard)
 
-    def _executive_said(self, text: str) -> None:
-        if not text.strip():
-            return
-        if not self._answer:
-            # #162: the answer belongs to the question current once every earlier lookup has finished.
-            async def snapshot() -> None:
-                self._answer_block = self._tools.current_block
+    def _turn_started(self) -> None:
+        """#162/#165 B2: the executive's turn starts when server VAD commits their speech
+        (`input_audio_buffer.committed`, sent before the model responds to it) or when they type. The answer
+        belongs to the question current at that point, once every earlier lookup has finished. The
+        transcript can come later: input transcription "runs asynchronously with response creation, so this
+        event can come before or after the response events"
+        (https://learn.microsoft.com/azure/foundry-classic/openai/realtime-audio-reference-ga#server-events).
+        Speech before a new question is asked (e.g. "Thanks." after a grade) is re-anchored by the next
+        speech after that question."""
 
-            self._ordered(snapshot)
-        self._answer.append(text)
+        async def snapshot() -> None:
+            if self._snap_seq != self._question_seq:
+                self._answer_block = self._tools.current_block
+                self._snap_seq = self._question_seq
+
+        self._ordered(snapshot)
+
+    def _executive_said(self, text: str) -> None:
+        if text.strip():
+            self._answer.append(text)
 
     def _analyst_said(self, response_id: Any, text: str) -> None:
         """#161: one panel per analyst question, from the server's own lookup. The opening question was shown
@@ -125,21 +136,23 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
         if response_id and response_id == self._opening_id and self._cfg.bank:
             self._ordered(self._opening_panel)
             return
-        if not asks_question(text):
-            return  # grading feedback: no lookup, the panel stays
 
         async def lookup() -> None:
             # Every question gets its panel, in question order (FIFO), so question N's panel can never land
-            # after question N+1's, and a follow-up is resolved against the question before it.
+            # after question N+1's, and a follow-up is resolved against the question before it. Feedback
+            # (judged against the block current at this point) returns None and changes nothing.
             result = await asyncio.to_thread(self._tools.analyst_question, text)
             if result is None:
                 return
+            self._question_seq += 1
             for e in result.events:
                 self._emit(e.type, e.data)
 
         self._ordered(lookup)
 
     async def send_text(self, text: str) -> None:
+        if text.strip():
+            self._turn_started()
         self._executive_said(text)
         self._remember("executive", text)
         self._emit("transcript.final", {"speaker": "executive", "text": text})
@@ -189,6 +202,7 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
     async def _opening_panel(self) -> None:
         """The opening question's approved panel, by the bank's block ID (no lookup)."""
         result = await asyncio.to_thread(self._tools.select, self._cfg.bank[0]["block_id"])
+        self._question_seq += 1
         for e in result.events:
             self._emit(e.type, e.data)
 
@@ -213,6 +227,8 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
                 self._analyst_said(ev.get("response_id"), text)
         elif kind == "input_audio_buffer.speech_started":
             self._emit("audio.clear")
+        elif kind == "input_audio_buffer.committed":
+            self._turn_started()
         elif kind == "conversation.item.input_audio_transcription.completed":
             text = ev.get("transcript", "")
             self._executive_said(text)
@@ -292,6 +308,7 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
                 return ToolResult({"error": "no_answer"})
             transcript, self._answer = " ".join(self._answer), []
             block_id, self._answer_block = self._answer_block, None
+            self._snap_seq = None  # runs under _tool_lock: the next speech starts a new answer
             return self._tools.grade_answer(block_id, transcript)  # type: ignore[arg-type]
         return ToolResult({"error": "unknown_tool"})
 

@@ -174,8 +174,24 @@ def _said(sock, text, response_id=None):
     sock.push(ev)
 
 
-def _answered(sock, text):
-    sock.push({"type": "conversation.item.input_audio_transcription.completed", "transcript": text})
+def _committed(sock, item_id="u1"):
+    """Server VAD committed the executive's speech: their turn starts, before the model responds to it."""
+    sock.push({"type": "input_audio_buffer.committed", "item_id": item_id, "previous_item_id": None})
+
+
+def _transcribed(sock, text, item_id="u1"):
+    sock.push(
+        {
+            "type": "conversation.item.input_audio_transcription.completed",
+            "item_id": item_id,
+            "transcript": text,
+        }
+    )
+
+
+def _answered(sock, text, item_id="u1"):
+    _committed(sock, item_id)
+    _transcribed(sock, text, item_id)
 
 
 def _grade(sock, call_id, block_id="FQ-001"):
@@ -198,7 +214,7 @@ def test_grading_uses_the_captured_executive_transcript_not_the_model_argument(s
         session, sock, _ = make(setup)
         await session.start("AN-1")
         _said(sock, Q)
-        sock.push({"type": "conversation.item.input_audio_transcription.completed", "transcript": CORRECT})
+        _answered(sock, CORRECT)
         sock.push(
             {
                 "type": "response.function_call_arguments.done",
@@ -861,6 +877,62 @@ def test_the_answer_is_graded_against_its_question_even_when_the_next_question_c
             if i["item"]["type"] == "function_call_output"
         ]
         assert out["block_id"] == "FQ-001" and out["score"] == 1.0
+        await session.close()
+
+    run(go())
+
+
+def test_a_late_transcription_is_graded_against_the_question_it_answered(setup):
+    """#165 B2: input transcription runs asynchronously with response creation, so the executive's transcript
+    can
+    arrive after the next question's response. The answer belongs to the question current when the executive's
+    speech was committed, not when its transcript arrived."""
+
+    async def go():
+        session, sock, _ = make(setup)
+        await session.start("AN-1")
+        _said(sock, Q, "r1")
+        _committed(sock, "u1")
+        _said(sock, NEXT_Q, "r2")
+        await _until_panels(session, 2)
+        _transcribed(sock, CORRECT, "u1")
+        _grade(sock, "g1", "FQ-002")
+        await settle(0.4)
+        [out] = [
+            json.loads(i["item"]["output"])
+            for i in sock.of_type("conversation.item.create")
+            if i["item"]["type"] == "function_call_output"
+        ]
+        assert out["block_id"] == "FQ-001" and out["score"] == 1.0
+        await session.close()
+
+    run(go())
+
+
+def test_speech_after_grading_does_not_pin_the_next_answer_to_the_old_question(setup):
+    """The executive says "Thanks" after the grade, then the analyst asks the next question: the next answer
+    is
+    graded against the next question's block."""
+
+    async def go():
+        session, sock, _ = make(setup)
+        await session.start("AN-1")
+        _said(sock, Q, "r1")
+        _answered(sock, CORRECT, "u1")
+        _grade(sock, "g1")
+        await settle(0.3)
+        _answered(sock, "Thanks.", "u2")
+        _said(sock, NEXT_Q, "r2")
+        await settle(0.3)
+        _answered(sock, "Revenue growth of about five percent.", "u3")
+        _grade(sock, "g2")
+        await settle(0.3)
+        outs = [
+            json.loads(i["item"]["output"])
+            for i in sock.of_type("conversation.item.create")
+            if i["item"]["type"] == "function_call_output"
+        ]
+        assert [o.get("block_id") for o in outs] == ["FQ-001", "FQ-002"]
         await session.close()
 
     run(go())

@@ -287,11 +287,14 @@ back. The browser never receives an Azure token.
 
 Backend tools (the voice model never sees internal text):
 
-- Question lookup (server, not a model tool; #161): each analyst turn that asks a question goes through the retrieval
-  core and the app sends `figures.panel` with the matched block, or the abstain panel; a feedback-only turn changes
-  nothing. Updates are serialised in question order, and the opening question's panel is shown by its bank block ID.
-- `grade_answer()` → §3.5 grading of the captured answer against the block of the question it answered (a
-  `block_id` from the model is ignored; no current block → the grader guard declines); returns verdicts and coaching.
+- Question lookup (server, not a model tool; #161): only the question sentences of each analyst turn go through the
+  retrieval core (feedback never reaches it, so it cannot trigger an IR rule; when unsure, a sentence counts as a
+  question), and the app sends `figures.panel` with the matched block, or the abstain panel; a feedback-only turn
+  changes nothing. Updates are serialised in question order, and the opening question's panel is shown by its bank
+  block ID.
+- `grade_answer()` → §3.5 grading of the captured answer against the block of the question it answered (current when
+  the executive's speech was committed or typed; a `block_id` from the model is ignored; no current block → the
+  grader guard declines); returns verdicts and coaching.
 
 The UI shows the persona, live transcript, the current block's approved bullets and figures (from
 PostgreSQL), and the scorecard after each answer. Rehearsal transcripts and scorecards are stored.

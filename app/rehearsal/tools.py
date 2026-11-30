@@ -9,6 +9,7 @@ internal-only text, and the figures panel shows the approved block, never what w
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -19,7 +20,8 @@ from app.practice.coaching import coach_with_guard
 from app.practice.figures import extract_figures
 from app.practice.flashcards import build_scorecard
 from app.practice.grading import grade_answer as run_grader
-from app.rehearsal.questions import asks_question, is_question
+from app.rehearsal import questions
+from app.retrieval.topic import topic_vocabulary
 
 TOOL_SPECS: list[dict[str, Any]] = [
     {
@@ -62,30 +64,49 @@ class ToolResult:
 
 class RehearsalTools:
     def __init__(
-        self, core: Any, adapters: Any, session_id: str, coaching_figure_policy: str = "approved_only"
+        self,
+        core: Any,
+        adapters: Any,
+        session_id: str,
+        coaching_figure_policy: str = "approved_only",
+        synonyms: Sequence[Sequence[str]] = (),
     ) -> None:
         self._core = core
         self._a = adapters
         self._coaching_figure_policy = coaching_figure_policy
         self._session_id = session_id
+        self._synonyms = synonyms
+        self._vocabulary: frozenset[str] | None = None
         self.candidate_ids: set[str] = set()
         self.current_block: str | None = None  # the block on screen, None after an abstain (nothing to grade)
         self._context: str | None = None  # the last matched block: retrieval context for a follow-up
         self._derived: dict[str, list[KeyPoint]] = {}
 
+    def question_text(self, text: str) -> str:
+        """The question sentences of an analyst turn ("" for feedback only), judged against the current
+        block."""
+        if self._vocabulary is None:
+            topics = [b.get("topic") for b in self._a.store.list_blocks(kind="focus_question")]
+            self._vocabulary = topic_vocabulary(topics)
+        current = self._a.store.get_block(self.current_block) if self.current_block else None
+        topic = current.get("topic") if current else None
+        return questions.question_text(text, self._vocabulary, self._synonyms, topic)
+
     def analyst_question(self, text: str) -> ToolResult | None:
         """#161: look up the question in an analyst turn and make its block current. None for a turn with no
-        question (grading feedback): no lookup, and the panel stays. Otherwise the panel is the first matched
-        block that is not already current (a reaction about the current block can precede the new question),
-        else "No approved answer" when any question part abstained, else the current block again."""
-        if not asks_question(text):
+        question (grading feedback or a bare pushback): no lookup, and the panel stays. Only the question
+        sentences reach the retrieval core, so feedback text cannot trigger an IR rule (#165 B1). The panel is
+        the first matched block that is not already current, else "No approved answer" when any part
+        abstained, else the current block again."""
+        asked = self.question_text(text)
+        if not asked:
             return None
         with _tracer.start_as_current_span("rehearsal.analyst_question") as span:
             try:
                 result = self._core.ask(
-                    text, self.current_block or self._context, mode="rehearsal", session_id=self._session_id
+                    asked, self.current_block or self._context, mode="rehearsal", session_id=self._session_id
                 )
-                parts = [p for p in result.parts if is_question(p.text)] or list(result.parts)
+                parts = list(result.parts)
             except Exception as exc:  # noqa: BLE001 - a failed lookup abstains; it never keeps the old panel
                 span.set_attribute("error.type", type(exc).__name__)
                 parts = []

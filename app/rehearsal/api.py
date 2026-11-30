@@ -35,6 +35,7 @@ from app.rehearsal.session import (
 )
 from app.rehearsal.tools import RehearsalTools
 from app.retrieval.core import RetrievalCore
+from app.retrieval.topic import load_synonym_terms
 
 router = APIRouter()
 _log = logging.getLogger(__name__)
@@ -225,7 +226,11 @@ async def rehearsal_ws(ws: WebSocket, session_id: str) -> None:
             reason = "max_duration"
         else:
             tools = RehearsalTools(
-                RetrievalCore(adapters, settings), adapters, session_id, settings.coaching_figure_policy
+                RetrievalCore(adapters, settings),
+                adapters,
+                session_id,
+                settings.coaching_figure_policy,
+                synonyms=load_synonym_terms(settings.data_path),
             )
             bank = await run_in_threadpool(question_bank, adapters.store, rs.sections)
             config = VoiceConfig(

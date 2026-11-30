@@ -8,6 +8,7 @@ import pytest
 
 from app.rehearsal.tools import RehearsalTools
 from app.retrieval.core import RetrievalCore
+from app.retrieval.topic import load_synonym_terms
 from tests.test_flashcards import CORRECT, PA
 
 Q = "What is your adjusted EPS guidance for fiscal 2027 and what are the key assumptions?"
@@ -16,7 +17,12 @@ Q = "What is your adjusted EPS guidance for fiscal 2027 and what are the key ass
 @pytest.fixture
 def tools(ingested, ingested_settings):
     adapters, _ = ingested
-    return RehearsalTools(RetrievalCore(adapters, ingested_settings), adapters, "sess-1")
+    return RehearsalTools(
+        RetrievalCore(adapters, ingested_settings),
+        adapters,
+        "sess-1",
+        synonyms=load_synonym_terms(ingested_settings.data_path),
+    )
 
 
 def _internal_texts(adapters) -> list[str]:
@@ -31,6 +37,9 @@ FOLLOW_UP = "Thanks. And what about the top versus the bottom of the range?"
 MARS = "What is the weather on Mars today?"
 
 
+NEXT_Q = "What revenue growth do you expect in fiscal 2027?"
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -38,10 +47,17 @@ MARS = "What is the weather on Mars today?"
         "Thanks, that's helpful.",
         "Okay, understood. You covered the range well.",
         "But you didn't mention the key assumptions.",
+        "Update noted.",
+        "Would have liked more on the assumptions.",
+        "Really?",
+        "Does not quite address the range.",
+        "Help me understand that next time.",
+        "Any number would have helped.",
+        "That's not what you said last quarter, is it?",
     ],
 )
 def test_feedback_without_a_question_runs_no_lookup_and_keeps_the_panel(tools, text):
-    # #161: grading reactions and feedback are not questions; they never replace the current panel.
+    # #161: reactions, feedback and a bare pushback are not new questions; they never replace the panel.
     tools.analyst_question(Q)
     assert tools.analyst_question(text) is None
     assert tools.current_block == "FQ-001"
@@ -54,12 +70,42 @@ def test_feedback_without_a_question_runs_no_lookup_and_keeps_the_panel(tools, t
         "Hi, good morning. What is your adjusted EPS guidance for fiscal 2027?",
         "Walk us through your adjusted EPS guidance for fiscal 2027.",
         "Great, how should we think about adjusted EPS guidance for fiscal 2027",
+        # Requests without "?" or a listed opener: when unsure, the sentence is a question.
+        "I'd like to understand revenue growth for fiscal 2027.",
+        "Curious how you're thinking about revenue growth in fiscal 2027.",
+        "Let's turn to revenue growth for fiscal 2027.",
+        "Maybe unpack revenue growth for fiscal 2027 for us.",
+        "Moving on, what's your revenue growth outlook for fiscal 2027.",
+        "My next one is on revenue growth for fiscal 2027.",
+        "Sorry, just to clarify, is the range unchanged.",
+        "You covered the range, but how does that square with the revenue outlook?",
     ],
 )
-def test_question_shaped_utterances_are_looked_up(text):
-    from app.rehearsal.questions import asks_question
+def test_question_shaped_utterances_are_looked_up(tools, text):
+    assert tools.question_text(text)
 
-    assert asks_question(text)
+
+@pytest.mark.parametrize(
+    "feedback",
+    [
+        "You're leaving out the range.",  # RULE-06 "leaving"
+        "You skipped the big picture.",  # RULE-04 "the big"
+        "You didn't mention the liability.",  # RULE-03 "liability"
+    ],
+)
+def test_ir_keywords_in_feedback_never_redirect_the_next_question(tools, feedback):
+    # #165 B1: only the question sentences reach the retrieval core, so the feedback cannot trip an IR rule.
+    tools.analyst_question(Q)
+    res = tools.analyst_question(f"{feedback} {NEXT_Q}")
+    assert res.output["block_id"] == "FQ-002" and tools.current_block == "FQ-002"
+
+
+def test_an_ir_rule_in_the_question_itself_still_wins(tools):
+    # IR rules first: trimming the feedback never hides a rule the question triggers (FQ-R06 is a redirect,
+    # which the rehearsal panel shows as "No approved answer").
+    tools.analyst_question(Q)
+    res = tools.analyst_question("Thanks. Is the CEO leaving?")
+    assert res.output["abstained"] is True and tools.current_block is None
 
 
 def test_an_analyst_question_emits_the_figures_panel_from_the_approved_block(tools, ingested):
@@ -92,6 +138,18 @@ def test_a_question_matching_a_new_block_wins_over_a_pushback_on_the_current_one
     )
     [panel] = tools.analyst_question(text).events
     assert panel.data["block_id"] == "FQ-002"
+
+
+def test_a_pushback_with_an_unanswered_new_question_shows_no_approved_answer(tools):
+    # Rob's decision (c): the executive answers the new question, so the old answer must not stay on screen.
+    tools.analyst_question(Q)
+    text = (
+        "You didn't cover the adjusted EPS guidance for fiscal 2027 assumptions, did you? "
+        "What is the weather on Mars today?"
+    )
+    res = tools.analyst_question(text)
+    assert res.output == {"abstained": True, "block_id": None, "topic": None}
+    assert tools.current_block is None
 
 
 def test_an_unmatched_question_abstains_with_a_no_answer_panel_and_clears_the_current_block(tools):
