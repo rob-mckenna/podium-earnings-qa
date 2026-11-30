@@ -322,6 +322,54 @@ def test_the_analyst_opens_the_call_after_session_started(setup):
     run(go())
 
 
+def test_the_opener_reaches_the_model_once_only_in_the_opening_commentary(setup, ingested):
+    """#168: over an opening, a question, an answer and its graded commentary, only the opening commentary may
+    carry the persona's opener; the session instructions and per-turn context never ask for it again."""
+    import dataclasses
+
+    from app.rehearsal.prompts import build_instructions, question_bank
+    from tests.conftest import DATA_DIR
+
+    adapters, settings, tools, config = setup
+    persona = json.loads((DATA_DIR / "analyst_personas.json").read_text("utf-8"))[0]
+    opener = persona["opener"]
+    bank = question_bank(adapters.store, persona["focus_sections"])
+    cfg = dataclasses.replace(
+        config, persona=persona, bank=bank, instructions=build_instructions(persona, bank, "gpt-live")
+    )
+
+    async def go():
+        clock = Clock()
+        session, sock, _ = make((adapters, settings, tools, cfg), clock=clock)
+        await session.start("AN-1")
+        sock.push({"type": "session.started", "session": {"id": "sess_1"}})
+        await settle()
+        await _analyst_says(session, sock, clock, f"{opener} {Q}")
+        clock.ms += 500
+        sock.push({"type": "session.input_transcript.delta", "delta": CORRECT, "start_ms": 0, "end_ms": 1})
+        sock.push(
+            {
+                "type": "session.delegation.created",
+                "offset_ms": 0,
+                "delegation": {"id": "item_d1", "type": "delegation", "target": "client"},
+            }
+        )
+        await settle()
+        clock.ms += 1000
+        await session.tick()
+        await settle()
+        graded = [c for c in sock.of_type("session.commentary.append") if c["delegation_id"] == "item_d1"]
+        assert graded and "next question" in graded[0]["content"]
+        with_opener = [e for e in sock.sent if opener.lower() in json.dumps(e).lower()]
+        assert [e["type"] for e in with_opener] == ["session.commentary.append"]
+        [opening] = with_opener
+        assert opening["delegation_id"] is None
+        assert opening["content"].index(opener) < opening["content"].index(bank[0]["question"])
+        await session.close()
+
+    run(go())
+
+
 def test_a_resumed_live_session_does_not_open_again(setup):
     import dataclasses
 

@@ -2,7 +2,8 @@
 
 The model gets the persona and the questions to ask, never approved answers or internal-only text: answers
 reach the screen through `figures.panel` from the approved block. AI labels are defined here so Rai reviews
-all user-facing wording in one place.
+all user-facing wording in one place. The persona's opener is not in these instructions, which govern every
+response: the voice adapters' one-off opening directive asks for it before the first question only (#168).
 """
 
 from __future__ import annotations
@@ -51,7 +52,6 @@ Style: {style}. {description} Speak in a {voice_hint} manner. Keep each turn sho
 
 Rules:
 - Ask only the questions in the question bank below, in your own words but keeping their meaning.
-  Start with "{opener}".
 - Ask one question per turn. After the executive answers, you may ask the matching "if pressed" follow-up
   when the answer was general or incomplete.
 - Never answer a question yourself. Never state, estimate or confirm any figure, guidance or financial fact.
@@ -91,7 +91,6 @@ def build_instructions(
         style=persona.get("style", "professional"),
         description=persona.get("description", ""),
         voice_hint=persona.get("voice_hint", "natural"),
-        opener=persona.get("opener", "Thanks for taking my question."),
         bank=_bank_text(bank),
     )
     return text + (_GPT_LIVE if provider == "gpt-live" else _REALTIME)
