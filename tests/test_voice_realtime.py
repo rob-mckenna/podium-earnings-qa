@@ -547,6 +547,46 @@ def test_a_resumed_session_does_not_open_again(setup):
     run(go())
 
 
+def test_the_opener_reaches_the_model_once_only_in_the_opening_directive(setup, ingested):
+    """#168: session instructions govern every response, so an opener there was repeated between the reaction
+    and the next question on every turn. Over an opening, an answer and its grading, only the one-off opening
+    item may carry it, before the first question."""
+    import dataclasses
+
+    from app.rehearsal.prompts import build_instructions, question_bank
+    from tests.conftest import DATA_DIR
+
+    adapters, settings, tools, config = setup
+    persona = json.loads((DATA_DIR / "analyst_personas.json").read_text("utf-8"))[0]
+    opener = persona["opener"]
+    bank = question_bank(adapters.store, persona["focus_sections"])
+    cfg = dataclasses.replace(
+        config, persona=persona, bank=bank, instructions=build_instructions(persona, bank, "realtime")
+    )
+
+    async def go():
+        session, sock, _ = make((adapters, settings, tools, cfg))
+        await session.start("AN-1")
+        sock.push({"type": "session.updated", "session": {}})
+        await settle()
+        _said(sock, f"{opener} {Q}", "r1")
+        _answered(sock, CORRECT)
+        _grade(sock, "g1")
+        await settle(0.3)
+        _said(sock, NEXT_Q, "r2")
+        _answered(sock, "Revenue growth of about five percent.", "u2")
+        _grade(sock, "g2")
+        await settle(0.3)
+        with_opener = [e for e in sock.sent if opener.lower() in json.dumps(e).lower()]
+        assert [e["type"] for e in with_opener] == ["conversation.item.create"]
+        [opening] = with_opener
+        text = opening["item"]["content"][0]["text"]
+        assert opening["item"]["role"] == "system" and text.index(opener) < text.index(bank[0]["question"])
+        await session.close()
+
+    run(go())
+
+
 def test_an_answer_during_an_active_response_waits_for_response_done(setup):
     async def go():
         session, sock, _ = make(setup)

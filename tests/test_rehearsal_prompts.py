@@ -83,3 +83,36 @@ def test_instructions_ask_for_one_question_per_turn_and_no_lookup_tool(ingested)
         text = build_instructions(persona, bank, provider)
         assert "doc_search" not in text
         assert "one question" in text.lower()
+
+
+def _personas():
+    return json.loads((DATA_DIR / "analyst_personas.json").read_text("utf-8"))
+
+
+def test_session_instructions_never_ask_for_the_opener(ingested):
+    """#168: the instructions apply to every response, so an opener there was said again before each next
+    question. The opener belongs only to the one-off opening directive of the adapters."""
+    adapters, _ = ingested
+    for persona in _personas():
+        bank = question_bank(adapters.store, persona["focus_sections"])
+        for provider in ("realtime", "gpt-live"):
+            text = build_instructions(persona, bank, provider).lower()
+            assert persona["opener"].lower() not in text, (persona["id"], provider)
+            assert "thanks for taking" not in text  # the default opener when a persona has none
+
+
+def test_scripted_questions_embed_no_courtesy(ingested):
+    """#168: the questions and "if pressed" triggers the analyst voices carry no opener or acknowledgement
+    sentence, so nothing scripted puts a courtesy in the middle of a question."""
+    from app.rehearsal.questions import _is_acknowledgement
+    from app.retrieval.split_rules import SENTENCE
+
+    adapters, _ = ingested
+    sections = sorted({b["section"] for b in adapters.store.list_blocks(kind="focus_question")})
+    bank = question_bank(adapters.store, sections)
+    texts = [q["question"] for q in bank] + [c["trigger"] for q in bank for c in q["if_pressed"]]
+    assert len(bank) > 10 and texts
+    openers = {p["opener"].lower().rstrip(".") for p in _personas()} | {"thanks for taking"}
+    for text in texts:
+        assert not any(o in text.lower() for o in openers), text
+        assert not any(_is_acknowledgement(m.group().strip()) for m in SENTENCE.finditer(text)), text
