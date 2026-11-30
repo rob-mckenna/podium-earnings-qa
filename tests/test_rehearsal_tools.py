@@ -152,6 +152,26 @@ def test_a_pushback_with_an_unanswered_new_question_shows_no_approved_answer(too
     assert tools.current_block is None
 
 
+def test_several_questions_in_one_turn_show_the_first_questions_block(tools):
+    # Rob's decision (b): the panel and the grading block follow the first question only.
+    tools.analyst_question(MARS)
+    text = "What revenue growth do you expect in fiscal 2027? " + Q
+    res = tools.analyst_question(text)
+    assert res.output["block_id"] == "FQ-002" and tools.current_block == "FQ-002"
+    # The later question's block is never shown, so it cannot be graded either.
+    assert tools.grade_answer("FQ-001", CORRECT).output["error"] == "unknown_block"
+
+
+def test_an_unanswered_first_question_abstains_even_when_a_later_one_matches(tools):
+    # Rob's decision (b), literally: a later question in the turn never replaces an unanswered first one.
+    tools.analyst_question(Q)
+    res = tools.analyst_question(f"{MARS} {NEXT_Q}")
+    assert res.output == {"abstained": True, "block_id": None, "topic": None}
+    [panel] = res.events
+    assert panel.data["abstained"] is True and tools.current_block is None
+    assert tools.grade_answer("FQ-002", "Revenue grows.").output["error"] == "unknown_block"
+
+
 def test_an_unmatched_question_abstains_with_a_no_answer_panel_and_clears_the_current_block(tools):
     # #158: a question with no approved answer never leaves the previous question's answer on screen.
     tools.analyst_question(Q)

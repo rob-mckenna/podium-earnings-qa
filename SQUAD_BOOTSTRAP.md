@@ -290,8 +290,10 @@ Backend tools (the voice model never sees internal text):
 - Question lookup (server, not a model tool; #161): only the question sentences of each analyst turn go through the
   retrieval core (feedback never reaches it, so it cannot trigger an IR rule; when unsure, a sentence counts as a
   question), and the app sends `figures.panel` with the matched block, or the abstain panel; a feedback-only turn
-  changes nothing. Updates are serialised in question order, and the opening question's panel is shown by its bank
-  block ID.
+  changes nothing. With several questions in one turn, the first question (a pushback on the current block
+  aside) decides the panel and the grading block, abstaining if it has no approved answer. Updates are
+  serialised in question order. Realtime only: the opening question's panel is shown by its bank block ID
+  (gpt-live looks up its opening question).
 - `grade_answer()` → §3.5 grading of the captured answer against the block of the question it answered (current when
   the executive's speech was committed or typed; a `block_id` from the model is ignored; no current block → the
   grader guard declines); returns verdicts and coaching.

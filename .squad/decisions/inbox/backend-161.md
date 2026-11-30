@@ -16,10 +16,13 @@
   and no collateral topic other than the current block's (`topic_mentions`). Anything else counts as a question:
   when unsure, it is looked up. Only the question sentences go to `RetrievalCore.ask(..., mode="rehearsal")`
   (unchanged), so feedback text cannot trigger an IR rule (#165 B1). Feedback-only turns (including a bare
-  pushback such as "That's not what you said, is it?"): no lookup, no panel change. The first matched answer
-  block that is not the current block wins (Rob's decision b). If any part is unmatched and nothing new matched →
-  abstain panel. If the only match is the current block → re-show it.
-- The opening panel is shown by the bank's block ID. The opening transcript never triggers a lookup (#164).
+  pushback such as "That's not what you said, is it?"): no lookup, no panel change. Several questions in one turn
+  (Rob's decision b, applied literally): the first question decides the panel and the grading block; a question
+  that matches the current block is a pushback and is skipped. If the first question has no approved answer →
+  abstain panel and no grading block, even if a later question matches. A turn of pushbacks only → re-show the
+  current block.
+- Realtime only: the opening panel is shown by the bank's block ID and the opening transcript never triggers a
+  lookup (#164). gpt-live still looks up its opening question.
 - All panel updates, answer snapshots and tool calls run in FIFO order under one lock, so question N's panel
   never lands after N+1's (#164).
 - `grade_answer` grades against the block that was current when the executive's turn started: realtime

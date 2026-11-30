@@ -95,9 +95,11 @@ class RehearsalTools:
     def analyst_question(self, text: str) -> ToolResult | None:
         """#161: look up the question in an analyst turn and make its block current. None for a turn with no
         question (grading feedback or a bare pushback): no lookup, and the panel stays. Only the question
-        sentences reach the retrieval core, so feedback text cannot trigger an IR rule (#165 B1). The panel is
-        the first matched block that is not already current, else "No approved answer" when any part
-        abstained, else the current block again."""
+        sentences reach the retrieval core, so feedback text cannot trigger an IR rule (#165 B1). Rob's
+        decision (b): the first question decides the panel and the grading block. A question that matches the
+        current block is a pushback, not a new question, and is skipped; the first other question shows its
+        block, or "No approved answer" when it has none (decision c), even if a later question matches. A turn
+        of pushbacks only shows the current block again."""
         asked = self.question_text(text)
         if not asked:
             return None
@@ -110,17 +112,14 @@ class RehearsalTools:
             except Exception as exc:  # noqa: BLE001 - a failed lookup abstains; it never keeps the old panel
                 span.set_attribute("error.type", type(exc).__name__)
                 parts = []
-            matched: list[str] = []
-            unmatched = not parts
-            for part in parts:
-                m = part.match
-                if part.abstained or not m or m.get("kind") not in _ANSWER_KINDS:
-                    unmatched = True
-                elif m["block_id"] not in matched:
-                    matched.append(m["block_id"])
-            new = [b for b in matched if b != self.current_block]
-            chosen = new[0] if new else (None if unmatched or not matched else matched[0])
-            self.candidate_ids.update(matched)
+            blocks = [
+                None
+                if p.abstained or not p.match or p.match.get("kind") not in _ANSWER_KINDS
+                else p.match["block_id"]
+                for p in parts
+            ]
+            first = next((b for b in blocks if b is None or b != self.current_block), self.current_block)
+            chosen = first if parts else None
             span.set_attribute("podium.abstained", chosen is None)
             if chosen is not None:
                 shown = self.select(chosen)
