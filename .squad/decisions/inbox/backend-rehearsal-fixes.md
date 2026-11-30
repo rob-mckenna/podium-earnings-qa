@@ -11,3 +11,6 @@ response includes at least one item, and can have two, in which case the second 
 "No approved answer". Additive to the existing `figures.panel` frame (§7 lists the frame type, not its fields);
 no new frame type, setting or threshold. **Needs Rob's confirmation** that this additive field is acceptable
 under §7; otherwise the alternative is a client-only clear on each new analyst turn.
+
+**Approved (Rob, 2026-11-30):** "#160 contract: APPROVED server-side. `figures.panel` may carry `abstained: true`
+with `block_id: null`." Recorded in `SQUAD_BOOTSTRAP.md` §7 (the `/ws/rehearsal/{session_id}` row).
