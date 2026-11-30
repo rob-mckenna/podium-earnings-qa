@@ -31,6 +31,9 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
         self._answer: list[str] = []
         self._response_active = False
         self._response_pending = False  # at most one queued response.create (requests coalesce)
+        self._active_id: str | None = None
+        self._spoke: set[str] = set()  # responses that produced analyst audio
+        self._reply_if_silent: set[str] = set()  # active responses with a doc_search output to settle
 
     def _url(self) -> str:
         return f"{ws_base(self._settings)}/realtime?model={encode_model(self._settings.voice_deployment)}"
@@ -56,6 +59,8 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
 
     async def _after_open(self) -> None:
         self._response_active = self._response_pending = False  # a new upstream session starts idle
+        self._active_id = None
+        self._reply_if_silent.clear()
         for h in self._history:
             analyst = h["role"] == "analyst"
             await self._send(
@@ -136,8 +141,10 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
             if opening:
                 await self._open_call(opening)
         elif kind == "response.output_audio.delta":
+            self._mark_spoken(ev)
             self._emit("audio", {"data": ev.get("delta", "")})
         elif kind == "response.output_audio_transcript.delta":
+            self._mark_spoken(ev)
             self._emit("transcript.delta", {"speaker": "analyst", "text": ev.get("delta", "")})
         elif kind == "response.output_audio_transcript.done":
             self._remember("analyst", ev.get("transcript", ""))
@@ -155,8 +162,14 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
             task.add_done_callback(self._tool_tasks.discard)
         elif kind == "response.created":
             self._response_active = True
+            self._active_id = (ev.get("response") or {}).get("id")
         elif kind == "response.done":
             self._response_active = False
+            done_id = (ev.get("response") or {}).get("id")
+            if done_id in self._reply_if_silent:
+                self._reply_if_silent.discard(done_id)
+                if done_id not in self._spoke:
+                    self._response_pending = True
             if self._response_pending:
                 self._response_pending = False
                 await self._send({"type": "response.create"})
@@ -182,6 +195,23 @@ class RealtimeVoiceSession(UpstreamVoiceSession):
                     },
                 }
             )
+            if ev.get("name") == "doc_search" and ev.get("response_id"):
+                await self._reply_unless_spoken(ev["response_id"])
+            else:
+                await self._request_response()
+
+    def _mark_spoken(self, ev: dict[str, Any]) -> None:
+        if ev.get("response_id"):
+            self._spoke.add(ev["response_id"])
+
+    async def _reply_unless_spoken(self, response_id: str) -> None:
+        """#157: the model speaks the question and then calls doc_search in the same response (a response
+        holds a message and then a function call). The output is context for the next turn; asking for a reply
+        made the analyst ask the question again. Reply only when that response said nothing, so the call
+        never stalls; while it is still active, decide on its response.done."""
+        if self._response_active and response_id == self._active_id:
+            self._reply_if_silent.add(response_id)
+        elif response_id not in self._spoke:
             await self._request_response()
 
     def _run_tool(self, name: Any, raw_args: Any) -> ToolResult:

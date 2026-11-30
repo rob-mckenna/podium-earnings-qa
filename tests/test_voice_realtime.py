@@ -594,6 +594,110 @@ def test_tool_follow_up_during_an_active_response_is_queued_until_it_is_done(set
     run(go())
 
 
+def _doc_search_call(call_id, response_id):
+    return {
+        "type": "response.function_call_arguments.done",
+        "response_id": response_id,
+        "call_id": call_id,
+        "name": "doc_search",
+        "arguments": json.dumps({"query": Q}),
+    }
+
+
+def _spoken_question(sock, response_id):
+    sock.push({"type": "response.created", "response": {"id": response_id}})
+    sock.push({"type": "response.output_audio.delta", "response_id": response_id, "delta": "AAAA"})
+    sock.push(
+        {"type": "response.output_audio_transcript.delta", "response_id": response_id, "delta": "What is"}
+    )
+
+
+@pytest.mark.parametrize("tool_first", [True, False])
+def test_doc_search_after_a_spoken_question_does_not_ask_again(setup, tool_first):
+    """#157: the question is spoken before doc_search in the same response, so a response.create after the
+    tool output made the analyst ask it a second time. Holds whether the tool ends before or after
+    response.done."""
+
+    async def go():
+        session, sock, _ = make(setup)
+        await session.start("AN-1")
+        _spoken_question(sock, "r1")
+        sock.push(_doc_search_call("c1", "r1"))
+        if tool_first:
+            await settle(0.3)
+        sock.push({"type": "response.done", "response": {"id": "r1", "status": "completed"}})
+        await settle(0.3)
+        [item] = sock.of_type("conversation.item.create")
+        assert item["item"]["type"] == "function_call_output" and item["item"]["call_id"] == "c1"
+        assert not sock.of_type("response.create")
+        await session.close()
+
+    run(go())
+
+
+def test_doc_search_before_the_spoken_question_waits_for_response_done(setup):
+    """#157: doc_search can arrive and finish before the same response's audio. Silence at tool time is not
+    final, so the decision waits for response.done; by then the question was spoken, so no second reply."""
+
+    async def go():
+        session, sock, _ = make(setup)
+        await session.start("AN-1")
+        sock.push({"type": "response.created", "response": {"id": "r1"}})
+        sock.push(_doc_search_call("c1", "r1"))
+        await settle(0.3)
+        [item] = sock.of_type("conversation.item.create")
+        assert item["item"]["type"] == "function_call_output" and item["item"]["call_id"] == "c1"
+        sock.push({"type": "response.output_audio.delta", "response_id": "r1", "delta": "AAAA"})
+        sock.push({"type": "response.output_audio_transcript.delta", "response_id": "r1", "delta": "What is"})
+        sock.push({"type": "response.done", "response": {"id": "r1", "status": "completed"}})
+        await settle(0.3)
+        assert not sock.of_type("response.create")
+        await session.close()
+
+    run(go())
+
+
+def test_doc_search_in_a_silent_response_still_gets_a_reply(setup):
+    async def go():
+        session, sock, _ = make(setup)
+        await session.start("AN-1")
+        sock.push({"type": "response.created", "response": {"id": "r1"}})
+        sock.push(_doc_search_call("c1", "r1"))
+        await settle(0.3)
+        sock.push({"type": "response.done", "response": {"id": "r1", "status": "completed"}})
+        await settle()
+        assert len(sock.of_type("response.create")) == 1
+        await session.close()
+
+    run(go())
+
+
+def test_grade_answer_after_speech_still_gets_a_reply(setup):
+    async def go():
+        session, sock, _ = make(setup)
+        await session.start("AN-1")
+        sock.push(_doc_search_call("c1", "r0"))
+        sock.push({"type": "conversation.item.input_audio_transcription.completed", "transcript": CORRECT})
+        _spoken_question(sock, "r1")
+        sock.push(
+            {
+                "type": "response.function_call_arguments.done",
+                "response_id": "r1",
+                "call_id": "c2",
+                "name": "grade_answer",
+                "arguments": json.dumps({"block_id": "FQ-001"}),
+            }
+        )
+        await settle(0.3)
+        before = len(sock.of_type("response.create"))
+        sock.push({"type": "response.done", "response": {"id": "r1", "status": "completed"}})
+        await settle()
+        assert len(sock.of_type("response.create")) == before + 1
+        await session.close()
+
+    run(go())
+
+
 def test_real_websocket_client_sends_path_and_authorization_header(setup):
     """The default connector against a real local server: path, query, bearer header, JSON frames."""
     import websockets.asyncio.server as srv
