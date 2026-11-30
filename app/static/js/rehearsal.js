@@ -352,6 +352,14 @@ function speak(text) {
 function renderPanel(f) {
   const panel = $("panel");
   panel.replaceChildren();
+  if (f.abstained) {
+    panel.append(
+      el("p", { className: "meta" }, "No approved answer"),
+      el("p", { className: "hint" }, "Podium found no approved answer for this question and did not guess."),
+    );
+    $("status").textContent = "No approved answer for this question.";
+    return;
+  }
   const meta = [f.block_id, f.topic, f.speaker].filter(Boolean).join(" · ");
   panel.append(el("p", { className: "meta" }, meta));
   const q = f.question || f.trigger;

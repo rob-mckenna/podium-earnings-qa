@@ -345,7 +345,7 @@ IR/Legal sets the retention period.
 provider, then start. Answer by typing (Ctrl+Enter) or with the microphone (**Use microphone**; **Push to talk** or
 **Mute**; **Release microphone** frees it). Analyst audio plays when the server sends it; in mock mode tick *Speak
 analyst text aloud* for the browser voice. The transcript labels the analyst **AI analyst (simulated)** and the coach
-**AI coaching**; the side panel shows the approved bullets and figures from the server. If the socket drops, the page reconnects to the same session (backoff 1 s, 2 s, 4 s, then 8 s) for up to the server's
+**AI coaching**; the side panel shows the approved bullets and figures from the server for each question the analyst asks, and "No approved answer" when Podium finds none (it never keeps the previous answer). If the socket drops, the page reconnects to the same session (backoff 1 s, 2 s, 4 s, then 8 s) for up to the server's
 60 s resume window and restores the transcript and scorecards; after that, or on close code 1008, it offers *Start a
 new rehearsal*. The 30-minute limit and a 409 provider error show a clear message.
 
