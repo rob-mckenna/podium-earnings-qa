@@ -34,7 +34,8 @@ def test_instructions_carry_the_persona_and_questions_but_never_answers_or_inter
     text = build_instructions(persona, bank)
     assert persona["name"] in text and persona["firm"] in text and persona["voice_hint"] in text
     assert bank[0]["question"] in text
-    assert "doc_search" in text and "grade_answer" in text
+    assert "grade_answer" in text
+    assert "doc_search" not in text  # #161: the server looks each question up itself
     assert "simulated" in text.lower() or "ai" in text.lower()
     for b in adapters.store.list_blocks():
         full = adapters.store.get_block(b["id"], include_internal=True)
@@ -72,3 +73,13 @@ def test_rng_driven_persona_picks_follow_ups_by_probability(ingested):
     fresh = pick_next(never, bank, asked, parent, False, random.Random(1))
     assert fresh["block_id"] not in asked and fresh["follow_up"] is False
     assert pick_next(never, bank, {q["block_id"] for q in bank}, parent, False, random.Random(1)) is None
+
+
+def test_instructions_ask_for_one_question_per_turn_and_no_lookup_tool(ingested):
+    adapters, _ = ingested
+    persona = json.loads((DATA_DIR / "analyst_personas.json").read_text("utf-8"))[0]
+    bank = question_bank(adapters.store, persona["focus_sections"])
+    for provider in ("realtime", "gpt-live"):
+        text = build_instructions(persona, bank, provider)
+        assert "doc_search" not in text
+        assert "one question" in text.lower()

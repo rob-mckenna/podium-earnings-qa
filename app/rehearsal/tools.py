@@ -1,53 +1,59 @@
 """Backend tools of the rehearsal voice session (SQUAD_BOOTSTRAP.md 3.6).
 
-`doc_search` goes through the retrieval core and `grade_answer` through the guarded grader (3.5). Both return
-a compact result for the model and events for the browser. Everything is read from PostgreSQL by block ID, so
-the model never sees internal-only text, and the figures panel shows the approved block, never what was said.
+`analyst_question` is run by the server on each analyst question transcript (#161, option B): it goes
+through the retrieval core and makes the matched block current, or abstains. The model has no lookup tool any
+more; its only tool is `grade_answer`, which goes through the guarded grader (3.5). Results are a compact dict
+plus events for the browser. Everything is read from PostgreSQL by block ID, so the model never sees
+internal-only text, and the figures panel shows the approved block, never what was said.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
+
+from opentelemetry import trace
 
 from app.models import KeyPoint, PointVerdict, VoiceEvent
 from app.practice.coaching import coach_with_guard
 from app.practice.figures import extract_figures
 from app.practice.flashcards import build_scorecard
 from app.practice.grading import grade_answer as run_grader
+from app.rehearsal import questions
+from app.retrieval.topic import topic_vocabulary
 
 TOOL_SPECS: list[dict[str, Any]] = [
     {
         "type": "function",
-        "name": "doc_search",
+        "name": "grade_answer",
         "description": (
-            "Find the block ID for the question you just asked. "
-            "Returns block IDs, topics and follow-up triggers only."
+            "Grade the executive's last answer. The app knows which question was answered and uses the "
+            "captured speech."
         ),
         "parameters": {
             "type": "object",
-            "properties": {"query": {"type": "string", "description": "The question text."}},
-            "required": ["query"],
-            "additionalProperties": False,
-        },
-    },
-    {
-        "type": "function",
-        "name": "grade_answer",
-        "description": "Grade the executive's last answer against the approved key points of a block.",
-        "parameters": {
-            "type": "object",
             "properties": {
-                "block_id": {"type": "string", "description": "A block ID returned by doc_search."},
-                "transcript": {"type": "string", "description": "Ignored; the app uses the captured speech."},
+                "block_id": {
+                    "type": "string",
+                    "description": "Ignored; the app grades the current question.",
+                },
             },
-            "required": ["block_id"],
+            "required": [],
             "additionalProperties": False,
         },
     },
 ]
 
 _ANSWER_KINDS = ("focus_question", "if_pressed")
+NO_ANSWER_PANEL: dict[str, Any] = {
+    "block_id": None,
+    "abstained": True,
+    "bullets": [],
+    "figures": [],
+    "pages": [],
+}
+_tracer = trace.get_tracer("podium.rehearsal")
 
 
 @dataclass
@@ -58,47 +64,74 @@ class ToolResult:
 
 class RehearsalTools:
     def __init__(
-        self, core: Any, adapters: Any, session_id: str, coaching_figure_policy: str = "approved_only"
+        self,
+        core: Any,
+        adapters: Any,
+        session_id: str,
+        coaching_figure_policy: str = "approved_only",
+        synonyms: Sequence[Sequence[str]] = (),
     ) -> None:
         self._core = core
         self._a = adapters
         self._coaching_figure_policy = coaching_figure_policy
         self._session_id = session_id
+        self._synonyms = synonyms
+        self._vocabulary: frozenset[str] | None = None
         self.candidate_ids: set[str] = set()
-        self.current_block: str | None = None
+        self.current_block: str | None = None  # the block on screen, None after an abstain (nothing to grade)
+        self._context: str | None = None  # the last matched block: retrieval context for a follow-up
         self._derived: dict[str, list[KeyPoint]] = {}
 
-    def _follow_ups(self, block_id: str) -> list[dict[str, str]]:
-        """Triggers of the block's "if pressed" children: question text for the analyst, never answers."""
-        children = [c for c in self._a.store.list_blocks(kind="if_pressed") if c.get("parent_id") == block_id]
-        return [{"block_id": c["id"], "trigger": c["trigger"]} for c in children if c.get("trigger")]
+    def question_text(self, text: str) -> str:
+        """The question sentences of an analyst turn ("" for feedback only), judged against the current
+        block."""
+        if self._vocabulary is None:
+            topics = [b.get("topic") for b in self._a.store.list_blocks(kind="focus_question")]
+            self._vocabulary = topic_vocabulary(topics)
+        current = self._a.store.get_block(self.current_block) if self.current_block else None
+        topic = current.get("topic") if current else None
+        return questions.question_text(text, self._vocabulary, self._synonyms, topic)
 
-    def doc_search(self, query: str) -> ToolResult:
-        result = self._core.ask(query, self.current_block, mode="rehearsal", session_id=self._session_id)
-        matches: list[dict[str, Any]] = []
-        for part in result.parts:
-            m = part.match
-            if part.abstained or not m or m["kind"] not in _ANSWER_KINDS:
-                continue
-            if any(x["block_id"] == m["block_id"] for x in matches):
-                continue
-            matches.append(
-                {
-                    "block_id": m["block_id"],
-                    "topic": m["topic"],
-                    "if_pressed": self._follow_ups(m["block_id"]),
-                }
-            )
-        if not matches:
+    def analyst_question(self, text: str) -> ToolResult | None:
+        """#161: look up the question in an analyst turn and make its block current. None for a turn with no
+        question (grading feedback or a bare pushback): no lookup, and the panel stays. Only the question
+        sentences reach the retrieval core, so feedback text cannot trigger an IR rule (#165 B1). Rob's
+        decision (b): the first question decides the panel and the grading block. A question that matches the
+        current block is a pushback, not a new question, and is skipped; the first other question shows its
+        block, or "No approved answer" when it has none (decision c), even if a later question matches. A turn
+        of pushbacks only shows the current block again."""
+        asked = self.question_text(text)
+        if not asked:
+            return None
+        with _tracer.start_as_current_span("rehearsal.analyst_question") as span:
+            try:
+                result = self._core.ask(
+                    asked, self.current_block or self._context, mode="rehearsal", session_id=self._session_id
+                )
+                parts = list(result.parts)
+            except Exception as exc:  # noqa: BLE001 - a failed lookup abstains; it never keeps the old panel
+                span.set_attribute("error.type", type(exc).__name__)
+                parts = []
+            blocks = [
+                None
+                if p.abstained or not p.match or p.match.get("kind") not in _ANSWER_KINDS
+                else p.match["block_id"]
+                for p in parts
+            ]
+            first = next((b for b in blocks if b is None or b != self.current_block), self.current_block)
+            chosen = first if parts else None
+            span.set_attribute("podium.abstained", chosen is None)
+            if chosen is not None:
+                shown = self.select(chosen)
+                if shown.events:
+                    topic = shown.events[0].data.get("topic")
+                    return ToolResult({"abstained": False, "block_id": chosen, "topic": topic}, shown.events)
             # #158: replace the previous question's panel with a "no approved answer" state, never leave it.
-            no_answer = VoiceEvent(
-                "figures.panel",
-                {"block_id": None, "abstained": True, "bullets": [], "figures": [], "pages": []},
+            self.current_block = None
+            return ToolResult(
+                {"abstained": True, "block_id": None, "topic": None},
+                [VoiceEvent("figures.panel", dict(NO_ANSWER_PANEL))],
             )
-            return ToolResult({"abstained": True, "matches": []}, [no_answer])
-        self.candidate_ids.update(m["block_id"] for m in matches)
-        panel = self.select(matches[0]["block_id"])
-        return ToolResult({"abstained": False, "matches": matches}, panel.events)
 
     def select(self, block_id: str) -> ToolResult:
         """Make an approved block the current one (the mock persona already knows the block it asks about)."""
@@ -106,7 +139,7 @@ class RehearsalTools:
         if event is None:
             return ToolResult({"error": "unknown_block"})
         self.candidate_ids.add(block_id)
-        self.current_block = block_id
+        self.current_block = self._context = block_id
         return ToolResult({"block_id": block_id}, [event])
 
     def panel(self, block_id: str) -> VoiceEvent | None:

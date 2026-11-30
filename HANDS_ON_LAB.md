@@ -345,7 +345,7 @@ IR/Legal sets the retention period.
 provider, then start. Answer by typing (Ctrl+Enter) or with the microphone (**Use microphone**; **Push to talk** or
 **Mute**; **Release microphone** frees it). Analyst audio plays when the server sends it; in mock mode tick *Speak
 analyst text aloud* for the browser voice. The transcript labels the analyst **AI analyst (simulated)** and the coach
-**AI coaching**; the side panel shows the approved bullets and figures from the server for each question the analyst asks, and "No approved answer" when Podium finds none (it never keeps the previous answer). If the socket drops, the page reconnects to the same session (backoff 1 s, 2 s, 4 s, then 8 s) for up to the server's
+**AI coaching**; the side panel shows the approved bullets and figures from the server for each question the analyst asks, and "No approved answer" when Podium finds none (it never keeps the previous answer). The server looks up each analyst question itself from the analyst's transcript (the model has no lookup tool); feedback such as "Thanks, that's helpful." leaves the panel as it is, and each answer is graded against the question it answered. If the socket drops, the page reconnects to the same session (backoff 1 s, 2 s, 4 s, then 8 s) for up to the server's
 60 s resume window and restores the transcript and scorecards; after that, or on close code 1008, it offers *Start a
 new rehearsal*. The 30-minute limit and a 409 provider error show a clear message.
 
@@ -376,8 +376,8 @@ does not get a fresh burst. After 1009/1013 the page reconnects and resumes like
 
 Each turn is stored as it happens (`rehearsal_session`, `rehearsal_turn`). **Retention:** sessions
 and their turns are deleted `ATTEMPT_RETENTION_DAYS` (default 30) days after they started, open or ended;
-there is no per-user delete feature. The realtime model receives only block IDs, topics and follow-up triggers, never figures or answer
-text. In mock mode the analyst is driven by typed text:
+there is no per-user delete feature. The realtime model receives only the question bank (block IDs, topics, questions and follow-up triggers) and
+grading results (score and per-point verdicts), never figures or answer text. In mock mode the analyst is driven by typed text:
 it picks questions from the question bank and the real grader scores each answer. The `gpt-live` provider is built
 and tested offline against a fake server only; it is not deployed.
 

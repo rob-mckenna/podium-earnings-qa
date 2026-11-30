@@ -448,3 +448,53 @@ def test_no_outbound_frame_contains_internal_only_text(setup, ingested):
 
     dump = run(go())
     assert internal and not any(t in dump for t in internal)
+
+
+# ----------------------------------------------------------------------------- #161 questions vs feedback
+
+
+async def _analyst_says(session, sock, clock, text):
+    clock.ms += 100
+    sock.push({"type": "session.output_transcript.delta", "delta": text, "start_ms": 0, "end_ms": 500})
+    await settle()
+    clock.ms += 1500
+    await session.tick()
+
+
+def test_feedback_without_a_question_keeps_the_panel_and_adds_no_context(setup):
+    async def go():
+        _, _, tools, _ = setup
+        clock = Clock()
+        session, sock, _ = make(setup, clock=clock)
+        await session.start("AN-1")
+        await _analyst_says(session, sock, clock, Q)
+        await drain(session, 2)
+        thinking_before = len(sock.of_type("session.thinking.append"))
+        await _analyst_says(session, sock, clock, "Thanks, that's helpful.")
+        [ev] = await drain(session, 1)
+        assert ev.type == "transcript.final"
+        await settle()
+        assert len(sock.of_type("session.thinking.append")) == thinking_before
+        assert tools.current_block == "FQ-001"
+        await session.close()
+        assert not [e for e in [x async for x in session.events()] if e.type == "figures.panel"]
+
+    run(go())
+
+
+def test_a_reaction_then_a_follow_up_moves_the_panel_to_the_follow_up(setup):
+    async def go():
+        clock = Clock()
+        session, sock, _ = make(setup, clock=clock)
+        await session.start("AN-1")
+        await _analyst_says(session, sock, clock, Q)
+        await drain(session, 2)
+        await _analyst_says(
+            session, sock, clock, "Thanks. And what about the top versus the bottom of the range?"
+        )
+        events = await drain(session, 2)
+        assert [e.type for e in events] == ["transcript.final", "figures.panel"]
+        assert events[1].data["block_id"] == "FQ-001-P1"
+        await session.close()
+
+    run(go())

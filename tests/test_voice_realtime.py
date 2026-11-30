@@ -86,7 +86,7 @@ def test_session_update_configures_server_vad_pcm24k_tools_and_transcription(set
         assert s["audio"]["input"]["turn_detection"]["type"] == "server_vad"
         assert s["audio"]["input"]["transcription"] == {"model": "gpt-realtime-whisper"}
         assert s["audio"]["output"]["format"] == {"type": "audio/pcm", "rate": 24000}
-        assert {t["name"] for t in s["tools"]} == {"doc_search", "grade_answer"}
+        assert {t["name"] for t in s["tools"]} == {"grade_answer"}  # #161: the server looks questions up
         assert all(t["type"] == "function" for t in s["tools"])
         await session.close()
 
@@ -137,7 +137,9 @@ def test_server_events_are_normalised(setup):
     run(go())
 
 
-def test_function_call_runs_the_backend_tool_and_returns_its_result_upstream(setup):
+def test_a_stray_doc_search_call_is_refused_and_shows_no_panel(setup):
+    """#161: doc_search is no longer a model tool; a call to it gets an error and never touches the panel."""
+
     async def go():
         session, sock, _ = make(setup)
         await session.start("AN-1")
@@ -149,31 +151,70 @@ def test_function_call_runs_the_backend_tool_and_returns_its_result_upstream(set
                 "arguments": json.dumps({"query": Q}),
             }
         )
-        events = await drain(session, 1)
-        assert [e.type for e in events] == ["figures.panel"]
-        await settle()
+        await settle(0.2)
         [item] = sock.of_type("conversation.item.create")
         assert item["item"]["type"] == "function_call_output" and item["item"]["call_id"] == "c1"
-        assert "FQ-001" in json.loads(item["item"]["output"])["matches"][0]["block_id"]
+        assert json.loads(item["item"]["output"]) == {"error": "unknown_tool"}
         assert sock.sent[-1]["type"] == "response.create"
         await session.close()
+        assert not [e for e in await _rest(session) if e.type == "figures.panel"]
 
     run(go())
+
+
+async def _rest(session):
+    return [e async for e in session.events()]
+
+
+def _said(sock, text, response_id=None):
+    """The analyst's finished output transcript for one response (the #161 trigger)."""
+    ev = {"type": "response.output_audio_transcript.done", "transcript": text}
+    if response_id:
+        ev["response_id"] = response_id
+    sock.push(ev)
+
+
+def _committed(sock, item_id="u1"):
+    """Server VAD committed the executive's speech: their turn starts, before the model responds to it."""
+    sock.push({"type": "input_audio_buffer.committed", "item_id": item_id, "previous_item_id": None})
+
+
+def _transcribed(sock, text, item_id="u1"):
+    sock.push(
+        {
+            "type": "conversation.item.input_audio_transcription.completed",
+            "item_id": item_id,
+            "transcript": text,
+        }
+    )
+
+
+def _answered(sock, text, item_id="u1"):
+    _committed(sock, item_id)
+    _transcribed(sock, text, item_id)
+
+
+def _grade(sock, call_id, block_id="FQ-001"):
+    sock.push(
+        {
+            "type": "response.function_call_arguments.done",
+            "call_id": call_id,
+            "name": "grade_answer",
+            "arguments": json.dumps({"block_id": block_id}),
+        }
+    )
+
+
+def _panels(events):
+    return [e.data for e in events if e.type == "figures.panel"]
 
 
 def test_grading_uses_the_captured_executive_transcript_not_the_model_argument(setup):
     async def go():
         session, sock, _ = make(setup)
         await session.start("AN-1")
-        sock.push(
-            {
-                "type": "response.function_call_arguments.done",
-                "call_id": "c1",
-                "name": "doc_search",
-                "arguments": json.dumps({"query": Q}),
-            }
-        )
-        sock.push({"type": "conversation.item.input_audio_transcription.completed", "transcript": CORRECT})
+        _said(sock, Q)
+        _answered(sock, CORRECT)
         sock.push(
             {
                 "type": "response.function_call_arguments.done",
@@ -190,20 +231,16 @@ def test_grading_uses_the_captured_executive_transcript_not_the_model_argument(s
     run(go())
 
 
-def test_a_block_id_outside_the_candidate_set_is_refused(setup):
+def test_grading_before_any_question_is_refused_whatever_block_the_model_names(setup):
     async def go():
         session, sock, _ = make(setup)
         await session.start("AN-1")
-        sock.push(
-            {
-                "type": "response.function_call_arguments.done",
-                "call_id": "c9",
-                "name": "grade_answer",
-                "arguments": json.dumps({"block_id": "FQ-011", "transcript": "x"}),
-            }
-        )
+        _answered(sock, CORRECT)
+        _grade(sock, "c9", "FQ-011")
         await settle(0.2)
-        [item] = sock.of_type("conversation.item.create")
+        [item] = [
+            i for i in sock.of_type("conversation.item.create") if i["item"]["type"] == "function_call_output"
+        ]
         assert json.loads(item["item"]["output"])["error"] == "unknown_block"
         await session.close()
 
@@ -247,15 +284,9 @@ def test_no_outbound_frame_contains_internal_only_text(setup, ingested):
     async def go():
         session, sock, _ = make(setup)
         await session.start("AN-1")
-        for i, fq in enumerate(adapters.store.list_blocks(kind="focus_question")):
-            sock.push(
-                {
-                    "type": "response.function_call_arguments.done",
-                    "call_id": f"c{i}",
-                    "name": "doc_search",
-                    "arguments": json.dumps({"query": fq["question"]}),
-                }
-            )
+        for fq in adapters.store.list_blocks(kind="focus_question"):
+            _said(sock, fq["question"])
+            _answered(sock, "We reaffirm our range.")
         await settle(0.5)
         await session.close()
         return json.dumps(sock.sent)
@@ -344,16 +375,10 @@ def test_no_approved_bullet_or_figure_reaches_the_upstream_model(setup, ingested
     async def go():
         session, sock, _ = make(setup)
         await session.start("AN-1")
-        sock.push(
-            {
-                "type": "response.function_call_arguments.done",
-                "call_id": "c1",
-                "name": "doc_search",
-                "arguments": json.dumps({"query": Q}),
-            }
-        )
-        await drain(session, 1)
-        await settle()
+        _said(sock, Q)
+        _answered(sock, CORRECT)
+        _grade(sock, "c1")
+        await settle(0.3)
         await session.close()
         return json.dumps(sock.sent)
 
@@ -576,14 +601,7 @@ def test_tool_follow_up_during_an_active_response_is_queued_until_it_is_done(set
         session, sock, _ = make(setup)
         await session.start("AN-1")
         sock.push({"type": "response.created", "response": {"id": "r1"}})
-        sock.push(
-            {
-                "type": "response.function_call_arguments.done",
-                "name": "doc_search",
-                "call_id": "c1",
-                "arguments": json.dumps({"query": Q}),
-            }
-        )
+        _grade(sock, "c1")
         await settle()
         assert sock.of_type("conversation.item.create") and not sock.of_type("response.create")
         sock.push({"type": "response.done", "response": {"id": "r1", "status": "completed"}})
@@ -614,9 +632,9 @@ def _spoken_question(sock, response_id):
 
 @pytest.mark.parametrize("tool_first", [True, False])
 def test_doc_search_after_a_spoken_question_does_not_ask_again(setup, tool_first):
-    """#157: the question is spoken before doc_search in the same response, so a response.create after the
-    tool output made the analyst ask it a second time. Holds whether the tool ends before or after
-    response.done."""
+    """#157 safety net (#159), kept after #161 removed doc_search from the tools: a stray doc_search after the
+    spoken question in the same response must not make the analyst ask it a second time. Holds whether the
+    tool ends before or after response.done."""
 
     async def go():
         session, sock, _ = make(setup)
@@ -676,7 +694,7 @@ def test_grade_answer_after_speech_still_gets_a_reply(setup):
     async def go():
         session, sock, _ = make(setup)
         await session.start("AN-1")
-        sock.push(_doc_search_call("c1", "r0"))
+        _said(sock, Q, "r0")
         sock.push({"type": "conversation.item.input_audio_transcription.completed", "transcript": CORRECT})
         _spoken_question(sock, "r1")
         sock.push(
@@ -729,3 +747,247 @@ def test_real_websocket_client_sends_path_and_authorization_header(setup):
 
     run(go())
     assert seen == {"path": "/openai/v1/realtime?model=dep", "auth": "Bearer T0K", "first": "session.update"}
+
+
+# ----------------------------------------------------------------------------- #161 server-side lookup
+
+FOLLOW_UP = "Thanks. And what about the top versus the bottom of the range?"
+NEXT_Q = "Good. What revenue growth do you expect in fiscal 2027?"
+MARS = "Understood. What is the weather on Mars today?"
+
+
+async def _until_panels(session, count, timeout=3.0):
+    panels: list = []
+
+    async def go():
+        async for e in session.events():
+            if e.type == "figures.panel":
+                panels.append(e.data)
+                if len(panels) >= count:
+                    return
+
+    await asyncio.wait_for(go(), timeout)
+    return panels
+
+
+def test_a_follow_up_without_doc_search_still_updates_the_panel(setup):
+    """#161 reproduction: the model asks a follow-up and never calls doc_search; the panel must still move
+    from the first question's block to the follow-up's block."""
+
+    async def go():
+        session, sock, _ = make(setup)
+        await session.start("AN-1")
+        _said(sock, Q, "r1")
+        _answered(sock, "We expect $7.40 to $7.60.")
+        _said(sock, FOLLOW_UP, "r2")
+        panels = await _until_panels(session, 2)
+        assert [p["block_id"] for p in panels] == ["FQ-001", "FQ-001-P1"]
+        assert not [
+            e
+            for e in sock.sent
+            if e.get("type") == "conversation.item.create" and e["item"]["type"] == "function_call_output"
+        ]
+        await session.close()
+
+    run(go())
+
+
+def test_grading_feedback_without_a_question_keeps_the_panel(setup):
+    async def go():
+        session, sock, _ = make(setup)
+        await session.start("AN-1")
+        _said(sock, Q, "r1")
+        await _until_panels(session, 1)
+        _said(sock, "Thanks, that's helpful. You covered the range well.", "r2")
+        _said(sock, NEXT_Q, "r3")
+        panels = await _until_panels(session, 1)
+        assert [p["block_id"] for p in panels] == ["FQ-002"]  # nothing in between for the feedback
+        await session.close()
+
+    run(go())
+
+
+def test_an_unmatched_question_shows_no_approved_answer_and_is_not_graded(setup):
+    """#158/#162: after an abstained question the previous block is neither shown nor graded against."""
+
+    async def go():
+        session, sock, _ = make(setup)
+        await session.start("AN-1")
+        _said(sock, Q, "r1")
+        _said(sock, MARS, "r2")
+        panels = await _until_panels(session, 2)
+        assert panels[1] == {"block_id": None, "abstained": True, "bullets": [], "figures": [], "pages": []}
+        _answered(sock, CORRECT)
+        _grade(sock, "g1", "FQ-001")
+        await settle(0.3)
+        outs = [
+            json.loads(i["item"]["output"])
+            for i in sock.of_type("conversation.item.create")
+            if i["item"]["type"] == "function_call_output"
+        ]
+        assert outs == [{"error": "unknown_block"}]
+        await session.close()
+        assert not [e for e in await _rest(session) if e.type == "scorecard"]
+
+    run(go())
+
+
+def test_grade_answer_grades_against_the_current_questions_block(setup):
+    """#162: the model names the previous block; the server grades the block of the question answered."""
+
+    async def go():
+        session, sock, _ = make(setup)
+        await session.start("AN-1")
+        _said(sock, Q, "r1")
+        _answered(sock, CORRECT)
+        _grade(sock, "g1", "FQ-001")
+        await settle(0.3)
+        _said(sock, NEXT_Q, "r2")
+        _answered(sock, "Revenue growth of about five percent.")
+        _grade(sock, "g2", "FQ-001")
+        await settle(0.3)
+        outs = [
+            json.loads(i["item"]["output"])
+            for i in sock.of_type("conversation.item.create")
+            if i["item"]["type"] == "function_call_output"
+        ]
+        assert [o["block_id"] for o in outs] == ["FQ-001", "FQ-002"]
+        await session.close()
+        cards = [e.data for e in await _rest(session) if e.type == "scorecard"]
+        assert [c["block_id"] for c in cards] == ["FQ-001", "FQ-002"]
+
+    run(go())
+
+
+def test_the_answer_is_graded_against_its_question_even_when_the_next_question_comes_first(setup):
+    """#162 with #163's ordering: the next question's transcript lands before grade_answer of the same
+    response; the answer still belongs to the question it answered."""
+
+    async def go():
+        session, sock, _ = make(setup)
+        await session.start("AN-1")
+        _said(sock, Q, "r1")
+        _answered(sock, CORRECT)
+        _said(sock, NEXT_Q, "r2")
+        _grade(sock, "g1", "FQ-002")
+        await settle(0.4)
+        [out] = [
+            json.loads(i["item"]["output"])
+            for i in sock.of_type("conversation.item.create")
+            if i["item"]["type"] == "function_call_output"
+        ]
+        assert out["block_id"] == "FQ-001" and out["score"] == 1.0
+        await session.close()
+
+    run(go())
+
+
+def test_a_late_transcription_is_graded_against_the_question_it_answered(setup):
+    """#165 B2: input transcription runs asynchronously with response creation, so the executive's transcript
+    can
+    arrive after the next question's response. The answer belongs to the question current when the executive's
+    speech was committed, not when its transcript arrived."""
+
+    async def go():
+        session, sock, _ = make(setup)
+        await session.start("AN-1")
+        _said(sock, Q, "r1")
+        _committed(sock, "u1")
+        _said(sock, NEXT_Q, "r2")
+        await _until_panels(session, 2)
+        _transcribed(sock, CORRECT, "u1")
+        _grade(sock, "g1", "FQ-002")
+        await settle(0.4)
+        [out] = [
+            json.loads(i["item"]["output"])
+            for i in sock.of_type("conversation.item.create")
+            if i["item"]["type"] == "function_call_output"
+        ]
+        assert out["block_id"] == "FQ-001" and out["score"] == 1.0
+        await session.close()
+
+    run(go())
+
+
+def test_speech_after_grading_does_not_pin_the_next_answer_to_the_old_question(setup):
+    """The executive says "Thanks" after the grade, then the analyst asks the next question: the next answer
+    is
+    graded against the next question's block."""
+
+    async def go():
+        session, sock, _ = make(setup)
+        await session.start("AN-1")
+        _said(sock, Q, "r1")
+        _answered(sock, CORRECT, "u1")
+        _grade(sock, "g1")
+        await settle(0.3)
+        _answered(sock, "Thanks.", "u2")
+        _said(sock, NEXT_Q, "r2")
+        await settle(0.3)
+        _answered(sock, "Revenue growth of about five percent.", "u3")
+        _grade(sock, "g2")
+        await settle(0.3)
+        outs = [
+            json.loads(i["item"]["output"])
+            for i in sock.of_type("conversation.item.create")
+            if i["item"]["type"] == "function_call_output"
+        ]
+        assert [o.get("block_id") for o in outs] == ["FQ-001", "FQ-002"]
+        await session.close()
+
+    run(go())
+
+
+def test_the_opening_panel_is_not_replaced_by_its_own_transcript(setup):
+    """#164: the server shows the opening question's block by ID; the opening transcript (even one retrieval
+    would abstain on) never replaces it with "No approved answer"."""
+    import dataclasses
+
+    adapters, settings, tools, config = setup
+
+    async def go():
+        session, sock, _ = make((adapters, settings, tools, dataclasses.replace(config, **OPENER_CFG)))
+        await session.start("AN-1")
+        sock.push({"type": "session.updated", "session": {}})
+        await settle()
+        sock.push({"type": "response.created", "response": {"id": "r0"}})
+        _said(sock, "Hi, good morning. Can you walk us through the weather on Mars?", "r0")
+        sock.push({"type": "response.done", "response": {"id": "r0", "status": "completed"}})
+        await settle(0.3)
+        _said(sock, FOLLOW_UP, "r1")
+        panels = await _until_panels(session, 3)
+        assert [p["block_id"] for p in panels] == ["FQ-001", "FQ-001", "FQ-001-P1"]
+        assert not any(p.get("abstained") for p in panels)
+        await session.close()
+
+    run(go())
+
+
+def test_a_late_lookup_never_overwrites_the_next_questions_panel(setup, monkeypatch):
+    """#164: panel updates are serialised in question order; a slow lookup for question N cannot land after
+    question N+1's panel."""
+    import time
+
+    tools = setup[2]
+    real = tools.analyst_question
+
+    def slow(text):
+        if text == Q:
+            time.sleep(0.3)
+        return real(text)
+
+    monkeypatch.setattr(tools, "analyst_question", slow)
+
+    async def go():
+        session, sock, _ = make(setup)
+        await session.start("AN-1")
+        _said(sock, Q, "r1")
+        await settle(0.05)
+        _said(sock, NEXT_Q, "r2")
+        await settle(0.6)
+        await session.close()
+        panels = _panels(await _rest(session))
+        assert panels and panels[-1]["block_id"] == "FQ-002"
+        assert tools.current_block == "FQ-002"
+
+    run(go())
