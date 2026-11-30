@@ -635,6 +635,28 @@ def test_doc_search_after_a_spoken_question_does_not_ask_again(setup, tool_first
     run(go())
 
 
+def test_doc_search_before_the_spoken_question_waits_for_response_done(setup):
+    """#157: doc_search can arrive and finish before the same response's audio. Silence at tool time is not
+    final, so the decision waits for response.done; by then the question was spoken, so no second reply."""
+
+    async def go():
+        session, sock, _ = make(setup)
+        await session.start("AN-1")
+        sock.push({"type": "response.created", "response": {"id": "r1"}})
+        sock.push(_doc_search_call("c1", "r1"))
+        await settle(0.3)
+        [item] = sock.of_type("conversation.item.create")
+        assert item["item"]["type"] == "function_call_output" and item["item"]["call_id"] == "c1"
+        sock.push({"type": "response.output_audio.delta", "response_id": "r1", "delta": "AAAA"})
+        sock.push({"type": "response.output_audio_transcript.delta", "response_id": "r1", "delta": "What is"})
+        sock.push({"type": "response.done", "response": {"id": "r1", "status": "completed"}})
+        await settle(0.3)
+        assert not sock.of_type("response.create")
+        await session.close()
+
+    run(go())
+
+
 def test_doc_search_in_a_silent_response_still_gets_a_reply(setup):
     async def go():
         session, sock, _ = make(setup)
