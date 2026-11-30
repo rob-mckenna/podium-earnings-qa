@@ -57,11 +57,21 @@ def test_doc_search_emits_the_figures_panel_from_the_approved_block(tools, inges
     assert all(t in joined for t in texts)
 
 
-def test_doc_search_abstains_without_a_panel(tools):
+def test_doc_search_abstains_with_a_no_answer_panel_and_no_answer_text(tools):
     res = tools.doc_search("What is the weather on Mars today?")
     assert res.output["abstained"] is True and res.output["matches"] == []
-    assert [e for e in res.events if e.type == "figures.panel"] == []
+    [panel] = [e for e in res.events if e.type == "figures.panel"]
+    assert panel.data == {"block_id": None, "abstained": True, "bullets": [], "figures": [], "pages": []}
     assert tools.candidate_ids == set()
+
+
+def test_an_abstained_follow_up_replaces_the_previous_panel(tools):
+    # #158: a follow-up with no approved answer left the previous question's answer on screen.
+    [first] = tools.doc_search(Q).events
+    assert first.data["block_id"] == "FQ-001"
+    [after] = tools.doc_search("What is the weather on Mars today?").events
+    assert after.type == "figures.panel"
+    assert after.data["abstained"] is True and after.data["block_id"] is None and after.data["bullets"] == []
 
 
 def test_nothing_returned_to_the_model_or_screen_contains_internal_text(tools, ingested):

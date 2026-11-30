@@ -90,7 +90,12 @@ class RehearsalTools:
                 }
             )
         if not matches:
-            return ToolResult({"abstained": True, "matches": []})
+            # #158: replace the previous question's panel with a "no approved answer" state, never leave it.
+            no_answer = VoiceEvent(
+                "figures.panel",
+                {"block_id": None, "abstained": True, "bullets": [], "figures": [], "pages": []},
+            )
+            return ToolResult({"abstained": True, "matches": []}, [no_answer])
         self.candidate_ids.update(m["block_id"] for m in matches)
         panel = self.select(matches[0]["block_id"])
         return ToolResult({"abstained": False, "matches": matches}, panel.events)

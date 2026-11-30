@@ -740,3 +740,12 @@ def test_searching_is_announced_once_politely_without_moving_focus():
     assert ".spinner { animation: none;" in reduced
     spinner = _function(code, "searchingLine")
     assert 'spinner.setAttribute("aria-hidden", "true")' in spinner
+
+
+def test_rehearsal_panel_clears_the_previous_answer_when_retrieval_abstains():
+    # #158: an abstained question replaces the panel with a "no approved answer" state, never stale text.
+    body = _function(_code(JS / "rehearsal.js"), "renderPanel")
+    branch = _block(body, body.index("if (f.abstained)"))
+    assert body.index("panel.replaceChildren()") < body.index("if (f.abstained)")
+    assert "No approved answer" in branch and "return;" in branch
+    assert "bullets" not in branch and "figures" not in branch and "pages" not in branch
